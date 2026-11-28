@@ -223,6 +223,15 @@ async function startServer() {
     } catch { res.status(500).end(); }
   });
 
+  // El QR de las invitaciones impresas apunta a /rueda-de-prensa. El evento ya
+  // pasó: ahora lleva al inicio. (302 y no 301, para poder cambiar el destino
+  // después sin que los teléfonos lo recuerden.) La invitación sigue en
+  // /rueda-de-negocios.
+  app.get('/rueda-de-prensa', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.redirect(302, '/');
+  });
+
   app.get('/api/version', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ v: VERSION_SITIO });

@@ -3,7 +3,7 @@ import "@/lib/invitacion";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/NotFound";
-import { Route, Switch, useLocation, useSearch } from "wouter";
+import { Redirect, Route, Switch, useLocation, useSearch } from "wouter";
 import { toast } from "sonner";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
@@ -244,8 +244,9 @@ function Router() {
         {/* La app del Equipo vive en equipo.isekaiworld.co. Aquí solo se ve
             mientras esa dirección no funcione */}
         <Route path="/equipo">{() => <SoloEnSuApp de="equipo"><EquipoApp /></SoloEnSuApp>}</Route>
-        {/* Enlace anterior: las invitaciones ya entregadas lo siguen usando */}
-        <Route path="/rueda-de-prensa" component={RuedaPrensa} />
+        {/* El QR de las invitaciones impresas apunta aquí: ahora lleva al inicio.
+            (La invitación sigue en /rueda-de-negocios.) */}
+        <Route path="/rueda-de-prensa"><Redirect to="/" replace /></Route>
         <Route path="/cosplay" component={CosplayLanding} />
         <Route path="/cosplay/apply" component={CosplayApply} />
         <Route path="/cosplay/guild" component={CosplayGuild} />
