@@ -221,6 +221,70 @@ export async function reportarPagoSaldo(clave: string, d: { monto: number; metod
   return { ok: true, aprobado: false, completo: false, monto, aviso };
 }
 
+// ─── Cómo llega la tienda a su página de saldo ─────────────────────────────
+type Resumen = { clave: string; numero: string; plan: string; negocio: string; precio: number; pagado: number; saldo: number; estado: string };
+function resumen(f: any): Resumen {
+  const precio = Number(f.precio), pagado = Number(f.pagado);
+  return {
+    clave: claveDeReserva(Number(f.id)), numero: String(f.numero), plan: TIPOS_STAND[f.tipo as TipoStand]?.nombre ?? String(f.tipo),
+    negocio: String(f.negocio), precio, pagado, saldo: Math.max(0, Math.round((precio - pagado) * 100) / 100), estado: String(f.estado),
+  };
+}
+
+/** Los stands de quien entró con su cuenta: se reconocen por el correo de la reserva */
+export async function reservasDeCorreo(email: string | null | undefined): Promise<Resumen[]> {
+  const correo = (email ?? "").trim().toLowerCase();
+  const db = await getDb();
+  if (!correo || !db) return [];
+  const rs = filas<any>(await db.execute(sql`SELECT r.id, r.tipo, r.precio, r.pagado, r.estado, r.negocio, s.numero
+    FROM festStandReservas r JOIN festStands s ON s.id = r.standId
+    WHERE LOWER(r.email) = ${correo} AND r.estado IN ('apartado', 'pagado') ORDER BY r.id DESC LIMIT 10`));
+  return rs.map(resumen);
+}
+
+/**
+ * La tienda busca su stand sin cuenta: con el correo y el WhatsApp con los
+ * que reservó. Tienen que coincidir los dos (del WhatsApp, los últimos 7
+ * dígitos, para no depender de cómo escribió el código del país).
+ */
+export async function buscarReservas(email: string, whatsapp: string): Promise<Resumen[]> {
+  const correo = email.trim().toLowerCase();
+  const cola = whatsapp.replace(/\D/g, "").slice(-7);
+  const db = await getDb();
+  if (!correo || cola.length < 7 || !db) return [];
+  const rs = filas<any>(await db.execute(sql`SELECT r.id, r.tipo, r.precio, r.pagado, r.estado, r.negocio, r.whatsapp, s.numero
+    FROM festStandReservas r JOIN festStands s ON s.id = r.standId
+    WHERE LOWER(r.email) = ${correo} AND r.estado IN ('apartado', 'pagado') ORDER BY r.id DESC LIMIT 10`));
+  return rs.filter(r => String(r.whatsapp ?? "").replace(/\D/g, "").slice(-7) === cola).map(resumen);
+}
+
+/** Correo con el enlace de saldo a todas las tiendas que deben (lo dispara el administrador) */
+export async function enviarEnlacesDeSaldo(): Promise<{ enviados: number; sinCorreo: number; fallidos: number }> {
+  const db = await getDb();
+  if (!db) throw new Error("Base de datos no disponible");
+  const rs = filas<any>(await db.execute(sql`SELECT r.id, r.tipo, r.precio, r.pagado, r.negocio, r.contacto, r.email, s.numero
+    FROM festStandReservas r JOIN festStands s ON s.id = r.standId
+    WHERE r.estado = 'apartado' AND r.precio > r.pagado ORDER BY r.id`));
+  const { sendEmail } = await import("./_core/notification");
+  const conCashea = casheaConfig().activo;
+  let enviados = 0, sinCorreo = 0, fallidos = 0;
+  for (const r of rs) {
+    if (!r.email || !/\S+@\S+\.\S+/.test(String(r.email))) { sinCorreo++; continue; }
+    const saldo = Math.round((Number(r.precio) - Number(r.pagado)) * 100) / 100;
+    try {
+      const ok = await sendEmail(String(r.email), `Paga el saldo de tu stand ${r.numero} · Isekai World Fest 2027`, `
+        <h2>Ya puedes pagar el saldo de tu stand</h2>
+        <p>Hola, ${r.contacto}. El stand <strong>${r.numero}</strong> de <strong>${r.negocio}</strong> está apartado a tu nombre. Te falta por pagar <strong>$${saldo.toFixed(2)}</strong>.</p>
+        <p>Desde tu enlace personal puedes pagarlo cuando quieras${conCashea ? ", de contado o en cuotas con Cashea" : " por Pago Móvil, Binance Pay o efectivo"}. Puedes pagar todo o una parte.</p>
+        <div style="text-align:center;margin:24px 0"><a href="${enlaceDeSaldo(Number(r.id))}" class="btn">Pagar el saldo de tu stand →</a></div>
+        <p style="color:#9a93a6">Este enlace es personal: no lo compartas. ¿Dudas? Escríbenos a <a href="mailto:ventas@isekaiworld.co">ventas@isekaiworld.co</a>.</p>`,
+        `Te falta por pagar $${saldo.toFixed(2)} de tu stand ${r.numero}`);
+      if (ok) enviados++; else fallidos++;
+    } catch (e) { fallidos++; console.warn("[Saldo] correo de enlace:", e); }
+  }
+  return { enviados, sinCorreo, fallidos };
+}
+
 /** La orden de Cashea que una reserva tiene esperando confirmación (o nada) */
 export async function ordenCasheaDe(reservaId: number): Promise<{ orderId: string | null; total: number } | null> {
   try {

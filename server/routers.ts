@@ -1436,6 +1436,21 @@ export const appRouter = router({
         try { const { clave, ...d } = input; return await (await import("./standSaldo")).reportarPagoSaldo(clave, d); }
         catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
       }),
+    /** Los stands de quien entró con su cuenta (por el correo de la reserva) */
+    mios: publicProcedure.query(async ({ ctx }) => (ctx.user?.email ? (await import("./standSaldo")).reservasDeCorreo(ctx.user.email) : [])),
+    /** Sin cuenta: la tienda busca su stand con el correo y el WhatsApp de la reserva */
+    buscarSaldo: publicProcedure
+      .input(z.object({ email: z.string().trim().toLowerCase().email().max(320), whatsapp: z.string().trim().min(7).max(40) }))
+      .mutation(async ({ input, ctx }) => {
+        if (!limitarPorUsuario(`stand-buscar:${clientIp(ctx.req)}`, 8, 60 * 60 * 1000)) {
+          throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Demasiados intentos. Intenta más tarde o escríbenos a ventas@isekaiworld.co." });
+        }
+        return (await import("./standSaldo")).buscarReservas(input.email, input.whatsapp);
+      }),
+    enviarEnlacesSaldo: adminProcedure.mutation(async () => {
+      try { return await (await import("./standSaldo")).enviarEnlacesDeSaldo(); }
+      catch (e: any) { throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: e.message }); }
+    }),
     /** Cashea, paso 1: datos para el botón oficial (solo viaja la llave pública) */
     casheaIniciar: publicProcedure
       .input(z.object({

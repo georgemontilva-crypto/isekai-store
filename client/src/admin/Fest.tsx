@@ -50,6 +50,10 @@ function Stands() {
   const anular = trpc.stands.anular.useMutation({ onSuccess: () => { toast.success("Reserva anulada: la mesa quedó libre"); refrescar(); }, onError: alFallar });
   const bloquear = trpc.stands.bloquear.useMutation({ onSuccess: refrescar, onError: alFallar });
   const casheaConfirmar = trpc.stands.casheaConfirmar.useMutation({ onSuccess: () => { toast.success("Orden confirmada en Cashea: el stand quedó pagado"); setAbierto(null); refrescar(); }, onError: e => { alFallar(e); refrescar(); } });
+  const enviarEnlaces = trpc.stands.enviarEnlacesSaldo.useMutation({
+    onSuccess: r => toast.success(`Enlace enviado a ${r.enviados} ${r.enviados === 1 ? "tienda" : "tiendas"}${r.sinCorreo ? ` · ${r.sinCorreo} sin correo` : ""}${r.fallidos ? ` · ${r.fallidos} no se pudieron enviar` : ""}`, { duration: 9000 }),
+    onError: alFallar,
+  });
   const casheaCancelar = trpc.stands.casheaCancelar.useMutation({ onSuccess: () => { toast.success("Orden cancelada en Cashea"); setAbierto(null); refrescar(); }, onError: alFallar });
 
   const [vista, setVista] = useState<Vista>("revisar");
@@ -142,6 +146,13 @@ function Stands() {
             </ul>
           ))}
 
+          {vista === "cobrar" && deben.length > 0 && (
+            <div className="ped__paso">
+              <h3>Avisar a las tiendas que deben saldo</h3>
+              <p>Cada tienda puede pagar lo que le falta desde isekaiworld.co/stands («¿Ya apartaste tu stand?») o desde su enlace personal. Con este botón les llega ese enlace por correo a las {deben.length} que deben.</p>
+              <div className="ped__otras"><Confirmar texto={enviarEnlaces.isPending ? "Enviando…" : "Enviar el enlace por correo a todas"} pregunta={`¿Enviar ahora un correo a las ${deben.length} tiendas que deben saldo, con su enlace para pagar?`} si="Sí, enviar" disabled={enviarEnlaces.isPending} onSi={() => enviarEnlaces.mutate()} /></div>
+            </div>
+          )}
           {(vista === "cobrar" || vista === "pagados") && ((vista === "cobrar" ? deben : pagados).length === 0 ? <p className="empty">{vista === "cobrar" ? "Ninguna tienda debe saldo." : "Todavía no hay stands pagados."}</p> : (
             <ul className="ped">
               {(vista === "cobrar" ? deben : pagados).map(r => {

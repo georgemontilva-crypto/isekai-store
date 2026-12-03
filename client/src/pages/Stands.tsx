@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { ArrowLeft, Check, Copy, Loader2, Map as MapaIcono, Store, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
@@ -83,8 +83,10 @@ export default function Stands() {
         <p className="text-[11px] font-bold uppercase tracking-[0.25em] text-[#ff3d9e]">14 y 15 de agosto 2027 · Maracaibo</p>
         <h1 className="mt-2 text-[34px] font-black leading-[1.05] sm:text-[46px]">Reserva tu stand</h1>
         <p className="mt-3 max-w-2xl text-[15px] leading-relaxed text-[#bfb8c9]">
-          Elige el tipo de stand y tu mesa en el plano. Apártala con un abono del {data?.abonoPct ?? 30}%, págala completa{(data as any)?.cashea?.activo ? " o llévala en cuotas con Cashea" : ""}: en cuanto confirmemos tu pago, esa mesa es tuya y nadie más puede tomarla.
+          Elige el tipo de stand y tu mesa en el plano. Apártala con un abono del {data?.abonoPct ?? 30}%{(data as any)?.cashea?.activo ? ", págala completa o llévala en cuotas con Cashea" : " o págala completa"}: en cuanto confirmemos tu pago, esa mesa es tuya y nadie más puede tomarla.
         </p>
+
+        <MiStand />
 
         {/* Tipos con su conteo de disponibles */}
         <div className="mt-7 grid gap-3 sm:grid-cols-3">
@@ -170,6 +172,75 @@ export default function Stands() {
     </main>
   );
 }
+
+/**
+ * «Ya tengo stand»: la tienda que apartó o compró llega desde aquí a su página
+ * de saldo. Si entró con su cuenta, sus stands salen solos (por el correo de
+ * la reserva); si no, los busca con el correo y el WhatsApp con que reservó.
+ */
+function MiStand() {
+  const [, ir] = useLocation();
+  const mios = trpc.stands.mios.useQuery(undefined, { staleTime: 60_000 });
+  const [abierto, setAbierto] = useState(false);
+  const [email, setEmail] = useState("");
+  const [whatsapp, setWhatsapp] = useState("");
+  const [sinResultado, setSinResultado] = useState(false);
+  const [encontrados, setEncontrados] = useState<Encontrado[]>([]);
+  const buscar = trpc.stands.buscarSaldo.useMutation({
+    onSuccess: r => {
+      if (r.length === 1) { ir(`/stands/saldo/${r[0].clave}`); return; }
+      setEncontrados(r); setSinResultado(r.length === 0);
+    },
+    onError: e => toast.error(mensajeDeError(e, "Revisa el correo y el WhatsApp."), { duration: 8000 }),
+  });
+  const lista = encontrados.length ? encontrados : ((mios.data ?? []) as Encontrado[]);
+  const listo = /\S+@\S+\.\S+/.test(email) && whatsapp.replace(/\D/g, "").length >= 7;
+
+  return (
+    <section className="mt-7 rounded-2xl border border-[#ff3d9e]/35 bg-[#ff3d9e]/[0.07] p-4 sm:p-5" aria-label="Ya tengo stand">
+      {lista.length > 0 ? (
+        <>
+          <p className="text-[15px] font-black">{lista.length === 1 ? "Tu stand" : "Tus stands"}</p>
+          <ul className="mt-3 space-y-2">
+            {lista.map(r => (
+              <li key={r.clave} className="flex items-center justify-between gap-3 rounded-xl bg-black/35 px-3.5 py-3">
+                <span className="min-w-0">
+                  <span className="block truncate text-[14px] font-bold">Stand {r.numero}</span>
+                  <span className="block text-[13px] text-[#cfc9d8]">{r.plan} · {r.saldo > 0 ? `te falta ${dinero(r.saldo)}` : "pagado por completo"}</span>
+                </span>
+                <Link href={`/stands/saldo/${r.clave}`} className={`shrink-0 rounded-full px-4 py-2.5 text-[13px] font-black ${r.saldo > 0 ? "bg-[#ff3d9e] text-white" : "border border-white/20 text-white"}`}>{r.saldo > 0 ? "Pagar el saldo" : "Ver"}</Link>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-[15px] font-black">¿Ya apartaste tu stand?</p>
+              <p className="text-[13px] text-[#cfc9d8]">Paga aquí lo que te falta.</p>
+            </div>
+            {!abierto && <button type="button" onClick={() => setAbierto(true)} className="rounded-full bg-[#ff3d9e] px-5 py-3 text-[14px] font-black">Pagar el saldo de mi stand</button>}
+          </div>
+          {abierto && (
+            <form className="mt-4" onSubmit={e => { e.preventDefault(); if (listo) { setSinResultado(false); buscar.mutate({ email, whatsapp }); } }}>
+              <p className="mb-3 text-[13px] leading-relaxed text-[#cfc9d8]">Escribe el correo y el WhatsApp con los que hiciste la reserva.</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label><span className={etiqueta}>Correo</span><input type="email" value={email} onChange={e => setEmail(e.target.value)} maxLength={320} autoComplete="email" className={campo} /></label>
+                <label><span className={etiqueta}>WhatsApp</span><input type="tel" value={whatsapp} onChange={e => setWhatsapp(e.target.value)} maxLength={40} autoComplete="tel" placeholder="0414 123 4567" className={campo} /></label>
+              </div>
+              {sinResultado && <p className="mt-3 rounded-xl bg-black/35 px-3.5 py-3 text-[13px] leading-relaxed text-[#fbbf24]" role="alert">No encontramos un stand apartado con esos datos. Revisa que sean el correo y el WhatsApp de tu reserva; si tu primer pago aún está en revisión, tu stand aparecerá cuando lo confirmemos. ¿Dudas? Escríbenos a ventas@isekaiworld.co.</p>}
+              <button type="submit" disabled={!listo || buscar.isPending} className="mt-4 flex w-full items-center justify-center gap-2 rounded-full bg-[#ff3d9e] py-3.5 text-[15px] font-black disabled:opacity-40">
+                {buscar.isPending && <Loader2 size={17} className="animate-spin" />} Buscar mi stand
+              </button>
+            </form>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+type Encontrado = { clave: string; numero: string; plan: string; saldo: number };
 
 function Formulario({ mesa, tipos, abonoPct, tasa, cashea, onListo }: {
   mesa: MesaPlano; tipos: Record<string, { nombre: string; precio: number }>; abonoPct: number; tasa: number;
