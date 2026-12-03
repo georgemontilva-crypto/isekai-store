@@ -1967,9 +1967,9 @@ export const appRouter = router({
   // ─── Buzón de mejoras del Guild ──────────────────────────────────────────────
   feedback: router({
     /**
-     * Enviar una sugerencia. Requiere sesión para evitar spam, pero el nombre
-     * no se muestra a nadie salvo al dueño — y si el autor marca anónimo, no
-     * se guarda ni siquiera para él.
+     * Enviar una sugerencia. Requiere sesión solo para evitar spam: todos los
+     * envíos son anónimos, no se guarda quién escribió y ni la organización
+     * puede verlo. (`anonimo` se sigue aceptando por compatibilidad; se ignora.)
      */
     enviar: protectedProcedure
       .input(z.object({
@@ -1986,20 +1986,16 @@ export const appRouter = router({
           });
         }
 
-        const cosplayer = await getCosplayerByUserId(ctx.user.id);
-
         await crearFeedback({
-          userId: ctx.user.id,
-          cosplayerId: cosplayer?.id,
-          anonimo: input.anonimo,
+          anonimo: true,
           categoria: input.categoria,
           valoracion: input.valoracion,
           mensaje: input.mensaje,
         });
 
-        // Aviso al dueño, sin revelar el autor si pidió anonimato
+        // Aviso al dueño, sin autor: el envío es anónimo
         try {
-          const quien = input.anonimo ? "Alguien" : (cosplayer?.artisticName ?? "Un cosplayer");
+          const quien = "Alguien";
           await insertAdminNotification({
             type: "new_user",
             title: `${quien} dejó una sugerencia`,
@@ -2008,7 +2004,7 @@ export const appRouter = router({
           await notifyOwner({
             title: `Nueva sugerencia del Guild — ${input.categoria}`,
             content: `
-              <p><strong>De:</strong> ${quien}${input.anonimo ? " (envío anónimo)" : ""}</p>
+              <p><strong>De:</strong> envío anónimo</p>
               ${input.valoracion ? `<p><strong>Valoración:</strong> ${input.valoracion} de 5</p>` : ""}
               <p><strong>Mensaje:</strong></p>
               <blockquote>${input.mensaje}</blockquote>

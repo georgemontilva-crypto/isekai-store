@@ -8,9 +8,8 @@ import { openLoginModal } from "@/const";
 /**
  * Buzón de mejoras del Cosplay Guild.
  *
- * Un espacio para que los cosplayers digan qué mejorar. Su nombre NO se
- * muestra a nadie más — solo lo ve la organización — y quien quiera puede
- * enviar de forma totalmente anónima, sin que quede rastro de quién escribió.
+ * Un espacio para que los cosplayers digan qué mejorar. Todos los envíos son
+ * anónimos: no se guarda quién escribió y ni la organización puede verlo.
  *
  * Se pide sesión iniciada para evitar spam, no para identificar a nadie.
  */
@@ -30,7 +29,6 @@ export default function GuildFeedback() {
   const [categoria, setCategoria] = useState<string>("");
   const [valoracion, setValoracion] = useState<number>(0);
   const [mensaje, setMensaje] = useState("");
-  const [anonimo, setAnonimo] = useState(false);
   const [enviado, setEnviado] = useState(false);
 
   const enviar = trpc.feedback.enviar.useMutation({
@@ -91,7 +89,7 @@ export default function GuildFeedback() {
           <h1 className="mb-3 text-xl font-black text-white">Buzón de mejoras</h1>
           <p className="mb-6 text-sm leading-relaxed text-[#b4b4c2]">
             Entra con tu cuenta para escribirnos. Te lo pedimos solo para evitar mensajes
-            automáticos: <strong className="text-white">tu nombre no se muestra a nadie</strong>.
+            automáticos: <strong className="text-white">tu mensaje es anónimo y ni la organización puede ver tu nombre</strong>.
           </p>
           <button
             onClick={openLoginModal}
@@ -126,11 +124,11 @@ export default function GuildFeedback() {
         <div className="mb-8 flex items-start gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-4">
           <ShieldCheck size={18} className="mt-0.5 shrink-0 text-[#ff45a0]" />
           <div className="text-xs leading-relaxed text-[#b4b4c2]">
-            <p className="font-bold text-white">Tu nombre no se muestra a nadie</p>
+            <p className="font-bold text-white">Tu mensaje es anónimo</p>
             <p className="mt-1">
-              Ningún otro cosplayer ve quién escribió qué. Solo la organización lo ve, para
-              poder darte seguimiento si hace falta. Si prefieres que ni nosotros sepamos
-              quién eres, marca el envío anónimo más abajo.
+              Ni la organización puede ver tu nombre: no se guarda ningún dato tuyo junto al
+              mensaje. Por eso no podremos responderte ni pedirte detalles; cuéntanos todo lo
+              que haga falta para entenderte.
             </p>
           </div>
         </div>
@@ -193,37 +191,12 @@ export default function GuildFeedback() {
             : `${mensaje.length} caracteres`}
         </p>
 
-        {/* Anonimato real */}
-        <button
-          onClick={() => setAnonimo(!anonimo)}
-          className={`mb-8 flex w-full items-start gap-3 rounded-xl border px-4 py-4 text-left transition-colors ${
-            anonimo ? "border-[#e5007d] bg-[#e5007d]/10" : "border-white/10"
-          }`}
-        >
-          <span
-            className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border-2 transition-colors ${
-              anonimo ? "border-[#e5007d] bg-[#e5007d]" : "border-white/25"
-            }`}
-          >
-            {anonimo && <Check size={13} className="text-white" />}
-          </span>
-          <span>
-            <span className={`block text-sm font-bold ${anonimo ? "text-[#ff45a0]" : "text-white"}`}>
-              Enviar de forma totalmente anónima
-            </span>
-            <span className="mt-1 block text-xs leading-relaxed text-[#8a8a9c]">
-              No se guardará ningún dato tuyo junto al mensaje, ni siquiera para nosotros.
-              Ten en cuenta que así no podremos responderte ni pedirte detalles.
-            </span>
-          </span>
-        </button>
-
         <button
           onClick={() => enviar.mutate({
             categoria: categoria as any,
             valoracion: valoracion || undefined,
             mensaje: mensaje.trim(),
-            anonimo,
+            anonimo: true,
           })}
           disabled={!puedeEnviar}
           className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#e5007d] text-base font-bold text-white transition-colors hover:bg-[#c4006b] disabled:bg-white/[0.06] disabled:text-[#6a6a7c]"

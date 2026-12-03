@@ -172,3 +172,7 @@ html .eq.eq.eq .ped__sub { color: var(--ash) !important; }
 .fes__plano { overflow-x: auto; }
 .fes__plano > * { min-width: 640px; }
 .bol__peligro { margin-top: 14px; }
+
+/* ─── Sugerencias ─────────────────────────────────────────────────────────── */
+.sug__avance { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 4px; color: var(--bone); font-size: 0.9375rem; line-height: 1.45; overflow-wrap: anywhere; text-align: left; }
+.sug__texto { max-width: 70ch; color: var(--bone); font-size: 1rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
