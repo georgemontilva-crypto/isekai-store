@@ -14,6 +14,7 @@ import InicioGuild from "@/components/guild/InicioGuild";
 import BilleteraGuild from "@/components/guild/BilleteraGuild";
 import RetiroGuild from "@/components/guild/RetiroGuild";
 import { SinPerfilGuild, SinSesionGuild } from "@/components/guild/EntradaGuild";
+import { Cargando, Encabezado } from "@/components/portal";
 import DescuentosGuild from "@/components/guild/DescuentosGuild";
 import ActividadesGuild from "@/components/guild/ActividadesGuild";
 import PerfilGuild from "@/components/guild/PerfilGuild";
@@ -25,9 +26,9 @@ const TIER_MULTIPLIERS: Record<string, number> = { bronce: 1, plata: 1.5, oro: 2
 
 export function getTierColor(tier: string): string {
   const colors: Record<string, string> = {
-    bronce: "#cd7f32", plata: "#c0c0c0", oro: "#ffd700", diamante: "#7dd3fc", platino: "#e8e8e8",
+    bronce: "#cd7f32", plata: "#c0c0c0", oro: "var(--pt-oro)", diamante: "#7dd3fc", platino: "#e8e8e8",
   };
-  return colors[tier] ?? "#e5007d";
+  return colors[tier] ?? "var(--pt-magenta)";
 }
 
 const DISCOUNT_OPTIONS = [
@@ -284,11 +285,7 @@ export default function CosplayDashboard() {
     }, { onSuccess: () => toast.success("Perfil guardado") });
 
   if (loading || cpLoading) {
-    return (
-      <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center">
-        <div className="w-8 h-8 border-2 border-white/10 border-t-[#e5007d] rounded-full animate-spin" />
-      </div>
-    );
+    return <div className="pt"><Cargando texto="Cargando tu portal" /></div>;
   }
 
   if (!isAuthenticated) {
@@ -300,21 +297,17 @@ export default function CosplayDashboard() {
     // pueda ver el panel tal como lo ven los cosplayers y probar cambios.
     if (user?.role === 'admin') {
       return (
-        <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center p-6">
-          <div className="text-center max-w-md">
-            <h2 className="text-2xl font-bold text-white mb-3">Activa tu perfil de cosplayer</h2>
-            <p className="text-[#888] mb-6">
-              Como administrador puedes crear tu propio perfil para ver este panel
-              exactamente como lo ven los cosplayers y probar cambios.
+        <div className="pt flex min-h-[70dvh] items-center justify-center px-5 py-12">
+          <section className="pt-tarjeta pt-tarjeta--portal w-full max-w-md p-6 sm:p-8">
+            <p className="pt-eyebrow">Vista del equipo</p>
+            <h1 className="pt-titulo mt-2 text-[26px]">Activa tu perfil de cosplayer</h1>
+            <p className="mt-2 text-[15px] leading-relaxed text-pt-texto-2">
+              Como administrador puedes crear tu propio perfil para ver este portal tal como lo ven los cosplayers y probar cambios.
             </p>
-            <button
-              onClick={() => enableProfile.mutate()}
-              disabled={enableProfile.isPending}
-              className="bg-[#e5007d] text-white px-8 py-3 rounded-full font-bold text-sm hover:bg-[#c4006b] transition-colors disabled:opacity-60"
-            >
-              {enableProfile.isPending ? 'Activando...' : 'Activar mi perfil'}
+            <button type="button" onClick={() => enableProfile.mutate()} disabled={enableProfile.isPending} className="pt-boton pt-boton--primario pt-boton--bloque pt-boton--grande mt-6">
+              {enableProfile.isPending ? "Activando…" : "Activar mi perfil"}
             </button>
-          </div>
+          </section>
         </div>
       );
     }
@@ -339,19 +332,19 @@ export default function CosplayDashboard() {
     const parts = text.split(urlRegex);
     return parts.map((part, i) =>
       urlRegex.test(part)
-        ? <a key={i} href={part} target="_blank" rel="noopener noreferrer" className="text-[#e5007d] underline break-all hover:text-[#c4006b]">{part}</a>
+        ? <a key={i} href={part} target="_blank" rel="noopener noreferrer" className="text-pt-magenta-texto underline underline-offset-2 break-all hover:text-pt-texto">{part}</a>
         : <span key={i}>{part}</span>
     );
   }
   const balance    = tickets?.balance ?? 0;
 
-  const inputCls = "w-full px-4 py-3 bg-[#16191f] border border-white/10 rounded-xl text-white text-sm placeholder-[#555] outline-none focus:border-[#e5007d] transition-colors";
-  const labelCls = "block text-[#ccc] text-sm font-medium mb-2";
+  const inputCls = "w-full px-4 py-3 bg-pt-capa border border-pt-linea rounded-xl text-pt-texto text-sm placeholder:text-[#5f5a70] outline-none focus:border-pt-magenta transition-colors";
+  const labelCls = "block text-pt-texto-2 text-sm font-medium mb-2";
 
   return (
-    <div className="min-h-screen bg-[#0a0a0a] pb-24 md:pb-20">
+    <div className="pt pb-28 md:pb-20">
 
-      <div className="container max-w-5xl py-6 md:py-8">
+      <div className="container max-w-5xl py-6 md:py-10">
 
         {/* Recorte y selección de foto/portada: disponibles desde Inicio y desde Mi perfil */}
         {encuadre && (
@@ -360,38 +353,23 @@ export default function CosplayDashboard() {
         <input ref={entradaFoto} type="file" accept="image/*" className="hidden" onChange={handlePhotoUpload} tabIndex={-1} aria-hidden />
         <input ref={entradaPortada} type="file" accept="image/*" className="hidden" onChange={handleBannerUpload} tabIndex={-1} aria-hidden />
 
-        <div className="md:grid md:grid-cols-[212px_minmax(0,1fr)] md:items-start md:gap-8">
+        <div className="md:grid md:grid-cols-[220px_minmax(0,1fr)] md:items-start md:gap-10">
 
         {/* Menú lateral (escritorio). En teléfono la navegación es la barra
             inferior fija (al final del componente) */}
-        <nav aria-label="Secciones del portal" className="sticky top-20 hidden md:block">
-          <ul className="flex flex-col gap-1">
-            {TABS.map(tab => {
-              const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
-              const pendientes = tab.id === "activities" ? actividadesPendientes : 0;
-              return (
-                <li key={tab.id}>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab(tab.id)}
-                    aria-current={isActive ? "page" : undefined}
-                    className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 text-left text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#e5007d] ${
-                      isActive ? "bg-[#e5007d]/12 text-white" : "text-[#9a9aa4] hover:bg-white/[0.04] hover:text-white"
-                    }`}
-                  >
-                    <Icon className={`h-4 w-4 shrink-0 ${isActive ? "text-[#ff5fb0]" : ""}`} aria-hidden />
-                    <span className="flex-1">{tab.label}</span>
-                    {pendientes > 0 && (
-                      <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#e5007d] px-1.5 text-[11px] font-black text-white" aria-label={`${pendientes} abiertas`}>
-                        {pendientes > 9 ? "9+" : pendientes}
-                      </span>
-                    )}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+        <nav aria-label="Secciones del portal" className="pt-menu-lateral sticky top-24 hidden md:flex">
+          {TABS.map(tab => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            const pendientes = tab.id === "activities" ? actividadesPendientes : 0;
+            return (
+              <button key={tab.id} type="button" onClick={() => setActiveTab(tab.id)} aria-current={isActive ? "page" : undefined}>
+                <Icon aria-hidden />
+                <span className="flex-1">{tab.label}</span>
+                {pendientes > 0 && <span className="pt-contador pt-contador--vivo" aria-label={`${pendientes} abiertas`}>{pendientes > 9 ? "9+" : pendientes}</span>}
+              </button>
+            );
+          })}
         </nav>
 
         <div className="min-w-0">
@@ -471,10 +449,11 @@ export default function CosplayDashboard() {
 
             {/* ── BILLETERA ── */}
             {activeTab === "wallet" && (
-              <div className="max-w-2xl mx-auto">
+              <div className="max-w-3xl">
+                <Encabezado eyebrow="Cosplay Guild" titulo="Billetera" className="mb-5">Tus tickets y tu dinero, cada uno en su lugar. Desliza para pasar de uno a otro.</Encabezado>
 
                 {/* Aviso al teléfono cuando alguien compra con su código */}
-                <div className="mb-6 empty:hidden">
+                <div className="mb-5 empty:hidden">
                   <ActivarNotificaciones paraPublico />
                 </div>
 
@@ -498,87 +477,57 @@ export default function CosplayDashboard() {
                   enviar={d => requestWithdrawal.mutateAsync(d)}
                 />
 
-                {/* Referral code */}
-                <div className="bg-[#16191f] border border-white/10 rounded-2xl p-6 mb-8">
-                  <p className="text-[#888] text-xs uppercase tracking-widest mb-3">Mi código de referido</p>
-                  <div className="flex items-center justify-between bg-[#0a0a0a] border border-dashed border-[#e5007d]/50 rounded-xl px-5 py-4">
-                    <span className="text-[#e5007d] font-black tracking-widest text-lg">
-                      {(cosplayer as any).referralCode ?? '—'}
-                    </span>
+                {/* Código de referido: qué gana con cada venta */}
+                <section className="pt-tarjeta pt-tarjeta--portal mt-6 p-5 sm:p-6" aria-labelledby="codigo-ref">
+                  <p id="codigo-ref" className="pt-eyebrow">Tu código de referido</p>
+                  <div className="mt-3 flex items-center justify-between gap-3 rounded-pt border border-dashed border-pt-magenta/50 bg-pt-hundido px-4 py-3.5">
+                    <span className="pt-cifra truncate text-[20px] tracking-[0.08em] text-pt-magenta-texto">{(cosplayer as any).referralCode ?? "—"}</span>
                     {(cosplayer as any).referralCode && (
-                      <button
-                        onClick={() => { navigator.clipboard.writeText((cosplayer as any).referralCode); toast.success('Código copiado'); }}
-                        className="text-xs text-[#888] hover:text-white transition-colors flex items-center gap-1"
-                      >
-                        <Copy size={14} /> Copiar
+                      <button type="button" className="pt-boton pt-boton--secundario pt-boton--chico shrink-0"
+                        onClick={() => { navigator.clipboard.writeText((cosplayer as any).referralCode).then(() => toast.success("Código copiado"), () => toast.error("No se pudo copiar")); }}>
+                        <Copy aria-hidden /> Copiar
                       </button>
                     )}
                   </div>
-                  <p className="text-[#555] text-xs mt-3 leading-relaxed">
-                    Comparte este código con tus seguidores. Cada vez que alguien compre usándolo y su pago sea confirmado,
-                    recibes una <strong className="text-[#ffd700]">comisión fija en USD</strong> más
-                    <strong className="text-[#e5007d]"> tickets</strong>, según el monto de la venta.
-                    Además, quien lo use recibe un <strong className="text-white">obsequio secreto</strong> con su pedido.
+                  <p className="mt-3 text-[13px] leading-relaxed text-pt-texto-2">
+                    Cada compra pagada con tu código te deja una <strong className="text-pt-oro">comisión en dólares</strong> y <strong className="text-pt-magenta-texto">tickets</strong>. Quien lo usa recibe un <strong className="text-pt-texto">obsequio secreto</strong> con su pedido.
                   </p>
-
-                  {/* Cuánto se gana por cada tramo de venta */}
-                  <div className="mt-3 overflow-hidden rounded-xl border border-white/10">
-                    {REFERRAL_TIERS.map((t, i) => (
-                      <div
-                        key={t.label}
-                        className={`flex items-center justify-between gap-3 px-3 py-2 text-xs ${i % 2 ? 'bg-white/[0.03]' : ''}`}
-                      >
-                        <span className="text-[#888]">Venta de {t.label}</span>
-                        <span className="flex items-center gap-2.5 shrink-0">
-                          <strong className="text-[#ffd700]">${t.cash.toFixed(2)}</strong>
-                          <span className="font-bold text-[#e5007d]">+{t.tickets.toLocaleString()}</span>
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Historial del código: comprueba que se está usando, sin
-                    exponer quién compró. */}
-                {(historialCodigo as any[]).length > 0 && (
-                  <div className="mb-8 rounded-2xl border border-white/10 bg-[#16191f] p-5">
-                    <p className="mb-1 text-sm font-bold text-white">Usos de tu código</p>
-                    <p className="mb-4 text-xs text-[#888]">
-                      Cada vez que alguien compra con tu código y el pedido queda pagado.
-                    </p>
-
-                    <div className="flex flex-col gap-2">
-                      {(historialCodigo as any[]).map((h: any) => (
-                        <div
-                          key={h.id}
-                          className="flex items-center justify-between gap-3 border-b border-white/[0.06] pb-2 last:border-0"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-sm text-white">Uso de código</p>
-                            <p className="font-mono text-[11px] text-[#777]">
-                              {h.referencia} ·{" "}
-                              {new Date(h.fecha).toLocaleDateString("es-VE", {
-                                day: "2-digit", month: "short", year: "numeric",
-                              })}
-                            </p>
-                          </div>
-                          <div className="shrink-0 text-right">
-                            {h.dinero > 0 && (
-                              <p className="text-sm font-black text-[#e5007d]">
-                                +${h.dinero.toFixed(2)}
-                              </p>
-                            )}
-                            {h.tickets > 0 && (
-                              <p className="text-[11px] text-[#888]">+{h.tickets} tickets</p>
-                            )}
-                          </div>
-                        </div>
+                  <table className="mt-4 w-full text-[13px]">
+                    <caption className="sr-only">Lo que ganas por cada venta</caption>
+                    <thead><tr className="text-left"><th scope="col" className="pt-eyebrow pb-2 font-normal">Venta</th><th scope="col" className="pt-eyebrow pb-2 text-right">Comisión</th><th scope="col" className="pt-eyebrow pb-2 text-right">Tickets</th></tr></thead>
+                    <tbody className="pt-lista">
+                      {REFERRAL_TIERS.map(t => (
+                        <tr key={t.label} className="border-t border-pt-linea">
+                          <td className="py-2.5 text-pt-texto-2">{t.label}</td>
+                          <td className="pt-cifra py-2.5 text-right text-[14px] text-pt-oro">${t.cash.toFixed(2)}</td>
+                          <td className="pt-cifra py-2.5 text-right text-[14px] text-pt-magenta-texto">+{t.tickets.toLocaleString("es-VE")}</td>
+                        </tr>
                       ))}
-                    </div>
-                  </div>
+                    </tbody>
+                  </table>
+                </section>
+
+                {/* Historial del código: comprueba que se está usando, sin exponer quién compró */}
+                {(historialCodigo as any[]).length > 0 && (
+                  <section className="pt-tarjeta mt-4 p-5 sm:p-6" aria-labelledby="usos-codigo">
+                    <h2 id="usos-codigo" className="pt-titulo text-[18px]">Usos de tu código</h2>
+                    <p className="mt-1 text-[13px] text-pt-tenue">Cada compra con tu código que quedó pagada.</p>
+                    <ul className="pt-lista mt-3">
+                      {(historialCodigo as any[]).map((h: any) => (
+                        <li key={h.id} className="flex items-center justify-between gap-3 py-3">
+                          <span className="min-w-0">
+                            <span className="block text-sm font-semibold text-pt-texto">Venta con tu código</span>
+                            <span className="block truncate font-mono text-[11.5px] text-pt-tenue">{h.referencia} · {new Date(h.fecha).toLocaleDateString("es-VE", { day: "2-digit", month: "short", year: "numeric" })}</span>
+                          </span>
+                          <span className="shrink-0 text-right">
+                            {h.dinero > 0 && <span className="pt-cifra block text-[15px] text-pt-oro">+${h.dinero.toFixed(2)}</span>}
+                            {h.tickets > 0 && <span className="block text-[11.5px] text-pt-tenue">+{h.tickets} tickets</span>}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
                 )}
-
-
               </div>
             )}
 
@@ -603,39 +552,21 @@ export default function CosplayDashboard() {
 
 
       {/* Barra inferior tipo app — solo en teléfono */}
-      <nav
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-white/[0.08] bg-[#111]/95 backdrop-blur md:hidden"
-        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
-      >
-        <div className="flex">
-          {TABS.filter(tab => tab.enBarra).map(tab => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            const pendientes = tab.id === "activities" ? actividadesPendientes : 0;
-            return (
-              <button
-                key={tab.id}
-                aria-current={isActive ? "page" : undefined}
-                onClick={() => setActiveTab(tab.id)}
-                className="relative flex flex-1 flex-col items-center justify-center gap-0.5 transition-transform active:scale-95"
-                style={{ minHeight: 58, WebkitTapHighlightColor: 'transparent' }}
-              >
-                {isActive && <span className="absolute top-0 h-0.5 w-8 rounded-full bg-[#e5007d]" />}
-                <div className="relative">
-                  <Icon className={`h-5 w-5 ${isActive ? 'text-[#e5007d]' : 'text-[#777]'}`} />
-                  {pendientes > 0 && (
-                    <span className="absolute -right-2 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#e5007d] px-1 text-[10px] font-black text-white">
-                      {pendientes > 9 ? '9+' : pendientes}
-                    </span>
-                  )}
-                </div>
-                <span className={`text-[10px] font-bold ${isActive ? 'text-[#e5007d]' : 'text-[#777]'}`}>
-                  {tab.corto}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+      <nav className="pt-barra-app md:hidden" aria-label="Secciones del portal">
+        {TABS.filter(tab => tab.enBarra).map(tab => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          const pendientes = tab.id === "activities" ? actividadesPendientes : 0;
+          return (
+            <button key={tab.id} type="button" aria-current={isActive ? "page" : undefined} onClick={() => setActiveTab(tab.id)} style={{ WebkitTapHighlightColor: "transparent" }}>
+              <span className="relative">
+                <Icon aria-hidden />
+                {pendientes > 0 && <span className="pt-contador pt-contador--vivo absolute -right-3 -top-2 !h-[17px] !min-w-[17px] !px-1 !text-[10px]" aria-label={`${pendientes} abiertas`}>{pendientes > 9 ? "9+" : pendientes}</span>}
+              </span>
+              {tab.corto}
+            </button>
+          );
+        })}
       </nav>
     </div>
   );

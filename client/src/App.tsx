@@ -30,6 +30,7 @@ const KoiEnVivo = lazy(() => import("./pages/KoiEnVivo"));
 const StorePortal = lazy(() => import("./pages/StorePortal"));
 const GateControl = lazy(() => import("./pages/GateControl"));
 const GuildFeedback = lazy(() => import("./pages/GuildFeedback"));
+const SistemaPortal = lazy(() => import("./pages/SistemaPortal"));
 const WorldFestPass = lazy(() => import("./pages/WorldFestPass"));
 const ProductDetail = lazy(() => import("./pages/ProductDetail"));
 const Checkout = lazy(() => import("./pages/Checkout"));
@@ -257,6 +258,7 @@ function Router() {
         <Route path="/rueda-de-prensa"><Redirect to="/" replace /></Route>
         <Route path="/cosplay" component={CosplayLanding} />
         <Route path="/cosplay/apply" component={CosplayApply} />
+        <Route path="/sistema" component={SistemaPortal} />
         <Route path="/cosplay/guild" component={CosplayGuild} />
         <Route path="/cosplay/guild/:username" component={CosplayProfile} />
         {/* El panel del cosplayer vive en guild.isekaiworld.co. Aquí solo se
@@ -427,36 +429,39 @@ function LayoutGuild() {
       <ScrollToTop />
       <WelcomeToastHandler />
       <InstalarApp />
-      <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#0a0a0a]/95 backdrop-blur" style={{ paddingTop: "env(safe-area-inset-top)" }}>
-        <div className="container flex h-14 max-w-5xl items-center justify-between gap-3">
-          <a href="/" className="flex min-w-0 items-center gap-2.5" aria-label="Inicio del Cosplay Guild">
-            {logo ? <img src={logo} alt="" className="h-7 w-auto max-w-[110px] object-contain" /> : null}
+      <div className="pt">
+      <header className="pt-cabecera">
+        <div className="container flex h-16 max-w-5xl items-center justify-between gap-3">
+          <a href="/" className="flex min-w-0 items-center gap-3" aria-label="Inicio del Cosplay Guild">
+            {logo ? <img src={logo} alt="" className="h-8 w-auto max-w-[110px] object-contain" /> : null}
             {/* En teléfono el nombre va en dos líneas (Cosplay / Guild) para
                 dejar aire entre la marca y las opciones; desde tablet, en una */}
-            <span className="flex flex-col text-[12px] font-black uppercase leading-[1.05] tracking-[0.14em] text-white sm:flex-row sm:gap-[0.4em] sm:text-[13px] sm:leading-none">
+            <span className="flex flex-col font-pt-display text-[12.5px] font-extrabold uppercase leading-[1.05] tracking-[0.16em] text-pt-texto sm:flex-row sm:gap-[0.45em] sm:text-[13.5px] sm:leading-none" style={{ fontStretch: "125%" }}>
               <span>Cosplay</span>
-              <span className="text-[#e5007d]">Guild</span>
+              <span className="pt-texto-portal">Guild</span>
             </span>
           </a>
-          <nav className="flex shrink-0 items-center gap-1 text-[12.5px] font-semibold">
-            <a href="/guild/mejoras" className="rounded-full px-2 py-2 text-[#9a9aa4] transition-colors hover:text-white sm:px-3">Mejoras</a>
-            <a href={enLaWeb("/")} className="rounded-full px-2 py-2 text-[#9a9aa4] transition-colors hover:text-white sm:px-3"><span className="sm:hidden">Web</span><span className="hidden sm:inline">Ir a la web</span></a>
+          <nav className="flex shrink-0 items-center gap-0.5 font-pt-display text-[13px] font-semibold" aria-label="Enlaces">
+            <a href="/guild/mejoras" className="rounded-full px-2.5 py-2 text-pt-texto-2 transition-colors hover:text-pt-texto sm:px-3">Mejoras</a>
+            <a href={enLaWeb("/")} className="rounded-full px-2.5 py-2 text-pt-texto-2 transition-colors hover:text-pt-texto sm:px-3"><span className="sm:hidden">Web</span><span className="hidden sm:inline">Ir a la web</span></a>
             {isAuthenticated && (
-              <button type="button" onClick={() => logout()} title={user?.email ?? undefined} className="rounded-full px-2 py-2 text-[#9a9aa4] transition-colors hover:text-white sm:px-3">Salir</button>
+              <button type="button" onClick={() => logout()} title={user?.email ?? undefined} className="rounded-full px-2.5 py-2 text-pt-texto-2 transition-colors hover:text-pt-texto sm:px-3">Salir</button>
             )}
           </nav>
         </div>
       </header>
-      <main className="min-h-screen bg-[#0a0a0a]">
-        <Suspense fallback={<div className="min-h-screen bg-[#0a0a0a]" />}>
+      <main>
+        <Suspense fallback={<div className="min-h-[60dvh]" />}>
           <Switch>
             <Route path="/" component={CosplayDashboard} />
             <Route path="/cosplay/dashboard"><Redirect to={`/${typeof window !== "undefined" ? window.location.hash : ""}`} replace /></Route>
             <Route path="/guild/mejoras" component={GuildFeedback} />
+            <Route path="/sistema" component={SistemaPortal} />
             <Route component={IrALaWeb} />
           </Switch>
         </Suspense>
       </main>
+      </div>
       <AuthDialog />
     </>
   );

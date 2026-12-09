@@ -1,6 +1,7 @@
 import type { ElementType } from "react";
 import { Check, Copy, Package, XCircle } from "lucide-react";
 import { toast } from "sonner";
+import { Encabezado } from "@/components/portal";
 
 /**
  * El kit de bienvenida del cosplayer y en qué paso va.
@@ -19,7 +20,7 @@ type Props = {
   pasos: Paso[];
 };
 
-const tarjeta = "rounded-2xl border border-white/10 bg-[#16191f]";
+const tarjeta = "pt-tarjeta";
 
 export default function KitGuild({ tieneKit, cargando, pedido, pasos }: Props) {
   const indice = pedido ? pasos.findIndex(s => s.key === pedido.status) : -1;
@@ -40,37 +41,33 @@ export default function KitGuild({ tieneKit, cargando, pedido, pasos }: Props) {
 
   return (
     <div className="flex flex-col gap-5">
-      <div>
-        <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#ff5fb0]">Kit de bienvenida</p>
-        <h2 className="mt-1 text-xl font-black tracking-tight text-white">{titulo}</h2>
-      </div>
+      <Encabezado eyebrow="Kit de bienvenida" titulo={titulo} />
 
       {!tieneKit ? (
-        <div className={`${tarjeta} px-6 py-12 text-center`}>
-          <Package className="mx-auto h-8 w-8 text-[#3a3a44]" aria-hidden />
-          <p className="mt-3 text-sm text-[#8a8a96]">Cuando el equipo te asigne el kit, aquí verás cada paso hasta que llegue a tus manos.</p>
+        <div className="pt-tarjeta pt-vacio">
+          <Package aria-hidden />
+          <p className="mt-3 text-sm text-pt-tenue">Cuando el equipo te asigne el kit, aquí verás cada paso hasta que llegue a tus manos.</p>
         </div>
       ) : cargando || !pedido ? (
         <div className={`${tarjeta} flex justify-center px-6 py-12`} role="status" aria-label="Cargando tu kit">
-          <span className="h-6 w-6 animate-spin rounded-full border-2 border-[#e5007d] border-t-transparent" />
+          <span className="pt-giro" />
         </div>
       ) : (
         <>
-          <section className={`${tarjeta} p-4 sm:p-6`} aria-label="Estado del kit">
-            <div className="mb-5 flex items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
+          <section className="pt-tarjeta pt-tarjeta--portal p-5 sm:p-6" aria-label="Estado del kit">
+            <div className="mb-5 flex items-center justify-between gap-3 border-b border-pt-linea pb-4">
               <div className="min-w-0">
-                <p className="text-xs text-[#8a8a96]">Pedido</p>
-                <p className="truncate font-mono text-sm font-bold text-white">{pedido.orderNumber}</p>
+                <p className="pt-eyebrow">Pedido</p>
+                <p className="pt-cifra mt-1.5 truncate text-[17px] text-pt-texto">{pedido.orderNumber}</p>
               </div>
-              <span className="shrink-0 rounded-full px-3 py-1 text-xs font-bold"
-                style={cancelado ? { color: "#f87171", background: "rgba(248,113,113,0.12)" } : entregado ? { color: "#4ade80", background: "rgba(74,222,128,0.12)" } : { color: "#ff5fb0", background: "rgba(229,0,125,0.12)" }}>
+              <span className={`pt-chip shrink-0 ${cancelado ? "pt-chip--error" : entregado ? "pt-chip--exito" : "pt-chip--magenta"}`}>
                 {cancelado ? "Cancelado" : actual?.label ?? "En proceso"}
               </span>
             </div>
 
             {cancelado ? (
-              <p className="flex items-start gap-2 text-sm text-[#b4b4c2]">
-                <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" aria-hidden />
+              <p className="flex items-start gap-2 text-sm text-pt-texto-2">
+                <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-pt-error-texto" aria-hidden />
                 Si no sabes por qué, escríbele al equipo del Guild.
               </p>
             ) : (
@@ -83,14 +80,14 @@ export default function KitGuild({ tieneKit, cargando, pedido, pasos }: Props) {
                     <li key={paso.key} className="flex gap-3" aria-current={ahora ? "step" : undefined}>
                       <div className="flex flex-col items-center">
                         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
-                          style={hecho ? { background: "#16a34a", color: "#fff" } : ahora ? { background: "#e5007d", color: "#fff" } : { background: "rgba(255,255,255,0.06)", color: "#6f6f7a" }}>
+                          style={hecho ? { background: "rgba(74,222,128,0.16)", color: "var(--pt-exito)" } : ahora ? { background: "var(--pt-magenta-fondo)", color: "#fff", boxShadow: "var(--pt-brillo)" } : { background: "rgba(255,255,255,0.06)", color: "var(--pt-tenue)" }}>
                           <Icono className="h-4 w-4" aria-hidden />
                         </span>
-                        {i < pasos.length - 1 && <span className="h-6 w-0.5" style={{ background: hecho ? "#16a34a" : "rgba(255,255,255,0.08)" }} />}
+                        {i < pasos.length - 1 && <span className="h-6 w-0.5" style={{ background: hecho ? "var(--pt-portal)" : "var(--pt-linea)" }} />}
                       </div>
-                      <p className="pt-1.5 text-sm font-semibold" style={{ color: ahora ? "#ff5fb0" : hecho ? "#d6d6de" : "#6f6f7a" }}>
+                      <p className="pt-1.5 text-sm font-semibold" style={{ color: ahora ? "var(--pt-texto)" : hecho ? "var(--pt-texto-2)" : "var(--pt-tenue)", fontFamily: "var(--pt-display)" }}>
                         {paso.label}
-                        {ahora && <span className="ml-2 text-xs font-normal text-[#8a8a96]">ahora</span>}
+                        {ahora && <span className="ml-2 text-xs font-normal text-pt-tenue">ahora</span>}
                       </p>
                     </li>
                   );
@@ -100,13 +97,13 @@ export default function KitGuild({ tieneKit, cargando, pedido, pasos }: Props) {
           </section>
 
           {pedido.trackingNumber && !cancelado && (
-            <section className={`${tarjeta} flex items-center justify-between gap-3 p-4 sm:p-5`} aria-label="Envío">
+            <section className="pt-tarjeta flex items-center justify-between gap-3 p-5" aria-label="Envío">
               <div className="min-w-0">
-                <p className="text-xs text-[#8a8a96]">Número de guía{pedido.trackingCarrier ? ` · ${pedido.trackingCarrier}` : ""}</p>
-                <p className="truncate font-mono text-base font-bold text-white">{pedido.trackingNumber}</p>
+                <p className="pt-eyebrow">Número de guía{pedido.trackingCarrier ? ` · ${pedido.trackingCarrier}` : ""}</p>
+                <p className="pt-cifra mt-1.5 truncate text-[17px] text-pt-texto">{pedido.trackingNumber}</p>
               </div>
-              <button type="button" onClick={copiarGuia} className="flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full border border-white/15 px-4 text-sm font-bold text-white hover:border-white/40">
-                <Copy className="h-4 w-4" aria-hidden /> Copiar
+              <button type="button" onClick={copiarGuia} className="pt-boton pt-boton--secundario pt-boton--chico shrink-0">
+                <Copy aria-hidden /> Copiar
               </button>
             </section>
           )}
