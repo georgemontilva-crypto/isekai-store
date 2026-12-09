@@ -924,6 +924,21 @@ export const patrocinantes = mysqlTable("patrocinantes", {
   enlace: varchar("enlace", { length: 500 }),
   orden: int("orden").default(0).notNull(),
   activo: boolean("activo").default(true).notNull(),
+  /** Perfil de la marca en el Level Pass (todo opcional) */
+  logoUrl: varchar("logoUrl", { length: 500 }),
+  descripcion: text("descripcion"),
+  categoria: varchar("categoria", { length: 60 }),
+  /** Lo que ofrece a los asistentes, p. ej. «10% mostrando tu Level Pass» */
+  beneficio: varchar("beneficio", { length: 200 }),
+  /** Dónde encontrarla en el evento, p. ej. «Stand 12, pasillo B» */
+  ubicacion: varchar("ubicacion", { length: 120 }),
+  /** Redes, ya como enlaces completos */
+  instagram: varchar("instagram", { length: 300 }),
+  tiktok: varchar("tiktok", { length: 300 }),
+  facebook: varchar("facebook", { length: 300 }),
+  youtube: varchar("youtube", { length: 300 }),
+  x: varchar("x", { length: 300 }),
+  whatsapp: varchar("whatsapp", { length: 300 }),
   /** Veces que se mostró y que se tocó: para rendirle cuentas al patrocinante */
   vistas: int("vistas").default(0).notNull(),
   clics: int("clics").default(0).notNull(),

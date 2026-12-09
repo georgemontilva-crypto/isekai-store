@@ -1221,8 +1221,23 @@ export const appRouter = router({
         imagenUrl: z.string().trim().url().max(500).refine(u => /^https:\/\//i.test(u), "La imagen debe ser https"),
         enlace: z.string().trim().max(500).refine(u => u === "" || /^https:\/\//i.test(u), "El enlace debe empezar con https://").optional().nullable(),
         activo: z.boolean().optional(),
+        // Perfil de la marca en el Level Pass
+        logoUrl: z.string().trim().max(500).refine(u => u === "" || /^https:\/\//i.test(u), "El logo debe ser https").optional().nullable(),
+        descripcion: z.string().trim().max(800).optional().nullable(),
+        categoria: z.string().trim().max(60).optional().nullable(),
+        beneficio: z.string().trim().max(200).optional().nullable(),
+        ubicacion: z.string().trim().max(120).optional().nullable(),
+        instagram: z.string().trim().max(300).optional().nullable(),
+        tiktok: z.string().trim().max(300).optional().nullable(),
+        facebook: z.string().trim().max(300).optional().nullable(),
+        youtube: z.string().trim().max(300).optional().nullable(),
+        x: z.string().trim().max(300).optional().nullable(),
+        whatsapp: z.string().trim().max(300).optional().nullable(),
       }))
-      .mutation(({ input }) => patro.guardar(input)),
+      .mutation(async ({ input }) => {
+        try { return await patro.guardar(input); }
+        catch (e: any) { if (/WhatsApp/.test(e?.message ?? "")) throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); throw e; }
+      }),
     borrar: adminProcedure.input(z.object({ id: z.number().int().positive() })).mutation(({ input }) => patro.borrar(input.id)),
     ordenar: adminProcedure.input(z.object({ ids: z.array(z.number().int().positive()).max(100) })).mutation(({ input }) => patro.ordenar(input.ids)),
     reiniciar: adminProcedure.input(z.object({ id: z.number().int().positive() })).mutation(({ input }) => patro.reiniciarEstadisticas(input.id)),

@@ -64,7 +64,7 @@ export type Boleto = {
 };
 export type Orden = { clave: string; tipo: string; cantidad: number; monto: number; metodo: string; estado: "pendiente" | "rechazado"; fecha: string | Date };
 
-export type SeccionPass = "inicio" | "boletos" | "misiones" | "historial";
+export type SeccionPass = "inicio" | "boletos" | "misiones" | "marcas" | "historial";
 
 /** Las fechas del evento se guardan a medianoche UTC: se muestran en UTC para no correr un día */
 export const fechaEvento = (d: string | Date, opciones: Intl.DateTimeFormatOptions = { day: "numeric", month: "long" }) =>

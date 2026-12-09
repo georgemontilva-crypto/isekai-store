@@ -346,7 +346,20 @@ function VentaDirecta({ mesas, alTerminar }: { mesas: Mesa[]; alTerminar: () => 
 }
 
 // ── Patrocinantes ────────────────────────────────────────────────────────────
-type Patro = { id: number; nombre: string; imagenUrl: string; enlace: string | null; activo: boolean; vistas?: number; clics?: number };
+const REDES_MARCA = [
+  ["instagram", "Instagram", "@marca o enlace"], ["tiktok", "TikTok", "@marca o enlace"], ["facebook", "Facebook", "usuario o enlace"],
+  ["youtube", "YouTube", "@canal o enlace"], ["x", "X (Twitter)", "@marca o enlace"], ["whatsapp", "WhatsApp", "0414 123 4567"],
+] as const;
+type RedMarca = typeof REDES_MARCA[number][0];
+type Patro = { id: number; nombre: string; imagenUrl: string; enlace: string | null; activo: boolean; vistas?: number; clics?: number;
+  logoUrl?: string | null; descripcion?: string | null; categoria?: string | null; beneficio?: string | null; ubicacion?: string | null } & Partial<Record<RedMarca, string | null>>;
+type FormPatro = { id: number; nombre: string; enlace: string; imagenUrl: string; logoUrl: string; descripcion: string; categoria: string; beneficio: string; ubicacion: string } & Record<RedMarca, string>;
+const PATRO_VACIO: FormPatro = { id: 0, nombre: "", enlace: "", imagenUrl: "", logoUrl: "", descripcion: "", categoria: "", beneficio: "", ubicacion: "", instagram: "", tiktok: "", facebook: "", youtube: "", x: "", whatsapp: "" };
+const formDe = (p: Patro): FormPatro => ({
+  id: p.id, nombre: p.nombre, enlace: p.enlace ?? "", imagenUrl: p.imagenUrl, logoUrl: p.logoUrl ?? "", descripcion: p.descripcion ?? "",
+  categoria: p.categoria ?? "", beneficio: p.beneficio ?? "", ubicacion: p.ubicacion ?? "",
+  instagram: p.instagram ?? "", tiktok: p.tiktok ?? "", facebook: p.facebook ?? "", youtube: p.youtube ?? "", x: p.x ?? "", whatsapp: p.whatsapp ?? "",
+});
 
 function Patrocinantes() {
   const utils = trpc.useUtils();
@@ -358,59 +371,81 @@ function Patrocinantes() {
   const ordenar = trpc.patrocinantes.ordenar.useMutation({ onSuccess: refrescar, onError: alFallar });
   const reiniciar = trpc.patrocinantes.reiniciar.useMutation({ onSuccess: () => { toast.success("Contadores en cero"); refrescar(); }, onError: alFallar });
   const subir = useSubirImagen();
-  const [f, setF] = useState({ id: 0, nombre: "", enlace: "", imagenUrl: "" });
-  const [subiendo, setSubiendo] = useState(false);
+  const [f, setF] = useState<FormPatro>(PATRO_VACIO);
+  const [subiendo, setSubiendo] = useState<"banner" | "logo" | null>(null);
 
   const lista = (todos.data ?? []) as unknown as Patro[];
   const mover = (i: number, d: -1 | 1) => { const ids = lista.map(p => p.id); [ids[i], ids[i + d]] = [ids[i + d], ids[i]]; ordenar.mutate({ ids }); };
-  const alElegir = async (a: File | undefined) => {
+  const alElegir = async (a: File | undefined, cual: "banner" | "logo") => {
     if (!a) return;
-    setSubiendo(true);
-    try { setF(x => ({ ...x, imagenUrl: "" })); const { url } = await subir(a); setF(x => ({ ...x, imagenUrl: url })); }
-    catch (e: any) { toast.error(e?.message ?? "No se pudo subir el logo"); } finally { setSubiendo(false); }
+    setSubiendo(cual);
+    try { const { url } = await subir(a); setF(x => (cual === "banner" ? { ...x, imagenUrl: url } : { ...x, logoUrl: url })); }
+    catch (e: any) { toast.error(e?.message ?? "No se pudo subir la imagen"); } finally { setSubiendo(null); }
   };
   const enviar = (e: FormEvent) => {
     e.preventDefault();
     const enlace = f.enlace.trim();
-    if (!f.nombre.trim() || !f.imagenUrl) { toast.error("Escribe el nombre y sube el logo"); return; }
-    if (enlace && !/^https:\/\//i.test(enlace)) { toast.error("El enlace debe empezar con https://"); return; }
-    guardar.mutate({ ...(f.id ? { id: f.id } : {}), nombre: f.nombre.trim(), imagenUrl: f.imagenUrl, enlace }, { onSuccess: () => { toast.success(f.id ? "Patrocinante guardado" : "Patrocinante agregado"); setF({ id: 0, nombre: "", enlace: "", imagenUrl: "" }); } });
+    if (!f.nombre.trim() || !f.imagenUrl) { toast.error("Escribe el nombre y sube el banner"); return; }
+    if (enlace && !/^https:\/\//i.test(enlace)) { toast.error("El sitio web debe empezar con https://"); return; }
+    const { id, ...resto } = f;
+    guardar.mutate({ ...(id ? { id } : {}), ...resto, nombre: f.nombre.trim(), enlace },
+      { onSuccess: () => { toast.success(id ? "Patrocinante guardado" : "Patrocinante agregado"); setF(PATRO_VACIO); } });
   };
+  const campo = (k: keyof FormPatro) => ({ value: String(f[k]), onChange: (e: { target: { value: string } }) => setF(x => ({ ...x, [k]: e.target.value })) });
 
   return (
-    <Panel title="Patrocinantes" lead="Los logos que salen en la portada del Fest, en este orden. Cada uno cuenta cuántas veces se vio y cuántas se tocó.">
+    <Panel title="Patrocinantes" lead="Las marcas aliadas, en este orden. Su banner rota en el Level Pass y en la portada del Fest; al tocarlo se abre su perfil en el Level Pass. Cada una cuenta cuántas veces se vio y cuántas se tocó.">
       <form className="form tie__nuevo" onSubmit={enviar}>
+        <h3 className="ped__sub">{f.id ? `Editar ${f.nombre || "patrocinante"}` : "Nuevo patrocinante"}</h3>
         <div className="form form--inline">
-          <label className="field"><span className="field__label">{f.id ? "Nombre" : "Nuevo patrocinante"}</span><input value={f.nombre} onChange={e => setF({ ...f, nombre: e.target.value })} maxLength={120} placeholder="Nombre de la marca" /></label>
-          <label className="field"><span className="field__label">Enlace</span><input value={f.enlace} onChange={e => setF({ ...f, enlace: e.target.value })} type="url" placeholder="https://… (opcional)" maxLength={500} /></label>
+          <label className="field"><span className="field__label">Nombre de la marca</span><input {...campo("nombre")} maxLength={120} placeholder="Marca" /></label>
+          <label className="field"><span className="field__label">Categoría</span><input {...campo("categoria")} maxLength={60} placeholder="Tienda, bebidas, gaming…" /></label>
+          <label className="field"><span className="field__label">Sitio web</span><input {...campo("enlace")} type="url" placeholder="https://… (opcional)" maxLength={500} /></label>
         </div>
+        <div className="form form--inline">
+          <label className="field tie__ancho"><span className="field__label">Beneficio para los asistentes</span><input {...campo("beneficio")} maxLength={200} placeholder="Ej.: 10% de descuento mostrando tu Level Pass" /></label>
+          <label className="field"><span className="field__label">Dónde está en el evento</span><input {...campo("ubicacion")} maxLength={120} placeholder="Stand 12, pasillo B" /></label>
+        </div>
+        <label className="field"><span className="field__label">Sobre la marca</span><textarea {...campo("descripcion")} rows={3} maxLength={800} placeholder="Qué hacen, qué venden, por qué visitarlos." /><span className="field__hint">{f.descripcion.length}/800 · se ve en su perfil del Level Pass.</span></label>
+        <div className="form form--inline">
+          {REDES_MARCA.map(([k, t, ph]) => (
+            <label key={k} className="field"><span className="field__label">{t}</span><input {...campo(k)} maxLength={300} placeholder={ph} /></label>
+          ))}
+        </div>
+        <p className="field__hint">Las redes aceptan el usuario o el enlace completo; el WhatsApp, el número.</p>
         <div className="tie__acciones">
-          {f.imagenUrl && <img className="fes__logo" src={f.imagenUrl} alt="" />}
-          <input id="patro-logo" type="file" accept="image/*" hidden onChange={e => { void alElegir(e.target.files?.[0]); e.target.value = ""; }} />
-          <label htmlFor="patro-logo" className={`btn btn--ghost btn--small${subiendo ? " is-off" : ""}`}>{subiendo ? "Subiendo…" : f.imagenUrl ? "Cambiar logo" : "Subir logo"}</label>
-          <button className="btn btn--small" type="submit" disabled={guardar.isPending || subiendo}>{f.id ? "Guardar" : "Agregar patrocinante"}</button>
-          {f.id > 0 && <button type="button" className="pa-accion" onClick={() => setF({ id: 0, nombre: "", enlace: "", imagenUrl: "" })}>Cancelar</button>}
+          {f.imagenUrl && <img className="fes__logo" src={f.imagenUrl} alt="Banner" />}
+          <input id="patro-banner" type="file" accept="image/*" hidden onChange={e => { void alElegir(e.target.files?.[0], "banner"); e.target.value = ""; }} />
+          <label htmlFor="patro-banner" className={`btn btn--ghost btn--small${subiendo ? " is-off" : ""}`}>{subiendo === "banner" ? "Subiendo…" : f.imagenUrl ? "Cambiar banner" : "Subir banner (1200 × 500)"}</label>
+          {f.logoUrl && <img className="fes__logo" src={f.logoUrl} alt="Logo" />}
+          <input id="patro-logo" type="file" accept="image/*" hidden onChange={e => { void alElegir(e.target.files?.[0], "logo"); e.target.value = ""; }} />
+          <label htmlFor="patro-logo" className={`btn btn--ghost btn--small${subiendo ? " is-off" : ""}`}>{subiendo === "logo" ? "Subiendo…" : f.logoUrl ? "Cambiar logo" : "Subir logo (cuadrado)"}</label>
+          <button className="btn btn--small" type="submit" disabled={guardar.isPending || subiendo !== null}>{f.id ? "Guardar" : "Agregar patrocinante"}</button>
+          {f.id > 0 && <button type="button" className="pa-accion" onClick={() => setF(PATRO_VACIO)}>Cancelar</button>}
         </div>
       </form>
       {todos.isLoading ? <p className="empty">Cargando…</p> : lista.length === 0 ? <p className="empty">Todavía no hay patrocinantes.</p> : (
         <ul className="ped">
-          {lista.map((p, i) => (
-            <li key={p.id} className="tie__coleccion">
-              <span className="tie__mini fes__mini">{p.imagenUrl ? <img src={p.imagenUrl} alt="" loading="lazy" /> : null}</span>
-              <div className="tie__texto">
-                <span className="ped__quien"><strong>{p.nombre}</strong><span className="ped__insignias">{p.activo === false && <Badge tone="off">Oculto</Badge>}</span></span>
-                <small className="pa-tenue">{p.vistas ?? 0} vistas · {p.clics ?? 0} toques{p.enlace ? ` · ${p.enlace.replace(/^https:\/\//, "")}` : " · sin enlace"}</small>
-                <span className="tie__acciones">
-                  <button type="button" className="pa-accion" disabled={i === 0 || ordenar.isPending} onClick={() => mover(i, -1)}>Subir</button>
-                  <button type="button" className="pa-accion" disabled={i === lista.length - 1 || ordenar.isPending} onClick={() => mover(i, 1)}>Bajar</button>
-                  <button type="button" className="pa-accion" disabled={guardar.isPending} onClick={() => guardar.mutate({ id: p.id, nombre: p.nombre, imagenUrl: p.imagenUrl, enlace: p.enlace ?? "", activo: p.activo === false })}>{p.activo === false ? "Mostrar" : "Ocultar"}</button>
-                  <button type="button" className="pa-accion" onClick={() => { setF({ id: p.id, nombre: p.nombre, enlace: p.enlace ?? "", imagenUrl: p.imagenUrl }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Editar</button>
-                  <Confirmar texto="Poner contadores en cero" pregunta="¿Borrar las vistas y toques de este patrocinante?" si="Sí" disabled={reiniciar.isPending} onSi={() => reiniciar.mutate({ id: p.id })} />
-                  <Confirmar texto="Eliminar" pregunta="¿Eliminar este patrocinante?" si="Sí, eliminar" disabled={borrar.isPending} onSi={() => borrar.mutate({ id: p.id })} />
-                </span>
-              </div>
-            </li>
-          ))}
+          {lista.map((p, i) => {
+            const redes = REDES_MARCA.filter(([k]) => p[k]).length;
+            return (
+              <li key={p.id} className="tie__coleccion">
+                <span className="tie__mini fes__mini">{(p.logoUrl || p.imagenUrl) ? <img src={p.logoUrl || p.imagenUrl} alt="" loading="lazy" /> : null}</span>
+                <div className="tie__texto">
+                  <span className="ped__quien"><strong>{p.nombre}</strong><span className="ped__insignias">{p.activo === false && <Badge tone="off">Oculto</Badge>}</span></span>
+                  <small className="pa-tenue">{p.vistas ?? 0} vistas · {p.clics ?? 0} toques{p.categoria ? ` · ${p.categoria}` : ""} · {redes ? `${redes} red${redes === 1 ? "" : "es"}` : "sin redes"}{p.descripcion ? "" : " · sin descripción"}</small>
+                  <span className="tie__acciones">
+                    <button type="button" className="pa-accion" disabled={i === 0 || ordenar.isPending} onClick={() => mover(i, -1)}>Subir</button>
+                    <button type="button" className="pa-accion" disabled={i === lista.length - 1 || ordenar.isPending} onClick={() => mover(i, 1)}>Bajar</button>
+                    <button type="button" className="pa-accion" disabled={guardar.isPending} onClick={() => guardar.mutate({ id: p.id, nombre: p.nombre, imagenUrl: p.imagenUrl, enlace: p.enlace ?? "", activo: p.activo === false })}>{p.activo === false ? "Mostrar" : "Ocultar"}</button>
+                    <button type="button" className="pa-accion" onClick={() => { setF(formDe(p)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Editar</button>
+                    <Confirmar texto="Poner contadores en cero" pregunta="¿Borrar las vistas y toques de este patrocinante?" si="Sí" disabled={reiniciar.isPending} onSi={() => reiniciar.mutate({ id: p.id })} />
+                    <Confirmar texto="Eliminar" pregunta="¿Eliminar este patrocinante?" si="Sí, eliminar" disabled={borrar.isPending} onSi={() => borrar.mutate({ id: p.id })} />
+                  </span>
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
     </Panel>

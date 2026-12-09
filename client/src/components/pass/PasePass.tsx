@@ -51,7 +51,7 @@ export function TarjetaMision({ a, onCompletar }: { a: Mision; onCompletar?: () 
 }
 
 // ── Inicio del pase ──────────────────────────────────────────────────────
-export function InicioPase({ d, progreso, activo, fechaActiva, demo, ir, alMostrarQR, ensayo }: {
+export function InicioPase({ d, progreso, activo, fechaActiva, demo, ir, alMostrarQR, alTocarMarca, hayMarcas, ensayo }: {
   d: EstadoPase;
   /** Avance hacia el siguiente rango (0–100), animado desde el padre */
   progreso: number;
@@ -60,6 +60,9 @@ export function InicioPase({ d, progreso, activo, fechaActiva, demo, ir, alMostr
   demo: boolean;
   ir: (s: SeccionPass) => void;
   alMostrarQR?: () => void;
+  /** Tocar un banner abre el perfil de la marca */
+  alTocarMarca?: (id: number) => void;
+  hayMarcas?: boolean;
   ensayo?: React.ReactNode;
 }) {
   const color = colorDe(d.rango);
@@ -130,7 +133,14 @@ export function InicioPase({ d, progreso, activo, fechaActiva, demo, ir, alMostr
         ))}
       </section>
 
-      <CarruselPatrocinantes muestra={demo} />
+      <div>
+        <CarruselPatrocinantes muestra={demo} alTocar={alTocarMarca} />
+        {hayMarcas && (
+          <button type="button" onClick={() => ir("marcas")} className="pt-boton pt-boton--fantasma pt-boton--chico mt-1 !px-0">
+            Ver todas las marcas aliadas <ChevronRight aria-hidden />
+          </button>
+        )}
+      </div>
 
       <section aria-labelledby="pase-proximas">
         <div className="mb-3 flex items-end justify-between gap-3">
