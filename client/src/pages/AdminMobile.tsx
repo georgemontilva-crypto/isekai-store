@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { galeriaComoLista } from "@/lib/galeria";
 import { toast } from 'sonner';
 import { trpc } from '@/lib/trpc';
 import { useAuth } from '@/_core/hooks/useAuth';
@@ -964,11 +965,11 @@ function CosplaySection({ onModalChange, jumpTo, onJumpDone }: {
                 <p className="text-sm text-[#666] leading-relaxed">{viewApplication.whyIsekai}</p>
               </div>
 
-              {viewApplication.gallery?.length > 0 && (
+              {galeriaComoLista(viewApplication.gallery).length > 0 && (
                 <div>
                   <p className="font-bold text-[#111] text-xs uppercase tracking-wider mb-2">Galería</p>
                   <div className="grid grid-cols-3 gap-2">
-                    {viewApplication.gallery.map((img: string, i: number) => (
+                    {galeriaComoLista(viewApplication.gallery).map((img: string, i: number) => (
                       <button key={i} onClick={() => setLightboxImg(img)} className="aspect-square overflow-hidden rounded-2xl">
                         <img src={img} className="w-full h-full object-cover active:opacity-80 transition-opacity" alt="" />
                       </button>
@@ -1235,11 +1236,11 @@ function CosplaySection({ onModalChange, jumpTo, onJumpDone }: {
                 </div>
               </div>
 
-              {viewCosplayer.gallery?.length > 0 && (
+              {galeriaComoLista(viewCosplayer.gallery).length > 0 && (
                 <div>
                   <p className="text-xs font-bold text-[#999] uppercase tracking-wider mb-2">Galería</p>
                   <div className="grid grid-cols-3 gap-2">
-                    {viewCosplayer.gallery.map((img: string, i: number) => (
+                    {galeriaComoLista(viewCosplayer.gallery).map((img: string, i: number) => (
                       <button key={i} onClick={() => setLightboxImg(img)} className="aspect-square overflow-hidden rounded-2xl">
                         <img src={img} className="w-full h-full object-cover" alt="" />
                       </button>

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { galeriaComoLista } from "@/lib/galeria";
 import { useParams, Link } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { CheckCircle2, User, ChevronLeft, ChevronRight, Mail } from "lucide-react";
@@ -42,7 +43,7 @@ export default function CosplayProfile() {
   const textura = ajustes?.["textura_fondo"];
   const opacidadTextura = parseFloat(ajustes?.["textura_fondo_opacidad"] ?? "0.28");
 
-  const gallery   = (cosplayer.gallery as string[] | null) ?? [];
+  const gallery   = galeriaComoLista(cosplayer.gallery);
 
   /**
    * Cuatro cosplayers al azar, sin repetir el actual. El orden se calcula a
