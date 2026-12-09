@@ -11,6 +11,7 @@ import { APP, enLaWeb } from "@/lib/appActual";
 import RecortarImagen from "@/components/RecortarImagen";
 import ActivarNotificaciones from "@/components/admin/ActivarNotificaciones";
 import InicioGuild from "@/components/guild/InicioGuild";
+import BilleteraGuild from "@/components/guild/BilleteraGuild";
 type Tab = "home" | "activities" | "wallet" | "redeem" | "kit" | "profile";
 
 const TIER_MULTIPLIERS: Record<string, number> = { bronce: 1, plata: 1.5, oro: 2, diamante: 3, platino: 5 };
@@ -916,81 +917,17 @@ export default function CosplayDashboard() {
                   <ActivarNotificaciones paraPublico />
                 </div>
 
-                {/* Historial del código: comprueba que se está usando, sin
-                    exponer quién compró. */}
-                {(historialCodigo as any[]).length > 0 && (
-                  <div className="mb-8 rounded-2xl border border-white/10 bg-[#16191f] p-5">
-                    <p className="mb-1 text-sm font-bold text-white">Usos de tu código</p>
-                    <p className="mb-4 text-xs text-[#888]">
-                      Cada vez que alguien compra con tu código y el pedido queda pagado.
-                    </p>
-
-                    <div className="flex flex-col gap-2">
-                      {(historialCodigo as any[]).map((h: any) => (
-                        <div
-                          key={h.id}
-                          className="flex items-center justify-between gap-3 border-b border-white/[0.06] pb-2 last:border-0"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-sm text-white">Uso de código</p>
-                            <p className="font-mono text-[11px] text-[#777]">
-                              {h.referencia} ·{" "}
-                              {new Date(h.fecha).toLocaleDateString("es-VE", {
-                                day: "2-digit", month: "short", year: "numeric",
-                              })}
-                            </p>
-                          </div>
-                          <div className="shrink-0 text-right">
-                            {h.dinero > 0 && (
-                              <p className="text-sm font-black text-[#e5007d]">
-                                +${h.dinero.toFixed(2)}
-                              </p>
-                            )}
-                            {h.tickets > 0 && (
-                              <p className="text-[11px] text-[#888]">+{h.tickets} tickets</p>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-
-                {/* Balance cards */}
-                <div className="grid grid-cols-2 gap-4 mb-8">
-                  <div className="bg-[#16191f] border border-white/10 rounded-2xl p-6">
-                    <p className="text-[#888] text-xs uppercase tracking-widest mb-2">Tickets</p>
-                    <p className="text-xl sm:text-2xl font-black text-white">{balance.toLocaleString()}</p>
-                    <p className="text-[#555] text-xs mt-1">Para canjear por descuentos</p>
-                    <button
-                      onClick={() => setActiveTab('redeem')}
-                      className="mt-4 w-full bg-[#e5007d] text-white py-2 rounded-xl text-sm font-semibold hover:bg-[#c4006b] transition-colors"
-                    >
-                      Canjear →
-                    </button>
-                  </div>
-
-                  <div className="bg-[#16191f] border border-[#ffd700]/30 rounded-2xl p-6">
-                    <p className="text-[#888] text-xs uppercase tracking-widest mb-2">Cash</p>
-                    <p className="text-2xl font-black text-[#ffd700]">
-                      ${parseFloat(String(cosplayer?.cashBalance ?? '0')).toFixed(2)} USD
-                    </p>
-                    <p className="text-[#555] text-xs">Consumible o retirable</p>
-                    <div className="flex gap-2 mt-4">
-                      <button
-                        disabled={parseFloat(String(cosplayer?.cashBalance ?? '0')) < MIN_WITHDRAWAL_USD}
-                        onClick={() => setShowWithdraw(true)}
-                        className="flex-1 bg-[#16191f] border border-[#ffd700]/50 text-[#ffd700] py-2 rounded-xl text-xs font-bold disabled:opacity-40 hover:bg-white/[0.06] transition-colors"
-                      >
-                        Retirar
-                      </button>
-                    </div>
-                    {parseFloat(String(cosplayer?.cashBalance ?? '0')) < MIN_WITHDRAWAL_USD && (
-                      <p className="text-[#555] text-[10px] mt-2 text-center">Mínimo $20.00 USD para retirar</p>
-                    )}
-                  </div>
-                </div>
+                {/* Tickets y Dinero: dos contenedores que se deslizan de lado */}
+                <BilleteraGuild
+                  tickets={balance}
+                  dinero={parseFloat(String(cosplayer?.cashBalance ?? '0')) || 0}
+                  minimoRetiro={MIN_WITHDRAWAL_USD}
+                  movimientos={(tickets?.ledger ?? []) as any[]}
+                  retiros={misRetiros as any[]}
+                  tierColor={tierColor}
+                  onCanjear={() => setActiveTab('redeem')}
+                  onRetirar={() => setShowWithdraw(true)}
+                />
 
                 {/* Referral code */}
                 <div className="bg-[#16191f] border border-white/10 rounded-2xl p-6 mb-8">
@@ -1032,55 +969,46 @@ export default function CosplayDashboard() {
                   </div>
                 </div>
 
-                {/* Retiros solicitados */}
-                {(misRetiros as any[]).length > 0 && (
-                  <div className="mb-8">
-                    <p className="text-[#888] text-xs uppercase tracking-widest mb-4">Mis retiros</p>
-                    <ul className="flex flex-col gap-2">
-                      {(misRetiros as any[]).map((r: any) => {
-                        const estado = r.status === 'completed'
-                          ? { texto: 'Pagado', cls: 'bg-green-500/10 text-green-400' }
-                          : r.status === 'rejected'
-                            ? { texto: 'Rechazado · saldo devuelto', cls: 'bg-red-500/10 text-red-400' }
-                            : { texto: 'En revisión', cls: 'bg-yellow-500/10 text-yellow-400' };
-                        return (
-                          <li key={r.id} className="flex items-center justify-between gap-3 bg-[#16191f] border border-white/10 rounded-xl px-4 py-3">
-                            <div className="min-w-0">
-                              <p className="text-white text-sm font-bold">${parseFloat(String(r.amount ?? '0')).toFixed(2)} USD</p>
-                              <p className="text-[#555] text-xs truncate">
-                                {r.paymentMethod ? `${r.paymentMethod} · ` : ''}{r.createdAt ? new Date(r.createdAt).toLocaleDateString('es-VE') : ''}
+                {/* Historial del código: comprueba que se está usando, sin
+                    exponer quién compró. */}
+                {(historialCodigo as any[]).length > 0 && (
+                  <div className="mb-8 rounded-2xl border border-white/10 bg-[#16191f] p-5">
+                    <p className="mb-1 text-sm font-bold text-white">Usos de tu código</p>
+                    <p className="mb-4 text-xs text-[#888]">
+                      Cada vez que alguien compra con tu código y el pedido queda pagado.
+                    </p>
+
+                    <div className="flex flex-col gap-2">
+                      {(historialCodigo as any[]).map((h: any) => (
+                        <div
+                          key={h.id}
+                          className="flex items-center justify-between gap-3 border-b border-white/[0.06] pb-2 last:border-0"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm text-white">Uso de código</p>
+                            <p className="font-mono text-[11px] text-[#777]">
+                              {h.referencia} ·{" "}
+                              {new Date(h.fecha).toLocaleDateString("es-VE", {
+                                day: "2-digit", month: "short", year: "numeric",
+                              })}
+                            </p>
+                          </div>
+                          <div className="shrink-0 text-right">
+                            {h.dinero > 0 && (
+                              <p className="text-sm font-black text-[#e5007d]">
+                                +${h.dinero.toFixed(2)}
                               </p>
-                            </div>
-                            <span className={`shrink-0 text-xs font-bold px-2.5 py-1 rounded-full ${estado.cls}`}>{estado.texto}</span>
-                          </li>
-                        );
-                      })}
-                    </ul>
+                            )}
+                            {h.tickets > 0 && (
+                              <p className="text-[11px] text-[#888]">+{h.tickets} tickets</p>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
 
-                {/* Movement history */}
-                <p className="text-[#888] text-xs uppercase tracking-widest mb-4">Historial de movimientos</p>
-                <div className="flex flex-col gap-2">
-                  {(tickets?.ledger ?? []).map((e: any) => (
-                    <div key={e.id} className="flex items-center justify-between bg-[#16191f] border border-white/10 rounded-xl px-4 py-3">
-                      <div>
-                        <p className="text-white text-sm font-medium">{e.description}</p>
-                        <p className="text-[#555] text-xs">{new Date(e.createdAt).toLocaleDateString('es-VE')}</p>
-                      </div>
-                      <div className="text-right">
-                        {e.amount > 0 && <p className="text-green-400 font-bold text-sm">+{e.amount} tickets</p>}
-                        {parseFloat(e.cashAmount ?? '0') > 0 && (
-                          <p className="text-[#ffd700] font-bold text-sm">+${parseFloat(e.cashAmount).toFixed(2)} USD</p>
-                        )}
-                        {e.amount < 0 && <p className="text-red-400 font-bold text-sm">{e.amount} tickets</p>}
-                      </div>
-                    </div>
-                  ))}
-                  {(!tickets?.ledger || tickets.ledger.length === 0) && (
-                    <p className="text-center text-[#555] text-sm py-8">Sin movimientos aún</p>
-                  )}
-                </div>
 
                 {/* Withdrawal modal */}
                 {showWithdraw && (
