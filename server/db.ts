@@ -1882,7 +1882,23 @@ export async function getMyCosplayerSubmissions(userId: number) {
   if (!db) return [];
   const cosplayer = await getCosplayerByUserId(userId);
   if (!cosplayer) return [];
-  return db.select().from(cosplaySubmissions)
+  // Con el título de la actividad: el portal muestra de qué es cada entrega
+  // (antes solo salía el enlace), aunque la actividad ya no esté activa.
+  return db.select({
+    id: cosplaySubmissions.id,
+    cosplayerId: cosplaySubmissions.cosplayerId,
+    activityId: cosplaySubmissions.activityId,
+    evidenceUrl: cosplaySubmissions.evidenceUrl,
+    phase: cosplaySubmissions.phase,
+    status: cosplaySubmissions.status,
+    pointsAwarded: cosplaySubmissions.pointsAwarded,
+    evaluationDeadline: cosplaySubmissions.evaluationDeadline,
+    evaluatedAt: cosplaySubmissions.evaluatedAt,
+    createdAt: cosplaySubmissions.createdAt,
+    activityTitle: cosplayActivities.title,
+    activityPhases: cosplayActivities.phases,
+  }).from(cosplaySubmissions)
+    .leftJoin(cosplayActivities, eq(cosplayActivities.id, cosplaySubmissions.activityId))
     .where(eq(cosplaySubmissions.cosplayerId, cosplayer.id))
     .orderBy(desc(cosplaySubmissions.createdAt));
 }

@@ -5,7 +5,7 @@ import { comprimirImagen } from "@/lib/comprimirImagen";
 import { REFERRAL_TIERS } from "@shared/referral";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { toast } from "sonner";
-import { User, Package, Zap, Wallet, Tag, LayoutDashboard, Copy, Check, ExternalLink, X, Plus, Upload, Gift, ClipboardList, Settings, Printer, Sparkles, Truck, CheckCircle, ChevronRight, Camera, ImagePlus } from "lucide-react";
+import { User, Package, Zap, Wallet, Tag, LayoutDashboard, Copy, ClipboardList, Settings, Printer, Sparkles, Truck, CheckCircle } from "lucide-react";
 import { openLoginModal } from "@/const";
 import { APP, enLaWeb } from "@/lib/appActual";
 import RecortarImagen from "@/components/RecortarImagen";
@@ -13,6 +13,10 @@ import ActivarNotificaciones from "@/components/admin/ActivarNotificaciones";
 import InicioGuild from "@/components/guild/InicioGuild";
 import BilleteraGuild from "@/components/guild/BilleteraGuild";
 import DescuentosGuild from "@/components/guild/DescuentosGuild";
+import ActividadesGuild from "@/components/guild/ActividadesGuild";
+import PerfilGuild from "@/components/guild/PerfilGuild";
+import KitGuild from "@/components/guild/KitGuild";
+import { galeriaComoLista } from "@/lib/galeria";
 type Tab = "home" | "activities" | "wallet" | "redeem" | "kit" | "profile";
 
 const TIER_MULTIPLIERS: Record<string, number> = { bronce: 1, plata: 1.5, oro: 2, diamante: 3, platino: 5 };
@@ -65,12 +69,6 @@ export default function CosplayDashboard() {
   }, []);
   const entradaFoto = useRef<HTMLInputElement>(null);
   const entradaPortada = useRef<HTMLInputElement>(null);
-  const [submitModal, setSubmitModal] = useState<any>(null);
-  // Enlace que el cosplayer escribe para cada misión, sin abrir modal
-  const [linkPorActividad, setLinkPorActividad] = useState<Record<number, string>>({});
-  // Qué descripción larga está desplegada ("Ver más")
-  const [expandedAct, setExpandedAct] = useState<number | null>(null);
-  const [evidenceUrl, setEvidenceUrl] = useState("");
   const [showWithdraw, setShowWithdraw] = useState(false);
   const [withdrawForm, setWithdrawForm] = useState({ amount: '', paymentMethod: '', paymentDetails: '' });
   const [profileForm, setProfileForm] = useState({
@@ -105,7 +103,7 @@ export default function CosplayDashboard() {
         youtube:      cosplayer.youtube ?? '',
         facebook:     cosplayer.facebook ?? '',
         twitter:      cosplayer.twitter ?? '',
-        gallery:      (cosplayer.gallery as string[] | null) ?? [],
+        gallery:      galeriaComoLista(cosplayer.gallery),
       });
       setProfileInit(true);
     }
@@ -123,14 +121,13 @@ export default function CosplayDashboard() {
     return hechas < totalFases && !vencida;
   });
   const actividadesPendientes = misionesAbiertas.length;
-  const [openLinks, setOpenLinks] = useState<Record<number, boolean>>({});
-  const [newLinks, setNewLinks] = useState<Record<number, string>>({});
   const addEvidence = trpc.cosplay.addEvidence.useMutation({
-    onSuccess: (_, vars) => {
-      setOpenLinks(prev => ({ ...prev, [vars.submissionId]: false }));
-      setNewLinks(prev => ({ ...prev, [vars.submissionId]: '' }));
+    onSuccess: () => {
       refetchSubmissions();
+      toast.success("Enlace añadido");
     },
+    // Antes, si fallaba, no se avisaba nada
+    onError: (e) => toast.error(e.message || "No se pudo añadir el enlace"),
   });
   const { data: tickets }           = trpc.cosplay.getMyTickets.useQuery(undefined,       { enabled: isAuthenticated && !!cosplayer });
   const { data: discountCodes = [] } = trpc.cosplay.getMyDiscountCodes.useQuery(undefined, { enabled: isAuthenticated && !!cosplayer });
@@ -150,8 +147,6 @@ export default function CosplayDashboard() {
     { key: 'shipped',       label: 'Enviado',         icon: Truck        },
     { key: 'delivered',     label: 'Entregado',       icon: CheckCircle  },
   ];
-  const statusOrder = ['pending', 'preparing', 'printing', 'post_printing', 'packed', 'shipped', 'delivered'];
-  const currentStepIndex = kitOrder ? statusOrder.indexOf(kitOrder.status) : 0;
 
   const updateProfile = trpc.cosplay.updateMyProfile.useMutation({
     // Se refresca también lo público: con la caché de un minuto, el perfil y
@@ -167,7 +162,7 @@ export default function CosplayDashboard() {
     onError: () => toast.error("Error al subir imagen"),
   });
   const submitActivity = trpc.cosplay.submitActivity.useMutation({
-    onSuccess: (_d, vars: any) => { utils.cosplay.getMySubmissions.invalidate(); setSubmitModal(null); setEvidenceUrl(""); setLinkPorActividad(prev => ({ ...prev, [vars.activityId]: "" })); toast.success("Fase cargada"); },
+    onSuccess: () => { utils.cosplay.getMySubmissions.invalidate(); toast.success("Enviado. El equipo lo revisará pronto."); },
     onError: (e) => toast.error(e.message),
   });
   const redeemDiscount = trpc.cosplay.redeemDiscount.useMutation({
@@ -456,444 +451,45 @@ export default function CosplayDashboard() {
 
             {/* ── MI PERFIL ── */}
             {activeTab === "profile" && (
-              <div className="max-w-2xl mx-auto">
-
-                {/* Portada: toda la franja se toca para cambiarla */}
-                <label className="group relative block w-full cursor-pointer overflow-hidden rounded-2xl border border-white/10 bg-[#16191f]" style={{ aspectRatio: "3 / 1" }}>
-                  {profileForm.bannerImage
-                    ? <img src={profileForm.bannerImage} alt="Tu portada" className="h-full w-full object-cover" />
-                    : <div className="absolute inset-x-0 top-0 flex h-[62%] flex-col items-center justify-center gap-1 text-[#777]"><ImagePlus size={22} /><span className="text-sm">Agrega una portada</span></div>}
-                  <span className="absolute inset-0 bg-black/0 transition-colors group-hover:bg-black/25" />
-                  <span className="absolute right-2 top-2 flex items-center gap-1.5 rounded-full bg-black/70 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur">
-                    {subiendo === "portada" ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-white/30 border-t-white" /> : <Camera size={13} />}
-                    {subiendo === "portada" ? "Subiendo…" : profileForm.bannerImage ? "Cambiar portada" : "Subir portada"}
-                  </span>
-                  <input type="file" accept="image/*" className="hidden" onChange={handleBannerUpload} disabled={subiendo !== null} />
-                </label>
-
-                {/* Foto de perfil: se toca el círculo para cambiarla */}
-                <div className="relative z-10 -mt-12 mb-3 flex flex-col items-center">
-                  <label className="relative block h-24 w-24 cursor-pointer rounded-full" aria-label="Cambiar foto de perfil">
-                    <span className="block h-full w-full overflow-hidden rounded-full border-4 border-[#0d0d0d] bg-[#16191f]" style={{ outline: `3px solid ${tierColor}` }}>
-                      {profileForm.photo
-                        ? <img src={profileForm.photo} alt="Tu foto" className="h-full w-full object-cover" />
-                        : <span className="flex h-full w-full items-center justify-center"><User size={32} className="text-[#555]" /></span>}
-                      {subiendo === "perfil" && (
-                        <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/50">
-                          <span className="h-6 w-6 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-                        </span>
-                      )}
-                    </span>
-                    <span className="absolute bottom-0 right-0 flex h-8 w-8 items-center justify-center rounded-full border-2 border-[#0d0d0d] bg-[#e5007d] text-white shadow-lg">
-                      <Camera size={14} />
-                    </span>
-                    <input type="file" accept="image/*" className="hidden" onChange={handlePhotoUpload} disabled={subiendo !== null} />
-                  </label>
-                  <p className="mt-2 text-[12px] text-[#777]">Toca la foto o la portada para cambiarlas</p>
-                </div>
-
-                {/* Nombre artístico — no editable */}
-                <div className="text-center mb-3">
-                  <h2 className="text-white font-black text-xl">{cosplayer?.artisticName}</h2>
-                </div>
-
-                {/* Badge tier + tickets + multiplicador */}
-                <div className="flex items-center justify-center gap-3 mb-6 flex-wrap">
-                  <span className="text-xs px-3 py-1 rounded-full font-bold"
-                    style={{ background: tierColor + '20', color: tierColor, border: `1px solid ${tierColor}40` }}>
-                    {(cosplayer?.tier ?? 'bronce').toUpperCase()}
-                  </span>
-                  <span className="text-xs text-[#888]">
-                    🎫 {balance.toLocaleString()} tickets
-                  </span>
-                  <span className="text-xs text-[#888]">
-                    ×{multiplier} multiplicador
-                  </span>
-                </div>
-
-                <hr className="border-white/[0.08] mb-6" />
-
-                {/* Campos de edición */}
-                <div className="flex flex-col gap-4">
-
-                  {/* Nombre artístico */}
-                  <div>
-                    <label className="block text-[#ccc] text-sm font-medium mb-2">Nombre artístico</label>
-                    <input
-                      value={profileForm.artisticName}
-                      onChange={e => setProfileForm(f => ({ ...f, artisticName: e.target.value }))}
-                      placeholder="Cómo quieres que te conozcan"
-                      maxLength={100}
-                      className="w-full px-4 py-3 bg-[#16191f] border border-white/10 rounded-xl text-white text-sm placeholder-[#555] outline-none focus:border-[#e5007d] transition-colors"
-                    />
-                    <p className="mt-1.5 text-[11px] text-[#777]">
-                      Es el nombre con el que apareces en el directorio y en tu enlace público.
-                    </p>
-                  </div>
-
-                  {/* Biografía */}
-                  <div>
-                    <label className="block text-[#ccc] text-sm font-medium mb-2">Biografía</label>
-                    <textarea
-                      value={profileForm.bio}
-                      onChange={e => setProfileForm(f => ({ ...f, bio: e.target.value }))}
-                      rows={4}
-                      placeholder="Cuéntale al mundo quién eres como cosplayer..."
-                      className="w-full px-4 py-3 bg-[#16191f] border border-white/10 rounded-xl text-white text-sm placeholder-[#555] outline-none focus:border-[#e5007d] transition-colors resize-none"
-                    />
-                  </div>
-
-                  {/* Redes sociales */}
-                  <div>
-                    <p className="text-[#ccc] text-sm font-medium mb-3">Redes sociales</p>
-                    <div className="flex flex-col gap-3">
-                      {[
-                        { key: 'instagram', label: 'Instagram', placeholder: 'https://instagram.com/tunombre' },
-                        { key: 'tiktok', label: 'TikTok', placeholder: 'https://tiktok.com/@tunombre' },
-                        { key: 'youtube', label: 'YouTube', placeholder: 'https://youtube.com/@tuchannel' },
-                        { key: 'facebook', label: 'Facebook', placeholder: 'https://facebook.com/tuperfil' },
-                        { key: 'twitter', label: 'Twitter / X', placeholder: 'https://x.com/tunombre' },
-                      ].map(red => (
-                        <div key={red.key}>
-                          <label className="block text-[#888] text-xs mb-1">{red.label}</label>
-                          <input
-                            type="url"
-                            value={(profileForm as any)[red.key] ?? ''}
-                            onChange={e => setProfileForm(f => ({ ...f, [red.key]: e.target.value }))}
-                            placeholder={red.placeholder}
-                            className="w-full px-4 py-3 bg-[#16191f] border border-white/10 rounded-xl text-white text-sm placeholder-[#555] outline-none focus:border-[#e5007d] transition-colors"
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Galería */}
-                  <div>
-                    <label className="block text-[#ccc] text-sm font-medium mb-2">
-                      Galería de cosplays
-                    </label>
-                    <div className="grid grid-cols-3 gap-3">
-                      {profileForm.gallery.map((img, i) => (
-                        <div key={i} className="relative aspect-square rounded-xl overflow-hidden group">
-                          <img src={img} className="w-full h-full object-cover" />
-                          <button
-                            onClick={() => removeGalleryImage(i)}
-                            className="absolute top-1 right-1 bg-black/60 text-white rounded-full w-6 h-6 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-                          >
-                            <X size={12} />
-                          </button>
-                        </div>
-                      ))}
-                      {profileForm.gallery.length < 9 && (
-                        <label className="aspect-square rounded-xl border-2 border-dashed border-white/10 flex flex-col items-center justify-center cursor-pointer hover:border-[#e5007d] transition-colors gap-1">
-                          <Plus size={20} className="text-[#555]" />
-                          <span className="text-[#555] text-xs">Agregar</span>
-                          <input type="file" accept="image/*" multiple className="hidden" onChange={handleGalleryUpload} />
-                        </label>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Botón guardar */}
-                  <button
-                    onClick={handleSaveProfile}
-                    disabled={updateProfile.isPending}
-                    className="w-full bg-[#e5007d] text-white py-3 rounded-xl font-bold hover:bg-[#c4006b] transition-colors mt-2 disabled:opacity-50"
-                  >
-                    {updateProfile.isPending ? "Guardando..." : "Guardar cambios"}
-                  </button>
-
-                </div>
-              </div>
+              <PerfilGuild
+                form={profileForm}
+                cambiar={c => setProfileForm(f => ({ ...f, ...c }))}
+                tierColor={tierColor}
+                subiendo={subiendo}
+                onCambiarImagen={cual => (cual === "perfil" ? entradaFoto : entradaPortada).current?.click()}
+                onAgregarGaleria={handleGalleryUpload}
+                onQuitarGaleria={removeGalleryImage}
+                guardar={handleSaveProfile}
+                guardando={updateProfile.isPending}
+                hayCambios={(["artisticName", "bio", "instagram", "tiktok", "youtube", "facebook", "twitter"] as const)
+                  .some(k => (profileForm[k] ?? "").trim() !== String(cosplayer?.[k] ?? "").trim())}
+                urlPerfilPublico={cosplayer.username ? enLaWeb(`/cosplay/guild/${cosplayer.username}`) : null}
+              />
             )}
 
             {/* ── KIT ── */}
             {activeTab === "kit" && (
-              <div className="max-w-xl mx-auto">
-                <p className="text-xs tracking-widest uppercase text-[#e5007d] mb-2">Kit de bienvenida</p>
-                <h2 className="text-2xl font-black text-white mb-6">Tu kit está en camino</h2>
-
-                {!(cosplayer as any)?.kitOrderId ? (
-                  <div className="bg-[#16191f] border border-white/10 rounded-2xl p-8 text-center">
-                    <Package size={40} className="text-[#555] mx-auto mb-3" />
-                    <p className="text-[#888] text-sm">Tu kit de bienvenida será asignado pronto.</p>
-                  </div>
-                ) : !kitOrder ? (
-                  <div className="bg-[#16191f] border border-white/10 rounded-2xl p-8 text-center">
-                    <div className="animate-spin w-6 h-6 border-2 border-[#e5007d] border-t-transparent rounded-full mx-auto" />
-                  </div>
-                ) : (
-                  <div className="bg-[#16191f] border border-white/10 rounded-2xl p-6">
-                    <div className="flex items-center justify-between mb-6 pb-4 border-b border-white/10">
-                      <div>
-                        <p className="text-[#888] text-xs">Número de orden</p>
-                        <p className="text-white font-black">{kitOrder.orderNumber}</p>
-                      </div>
-                      <span className="text-xs px-3 py-1 rounded-full bg-[#e5007d]/10 text-[#e5007d] font-semibold">
-                        {kitOrder.status}
-                      </span>
-                    </div>
-
-                    <div className="flex flex-col gap-0">
-                      {kitSteps.map((step, i) => {
-                        const isDone    = i < currentStepIndex;
-                        const isCurrent = i === currentStepIndex;
-                        return (
-                          <div key={step.key} className="flex items-start gap-4">
-                            <div className="flex flex-col items-center">
-                              <div className={`w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 ${
-                                isDone    ? 'bg-green-500 text-white' :
-                                isCurrent ? 'bg-[#e5007d] text-white' :
-                                            'bg-white/[0.06] text-[#555]'
-                              }`}>
-                                <step.icon size={16} />
-                              </div>
-                              {i < kitSteps.length - 1 && (
-                                <div className={`w-0.5 h-8 ${isDone ? 'bg-green-500' : 'bg-[#333]'}`} />
-                              )}
-                            </div>
-                            <div className="pt-2 pb-6">
-                              <p className={`text-sm font-semibold ${
-                                isCurrent ? 'text-[#e5007d]' :
-                                isDone    ? 'text-green-400' :
-                                            'text-[#555]'
-                              }`}>
-                                {step.label}
-                              </p>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {kitOrder.status === 'shipped' && (kitOrder as any).trackingNumber && (
-                      <div className="mt-4 p-4 bg-white/[0.06] rounded-xl border border-white/10">
-                        <p className="text-[#888] text-xs mb-1">Número de guía</p>
-                        <p className="text-white font-bold">{(kitOrder as any).trackingNumber}</p>
-                        {(kitOrder as any).trackingCarrier && (
-                          <p className="text-[#555] text-xs mt-1">Transportadora: {(kitOrder as any).trackingCarrier}</p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
+              <KitGuild
+                tieneKit={!!cosplayer?.kitOrderId}
+                cargando={kitOrderQuery.isLoading}
+                pedido={(kitOrder as any) ?? null}
+                pasos={kitSteps}
+              />
             )}
 
             {/* ── ACTIVIDADES ── */}
             {activeTab === "activities" && (
-              <div>
-                <p className="text-[#888] text-sm mb-6">
-                  Completa actividades y envía evidencia. Tu multiplicador:{" "}
-                  <strong style={{ color: tierColor }}>×{multiplier}</strong>
-                </p>
-                <div className="space-y-4 mb-10">
-                  {activities.length === 0 && (
-                    <div className="text-center py-16 border border-white/[0.08] rounded-2xl">
-                      <p className="text-[#555]">No hay actividades activas en este momento.</p>
-                    </div>
-                  )}
-                  {activities.map((act: any) => {
-                    const wouldEarn = Math.round(act.basePoints * multiplier);
-                    const totalFases = act.phases ?? 1;
-                    const entregadas = submissions.filter((s: any) => s.activityId === act.id && s.status !== 'rejected').length;
-                    const siguienteFase = entregadas + 1;
-                    const completada = entregadas >= totalFases;
-                    const venceEl = act.deadline ? new Date(act.deadline) : null;
-                    const vencida = venceEl ? venceEl.getTime() < Date.now() : false;
-                    const bloqueada = completada || vencida;
-                    const pct = Math.round((entregadas / totalFases) * 100);
-                    const faltan = totalFases - entregadas;
-                    const abierta = expandedAct === act.id;
-                    const desc = act.description ?? '';
-                    const descLarga = desc.length > 160;
-
-                    const aliento = entregadas === 0
-                      ? `Esta misión tiene ${totalFases} fases. Sube una publicación distinta en cada una y pega su enlace.`
-                      : faltan === 1
-                        ? '¡Última fase! Con esta entrega reclamas la recompensa completa.'
-                        : `Vas ${pct}% del camino. Te faltan ${faltan} fases para la recompensa.`;
-
-                    return (
-                      <div key={act.id} className="overflow-hidden rounded-2xl border border-white/10 bg-[#16191f]">
-                        {/* Cabecera compacta */}
-                        <div className="p-4">
-                          <div className="mb-2 flex flex-wrap items-center gap-2">
-                            <span className="rounded-full border border-white/10 bg-white/[0.06] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#888]">
-                              {act.type}
-                            </span>
-                            {totalFases > 1 && (
-                              <span className="rounded-full bg-[#e5007d]/15 px-2 py-0.5 text-[10px] font-bold text-[#e5007d]">
-                                {totalFases} fases
-                              </span>
-                            )}
-                            {completada && (
-                              <span className="rounded-full bg-green-500/15 px-2 py-0.5 text-[10px] font-bold text-green-400">
-                                Completada
-                              </span>
-                            )}
-                            {vencida && !completada && (
-                              <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-bold text-red-400">
-                                Vencida
-                              </span>
-                            )}
-                          </div>
-
-                          <p className="text-[15px] font-bold leading-snug text-white">{act.title}</p>
-
-                          {/* Descripción recortada, con "Ver más" */}
-                          {desc && (
-                            <div className="mt-1.5">
-                              <p className={`text-sm leading-relaxed text-[#999] ${!abierta && descLarga ? 'line-clamp-3' : ''}`}
-                                 style={{ overflowWrap: 'anywhere' }}>
-                                {renderDescription(desc)}
-                              </p>
-                              {descLarga && (
-                                <button
-                                  onClick={() => setExpandedAct(abierta ? null : act.id)}
-                                  className="mt-1 text-xs font-bold text-[#e5007d]"
-                                >
-                                  {abierta ? 'Ver menos' : 'Ver más'}
-                                </button>
-                              )}
-                            </div>
-                          )}
-
-                          {/* Recompensa y plazo */}
-                          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                            <span className="font-bold text-[#e5007d]">{wouldEarn.toLocaleString()} tickets</span>
-                            <span className="text-[#666]">·</span>
-                            <span className={venceEl ? (vencida ? 'text-red-400' : 'text-[#aaa]') : 'text-[#666]'}>
-                              {venceEl
-                                ? (vencida ? 'Plazo vencido' : `Hasta el ${venceEl.toLocaleDateString('es-VE', { day: '2-digit', month: 'short' })}`)
-                                : 'Sin fecha límite'}
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Progreso + carga del enlace */}
-                        <div className="border-t border-[#2a2a2a] bg-[#141414] p-4">
-                          {totalFases > 1 && (
-                            <>
-                              <div className="mb-2 flex items-center justify-between text-xs">
-                                <span className="font-bold text-white">
-                                  {completada ? `${totalFases} de ${totalFases} fases` : `Fase ${Math.min(siguienteFase, totalFases)} de ${totalFases}`}
-                                </span>
-                                <span className="font-bold text-[#e5007d]">{pct}%</span>
-                              </div>
-                              <div className="flex gap-1.5">
-                                {Array.from({ length: totalFases }, (_, i) => (
-                                  <div key={i} className={`h-2 flex-1 rounded-full ${i < entregadas ? 'bg-[#e5007d]' : 'bg-[#2e2e2e]'}`} />
-                                ))}
-                              </div>
-                              <p className="mt-2 text-xs leading-relaxed text-[#888]">{aliento}</p>
-                              {venceEl && !completada && (
-                                <p className={`mt-1.5 text-xs font-semibold leading-relaxed ${vencida ? 'text-red-400' : 'text-[#ffd700]'}`}>
-                                  {vencida
-                                    ? 'El plazo pasó sin completar todas las fases: esta misión ya no otorga tickets.'
-                                    : `Completa las ${totalFases} fases antes del plazo o la misión no paga.`}
-                                </p>
-                              )}
-                            </>
-                          )}
-
-                          {/* Campo de enlace + botón, directo aquí */}
-                          {!bloqueada ? (
-                            <div className={totalFases > 1 ? 'mt-3' : ''}>
-                              <label className="mb-1.5 block text-xs font-semibold text-[#aaa]">
-                                {totalFases > 1 ? `Enlace de la fase ${siguienteFase}` : 'Enlace de tu publicación'}
-                              </label>
-                              <input
-                                type="url"
-                                inputMode="url"
-                                value={linkPorActividad[act.id] ?? ''}
-                                onChange={(e) => setLinkPorActividad(prev => ({ ...prev, [act.id]: e.target.value }))}
-                                placeholder="https://instagram.com/p/..."
-                                className="w-full rounded-xl border border-white/10 bg-[#0a0a0a] px-4 text-sm text-white outline-none transition-colors placeholder:text-[#555] focus:border-[#e5007d]"
-                                style={{ minHeight: 46 }}
-                              />
-                              <button
-                                onClick={() => submitActivity.mutate({
-                                  activityId: act.id,
-                                  evidenceUrl: (linkPorActividad[act.id] ?? '').trim(),
-                                  phase: siguienteFase,
-                                })}
-                                disabled={!(linkPorActividad[act.id] ?? '').trim() || submitActivity.isPending}
-                                className="mt-2 w-full rounded-xl bg-[#e5007d] text-sm font-bold text-white transition-colors hover:bg-[#c4006b] disabled:cursor-not-allowed disabled:bg-[#2a2a2a] disabled:text-[#555]"
-                                style={{ minHeight: 46, WebkitTapHighlightColor: 'transparent' }}
-                              >
-                                {submitActivity.isPending
-                                  ? 'Cargando...'
-                                  : totalFases > 1 ? `Cargar fase ${siguienteFase}` : 'Cargar enlace'}
-                              </button>
-                            </div>
-                          ) : (
-                            <p className={`text-center text-xs font-semibold ${completada ? 'text-green-400' : 'text-red-400'} ${totalFases > 1 ? 'mt-3' : ''}`}>
-                              {completada ? '✓ Misión completada — en evaluación' : 'Esta misión ya no admite entregas'}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-                {submissions.length > 0 && (
-                  <>
-                    <p className="text-xs font-bold uppercase tracking-wider text-[#555] mb-3">Mis envíos</p>
-                    <div className="space-y-2">
-                      {submissions.map((s: any) => {
-                        let evidenceUrls: string[] = [];
-                        try { evidenceUrls = JSON.parse(s.evidenceUrl); } catch { evidenceUrls = [s.evidenceUrl]; }
-                        return (
-                          <div key={s.id} className="flex flex-col gap-2 bg-[#16191f] border border-white/10 rounded-xl px-4 py-3">
-                            <div className="flex flex-col gap-1">
-                              {evidenceUrls.map((url: string, i: number) => (
-                                <a key={i} href={url} target="_blank" rel="noopener noreferrer"
-                                  className="text-[#888] hover:text-[#ccc] flex items-center gap-1.5 text-xs truncate">
-                                  <ExternalLink size={11} />
-                                  <span className="truncate">{url}</span>
-                                </a>
-                              ))}
-                            </div>
-                            <div className="flex items-center justify-between">
-                              <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${s.status === 'approved' ? 'bg-green-500/10 text-green-400' : s.status === 'rejected' ? 'bg-red-500/10 text-red-400' : 'bg-yellow-500/10 text-yellow-400'}`}>
-                                {s.status === 'approved' ? 'Aprobada' : s.status === 'rejected' ? 'Rechazada' : 'Pendiente'}
-                              </span>
-                              {s.status === 'pending' && (
-                                <button
-                                  onClick={() => setOpenLinks(prev => ({ ...prev, [s.id]: !prev[s.id] }))}
-                                  className="text-xs text-[#e5007d] font-semibold"
-                                >
-                                  + Agregar link
-                                </button>
-                              )}
-                            </div>
-                            {openLinks[s.id] && (
-                              <div className="flex gap-2 mt-1">
-                                <input
-                                  type="text"
-                                  value={newLinks[s.id] ?? ''}
-                                  onChange={e => setNewLinks(prev => ({ ...prev, [s.id]: e.target.value }))}
-                                  placeholder="https://..."
-                                  className="flex-1 bg-white/[0.06] border border-white/10 rounded-lg px-3 py-2 text-white text-xs outline-none focus:border-[#e5007d]"
-                                />
-                                <button
-                                  onClick={() => addEvidence.mutate({ submissionId: s.id, url: newLinks[s.id] ?? '' })}
-                                  disabled={!newLinks[s.id] || addEvidence.isPending}
-                                  className="bg-[#e5007d] text-white px-3 rounded-lg text-xs font-bold disabled:opacity-40"
-                                >
-                                  +
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </>
-                )}
-              </div>
+              <ActividadesGuild
+                actividades={activities as any[]}
+                entregas={submissions as any[]}
+                multiplier={multiplier}
+                tierColor={tierColor}
+                enviando={submitActivity.isPending}
+                enviar={(activityId, url, phase) => submitActivity.mutateAsync({ activityId, evidenceUrl: url, phase })}
+                agregando={addEvidence.isPending}
+                agregarEnlace={(submissionId, url) => addEvidence.mutateAsync({ submissionId, url })}
+                renderDescripcion={renderDescription}
+              />
             )}
 
             {/* ── BILLETERA ── */}
@@ -1084,47 +680,6 @@ export default function CosplayDashboard() {
         </div>
       </div>
 
-      {/* Modal evidencia */}
-      {submitModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <motion.div initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} className="bg-[#16191f] border border-white/10 rounded-2xl w-full max-w-md p-6 shadow-2xl">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="font-bold text-white">Enviar evidencia</h3>
-              <button onClick={() => setSubmitModal(null)} className="text-[#888] hover:text-white transition-colors"><X size={18} /></button>
-            </div>
-            <p className="text-[#888] text-sm mb-5">{submitModal.title}</p>
-            {evidenceUrl !== 'Participación confirmada — me uní al grupo' ? (
-              <div className="mb-5">
-                <label className="block text-xs font-bold uppercase tracking-wider text-[#888] mb-1.5">Link de evidencia (post, reel, etc.)</label>
-                <input
-                  type="url"
-                  value={evidenceUrl}
-                  onChange={e => setEvidenceUrl(e.target.value)}
-                  placeholder="https://instagram.com/p/..."
-                  className="w-full px-4 py-3 rounded-xl bg-white/[0.06] border border-white/10 text-white placeholder-[#555] outline-none focus:border-[#e5007d] text-sm"
-                />
-              </div>
-            ) : (
-              <div className="bg-[#16191f] border border-[#e5007d]/30 rounded-xl px-4 py-3 mb-5">
-                <p className="text-[#e5007d] text-sm font-semibold">✓ Participación registrada</p>
-                <p className="text-[#888] text-xs mt-1">El admin verificará tu participación y asignará los tickets.</p>
-              </div>
-            )}
-            <div className="flex gap-3">
-              <button
-                disabled={!evidenceUrl || submitActivity.isPending}
-                onClick={() => submitActivity.mutate({ activityId: submitModal.id, evidenceUrl, phase: submitModal._fase ?? 1 })}
-                className="flex-1 py-3 bg-[#e5007d] rounded-full font-bold text-sm hover:bg-[#c4006b] transition-colors disabled:opacity-50 text-white"
-              >
-                {submitActivity.isPending ? "Enviando..." : "Enviar actividad"}
-              </button>
-              <button onClick={() => setSubmitModal(null)} className="px-5 py-3 bg-white/[0.06] border border-white/10 rounded-full font-bold text-sm text-[#ccc] hover:border-[#444] transition-colors">
-                Cancelar
-              </button>
-            </div>
-          </motion.div>
-        </div>
-      )}
 
       {/* Barra inferior tipo app — solo en teléfono */}
       <nav
