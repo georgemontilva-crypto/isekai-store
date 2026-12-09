@@ -1,10 +1,11 @@
 import { randomBytes } from "crypto";
-import { origenParaEnlace, appDeHost } from "./apps";
+import { SignJWT, jwtVerify } from "jose";
+import { origenParaEnlace, appDeHost, esAppCerrada, direccionDeApp, type AppAparte } from "./apps";
 import { correoTieneAcceso, esAdminPorCorreo } from "../accesoApp";
 import type { Express, Request, Response } from "express";
 import axios from "axios";
 import { COOKIE_NAME } from "@shared/const";
-import { signSession } from "./sdk";
+import { signSession, authenticateRequest } from "./sdk";
 import { getSessionCookieOptions } from "./cookies";
 import { ENV } from "./env";
 import { notifyWelcome, sendMagicLinkEmail } from "./notification";
@@ -22,6 +23,48 @@ function callbackUrl() {
   console.log("[OAuth] APP_URL env:", process.env.APP_URL);
   console.log("[OAuth] callbackUrl:", url);
   return url;
+}
+
+/**
+ * Pase entre direcciones propias.
+ *
+ * La sesión se guarda por dirección: quien entró en www no está dentro en
+ * guild.… . Para no pedirle que entre dos veces, la web le da un pase firmado
+ * que dura un minuto y sirve una sola vez; la app lo recibe y abre la sesión
+ * de ESA MISMA cuenta. El destino nunca viene del navegador: solo se puede
+ * pasar a las apps abiertas de esta lista (las de Equipo y Admin tienen su
+ * propia puerta y no aceptan pases).
+ */
+const APPS_CON_PASE: AppAparte[] = ["guild"];
+const PASE_MS = 60_000;
+const pasesUsados = new Map<string, number>();
+const secretoPase = () => new TextEncoder().encode(ENV.cookieSecret);
+
+async function crearPase(openId: string, app: AppAparte): Promise<string> {
+  return new SignJWT({ openId, uso: "pase", app })
+    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+    .setJti(randomBytes(16).toString("hex"))
+    .setExpirationTime(Math.floor((Date.now() + PASE_MS) / 1000))
+    .sign(secretoPase());
+}
+
+async function leerPase(pase: string, app: AppAparte): Promise<string | null> {
+  try {
+    const { payload } = await jwtVerify(pase, secretoPase(), { algorithms: ["HS256"] });
+    if (payload.uso !== "pase" || payload.app !== app) return null;
+    if (typeof payload.openId !== "string" || typeof payload.jti !== "string") return null;
+    // Una sola vez: se anota hasta que caduque
+    const ahora = Date.now();
+    pasesUsados.forEach((vence, id) => { if (vence < ahora) pasesUsados.delete(id); });
+    if (pasesUsados.has(payload.jti)) return null;
+    pasesUsados.set(payload.jti, ahora + PASE_MS + 5_000);
+    return payload.openId;
+  } catch { return null; }
+}
+
+/** Ruta interna segura para volver tras entrar (nunca otra web) */
+function rutaInterna(valor: unknown): string {
+  return typeof valor === "string" && /^\/[A-Za-z0-9\-_/]{0,120}$/.test(valor) && !valor.startsWith("//") ? valor : "/";
 }
 
 function isOwner(email: string | null | undefined): boolean {
@@ -83,6 +126,10 @@ export function registerOAuthRoutes(app: Express): void {
       access_type:   "offline",
       prompt:        "select_account",
     });
+    // Si se pidió desde una app abierta (el Guild), Google devuelve esta
+    // marca y al terminar se vuelve a esa app con un pase
+    const volver = appDeHost(req);
+    if ((APPS_CON_PASE as string[]).includes(volver)) params.set("state", volver);
     res.redirect(`${GOOGLE_AUTH_URL}?${params.toString()}`);
   });
 
@@ -127,6 +174,10 @@ export function registerOAuthRoutes(app: Express): void {
       } catch (e) { console.warn("[Auth] No se pudo vincular la tienda:", e); }
 
       await setSessionCookie(req, res, openId, name ?? "");
+      const volver = APPS_CON_PASE.find(a => a === req.query.state);
+      if (volver) {
+        return res.redirect(`${direccionDeApp(volver)}/api/auth/recibir?p=${await crearPase(openId, volver)}&bienvenida=1`);
+      }
       res.redirect("/?welcome=1");
     } catch (err) {
       console.error("[Auth] Google callback error:", err);
@@ -143,7 +194,8 @@ export function registerOAuthRoutes(app: Express): void {
 
     try {
       // En las apps solo entra el correo al que se le asignó el rol
-      const paraApp = appDeHost(req) !== "web" ? appDeHost(req) : (req.body?.app === "equipo" || req.body?.app === "admin" ? req.body.app : null);
+      const deHost = appDeHost(req);
+      const paraApp = esAppCerrada(deHost) ? deHost : (req.body?.app === "equipo" || req.body?.app === "admin" ? req.body.app : null);
       if (paraApp && !(await correoTieneAcceso(email, paraApp))) {
         return res.status(403).json({ error: "sin_acceso" });
       }
@@ -193,6 +245,40 @@ export function registerOAuthRoutes(app: Express): void {
       console.error("[Auth] Verify error:", err);
       res.redirect("/?auth=error");
     }
+  });
+
+  // ── GET /api/auth/pasar?a=guild&ir=/ruta ─────────────────────────────────────
+  // La web manda a una app abierta: si hay sesión, va con su pase
+  app.get("/api/auth/pasar", async (req: Request, res: Response) => {
+    const destino = APPS_CON_PASE.find(a => a === req.query.a);
+    if (!destino) return res.redirect("/");
+    const ir = rutaInterna(req.query.ir);
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const usuario = await authenticateRequest(req).catch(() => null);
+      if (!usuario) return res.redirect(`${direccionDeApp(destino)}${ir}`);
+      res.redirect(`${direccionDeApp(destino)}/api/auth/recibir?p=${await crearPase(usuario.openId, destino)}&ir=${encodeURIComponent(ir)}`);
+    } catch (err) {
+      console.error("[Auth] Pase:", err);
+      res.redirect(`${direccionDeApp(destino)}${ir}`);
+    }
+  });
+
+  // ── GET /api/auth/recibir?p=pase ─────────────────────────────────────────────
+  // La app abierta recibe el pase y abre la sesión de esa misma cuenta
+  app.get("/api/auth/recibir", async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    const aqui = appDeHost(req);
+    const ir = rutaInterna(req.query.ir);
+    const destino = APPS_CON_PASE.find(a => a === aqui);
+    if (!destino || typeof req.query.p !== "string") return res.redirect(ir);
+    try {
+      const openId = await leerPase(req.query.p, destino);
+      const usuario = openId ? await db.getUserByOpenId(openId) : null;
+      if (usuario) await setSessionCookie(req, res, usuario.openId, usuario.name ?? "");
+    } catch (err) { console.error("[Auth] Recibir pase:", err); }
+    res.redirect(req.query.bienvenida === "1" ? "/?welcome=1" : ir);
   });
 
   // ── POST /api/auth/logout ────────────────────────────────────────────────────

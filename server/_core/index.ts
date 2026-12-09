@@ -129,6 +129,10 @@ async function startServer() {
     max: 30,
     standardHeaders: true,
     legacyHeaders: false,
+    // El pase entre la web y la app del Guild ocurre en cada visita al panel:
+    // no es un intento de entrada y no debe gastar el límite (va firmado,
+    // dura un minuto y solo abre la sesión que ya existía)
+    skip: req => req.path === '/pasar' || req.path === '/recibir',
   }));
   // Subida de comprobantes sin sesión (checkout de invitados)
   app.use('/api/trpc/orders.uploadReceiptPublic', rateLimit({
@@ -167,7 +171,8 @@ async function startServer() {
       // pantalla del teléfono no se confundan con la web: Equipo en cian y
       // Admin en morado (la web, en magenta)
       const deApp = appDeHost(req);
-      if (deApp !== 'web') {
+      // (El Guild usa el ícono de la marca, en magenta, como la web)
+      if (deApp === 'equipo' || deApp === 'admin') {
         res.setHeader('Cache-Control', 'public, max-age=3600');
         res.setHeader('Vary', 'Host');
         return res.redirect(302, `/icons/isekai-${deApp}-192.png`);
@@ -249,6 +254,31 @@ async function startServer() {
       const ajustes = await db.getAllSettings();
       // Cada app aparte se instala con su propio nombre y abre en su inicio
       const deApp = appDeHost(req);
+      if (deApp === 'guild') {
+        const icono = ajustes['pwa_icon_url'];
+        res.setHeader('Content-Type', 'application/manifest+json');
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.setHeader('Vary', 'Host');
+        return res.json({
+          id: '/',
+          name: 'Isekai Cosplay Guild',
+          short_name: 'Guild',
+          description: 'Tus misiones, tu billetera y tu perfil del Isekai Cosplay Guild.',
+          start_url: '/?origen=app',
+          scope: '/',
+          display: 'standalone',
+          display_override: ['standalone', 'minimal-ui'],
+          background_color: '#0a0a0a',
+          theme_color: '#0a0a0a',
+          orientation: 'portrait-primary',
+          icons: icono
+            ? [{ src: icono, sizes: '192x192', type: 'image/png', purpose: 'any' }, { src: icono, sizes: '512x512', type: 'image/png', purpose: 'any' }]
+            : [{ src: '/icons/isekai-192.png', sizes: '192x192', type: 'image/png', purpose: 'any maskable' }, { src: '/icons/isekai-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }],
+          lang: 'es',
+          dir: 'ltr',
+          categories: ['entertainment', 'social'],
+        });
+      }
       if (deApp !== 'web') {
         res.setHeader('Content-Type', 'application/manifest+json');
         res.setHeader('Cache-Control', 'public, max-age=3600');

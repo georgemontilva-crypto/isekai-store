@@ -873,7 +873,7 @@ export async function createManualOrder(input: {
   items: Array<{ productName: string; quantity: number; price: string }>;
   total: string;
   notes?: string;
-  shippingAddress?: Record<string, any>;
+  shippingAddress?: { street: string; city: string; state: string; country: string; zip: string };
 }) {
   const db = await getDb();
   if (!db) throw new Error('DB not available');
@@ -886,7 +886,7 @@ export async function createManualOrder(input: {
     customerName: input.customerName,
     customerEmail: input.customerEmail,
     customerPhone: input.customerPhone ?? '',
-    shippingAddress: input.shippingAddress ?? {},
+    shippingAddress: input.shippingAddress ?? { street: '', city: '', state: '', country: '', zip: '' },
     total: input.total,
     subtotal: input.total,
     status: 'pending',
@@ -1186,7 +1186,25 @@ export async function getCosplayerByUserId(userId: number) {
   const db = await getDb();
   if (!db) return null;
   const result = await db.select().from(cosplayers).where(eq(cosplayers.userId, userId)).limit(1);
-  return result[0] ?? null;
+  if (result[0]) return result[0];
+
+  /**
+   * La misma persona puede tener dos cuentas con el mismo correo: una al
+   * entrar con Google y otra al entrar con el enlace del correo. El perfil de
+   * cosplayer queda atado a la primera que usó, así que al entrar por la otra
+   * vía veía «No eres cosplayer aún». Ambas vías comprueban el correo, por lo
+   * que si otra cuenta con ESE MISMO correo tiene el perfil, es el suyo.
+   */
+  const [yo] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
+  const correo = (yo?.email ?? "").trim().toLowerCase();
+  if (!correo) return null;
+  const gemelas = await db.select({ id: users.id }).from(users)
+    .where(and(sql`LOWER(${users.email}) = ${correo}`, sql`${users.id} <> ${userId}`));
+  for (const g of gemelas) {
+    const r = await db.select().from(cosplayers).where(eq(cosplayers.userId, g.id)).limit(1);
+    if (r[0]) return r[0];
+  }
+  return null;
 }
 
 export async function getCosplayerById(id: number) {
@@ -1321,7 +1339,7 @@ export async function approveCosplayApplication(input: {
     bio: app.bio ?? null,
     photo: app.photo ?? null,
     bannerImage: app.bannerImage ?? null,
-    gallery: app.gallery ?? null,
+    gallery: Array.isArray(app.gallery) ? (app.gallery as string[]) : null,
     tier: input.tier,
     totalFollowers: input.totalFollowers,
     instagram: app.instagram,
@@ -1473,11 +1491,14 @@ export async function submitCosplayActivity(
   const fase = input.phase ?? 1;
   if (fase < 1 || fase > totalFases) throw new Error('Fase inválida');
 
-  const previas = await db.select().from(cosplaySubmissions)
+  // Las entregas rechazadas no cuentan: esa fase se puede volver a entregar.
+  // Antes el panel la ofrecía de nuevo pero aquí se respondía «Ya entregaste
+  // la fase», y la misión quedaba bloqueada para siempre.
+  const previas = (await db.select().from(cosplaySubmissions)
     .where(and(
       eq(cosplaySubmissions.cosplayerId, cosplayer.id),
       eq(cosplaySubmissions.activityId, input.activityId),
-    ));
+    ))).filter(p => p.status !== 'rejected');
 
   if (previas.some(p => (p.phase ?? 1) === fase)) {
     throw new Error(`Ya entregaste la fase ${fase} de esta misión`);
@@ -1595,11 +1616,15 @@ export async function evaluateCosplaySubmission(input: { submissionId: number; p
     }
   }
 
-  await db.update(cosplaySubmissions).set({
+  // Una entrega se evalúa UNA sola vez: el cambio solo ocurre si sigue
+  // pendiente. Antes, aprobarla dos veces (doble toque, o desde el panel del
+  // computador y el del teléfono) acreditaba los tickets dos veces.
+  const [resEval] = await db.update(cosplaySubmissions).set({
     status: input.status,
     pointsAwarded: finalPoints,
     evaluatedAt: new Date(),
-  }).where(eq(cosplaySubmissions.id, input.submissionId));
+  }).where(and(eq(cosplaySubmissions.id, input.submissionId), eq(cosplaySubmissions.status, 'pending'))) as any;
+  if (!filasAfectadas(resEval)) throw new Error('Esta entrega ya fue evaluada');
 
   if (input.status === 'approved' && finalPoints > 0) {
     await db.update(cosplayers)
@@ -1655,9 +1680,12 @@ export async function redeemCosplayDiscountCode(userId: number, discountPercent:
     throw new Error(`Tickets insuficientes. Necesitas ${cost}, tienes ${cosplayer.ticketBalance}`);
   }
   const code = `ISK-${discountPercent}OFF-${nanoid(8).toUpperCase()}`;
-  await db.update(cosplayers)
+  // Solo descuenta si los tickets alcanzan en ese momento (dos canjes a la
+  // vez dejaban el saldo en negativo y entregaban dos códigos)
+  const [resCanje] = await db.update(cosplayers)
     .set({ ticketBalance: sql`ticketBalance - ${cost}` })
-    .where(eq(cosplayers.id, cosplayer.id));
+    .where(and(eq(cosplayers.id, cosplayer.id), sql`ticketBalance >= ${cost}`)) as any;
+  if (!filasAfectadas(resCanje)) throw new Error(`Tickets insuficientes. Necesitas ${cost}.`);
   await db.insert(cosplayDiscountCodes).values({ cosplayerId: cosplayer.id, code, discountPercent, ticketCost: cost });
   await db.insert(cosplayTicketLedger).values({
     cosplayerId: cosplayer.id, amount: -cost, type: 'redeemed',
@@ -2015,6 +2043,23 @@ export async function creditCashToReferrer(
   }
 }
 
+/** Los retiros de un cosplayer, para que vea en qué va cada uno */
+export async function getCashWithdrawalsOfCosplayer(cosplayerId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select({
+    id: cosplayCashWithdrawals.id,
+    amount: cosplayCashWithdrawals.amount,
+    status: cosplayCashWithdrawals.status,
+    paymentMethod: cosplayCashWithdrawals.paymentMethod,
+    createdAt: cosplayCashWithdrawals.createdAt,
+    processedAt: cosplayCashWithdrawals.processedAt,
+  }).from(cosplayCashWithdrawals)
+    .where(eq(cosplayCashWithdrawals.cosplayerId, cosplayerId))
+    .orderBy(desc(cosplayCashWithdrawals.id))
+    .limit(50);
+}
+
 export async function getCashWithdrawals(status?: string) {
   const db = await getDb();
   if (!db) return [];
@@ -2034,11 +2079,15 @@ export async function processWithdrawal(id: number, status: string, notes?: stri
     .where(eq(cosplayCashWithdrawals.id, id)))[0];
   if (!withdrawal) throw new Error('Not found');
 
-  await db.update(cosplayCashWithdrawals).set({
+  // Un retiro se procesa UNA sola vez. El cambio de estado solo ocurre si
+  // sigue pendiente: así, dos toques seguidos (o dos paneles abiertos) no
+  // devuelven el saldo dos veces ni devuelven un retiro que ya se pagó.
+  const [res] = await db.update(cosplayCashWithdrawals).set({
     status,
     processedAt: new Date(),
     notes,
-  }).where(eq(cosplayCashWithdrawals.id, id));
+  }).where(and(eq(cosplayCashWithdrawals.id, id), eq(cosplayCashWithdrawals.status, 'pending'))) as any;
+  if (!filasAfectadas(res)) throw new Error('Este retiro ya fue procesado');
 
   if (status === 'rejected') {
     await db.update(cosplayers)
@@ -2057,9 +2106,10 @@ export async function getUserById(id: number) {
 export async function requestCashWithdrawal(cosplayerId: number, amount: number, paymentMethod: string, paymentDetails: string) {
   const db = await getDb();
   if (!db) throw new Error("DB not available");
-  await db.update(cosplayers)
-    .set({ cashBalance: sql`cashBalance - ${amount}` })
-    .where(eq(cosplayers.id, cosplayerId));
+  // El descuento solo ocurre si el saldo alcanza EN ESE MOMENTO: con dos
+  // solicitudes a la vez, antes ambas pasaban la revisión y el saldo quedaba
+  // en negativo.
+  if (!(await descontarSaldoCosplayer(cosplayerId, amount))) throw new Error('Saldo insuficiente');
   await db.insert(cosplayCashWithdrawals).values({
     cosplayerId,
     amount: String(amount),
@@ -2069,12 +2119,27 @@ export async function requestCashWithdrawal(cosplayerId: number, amount: number,
   });
 }
 
-export async function deductCosplayerCash(cosplayerId: number, amount: number) {
+/** Filas que cambió un UPDATE (el controlador lo devuelve de dos formas) */
+function filasAfectadas(res: any): number {
+  return Number(res?.affectedRows ?? res?.[0]?.affectedRows ?? 0);
+}
+
+/**
+ * Descuenta del saldo en dólares solo si alcanza, en una sola operación.
+ * Devuelve false si no alcanzó (no se descuenta nada).
+ */
+async function descontarSaldoCosplayer(cosplayerId: number, amount: number): Promise<boolean> {
   const db = await getDb();
   if (!db) throw new Error("DB not available");
-  await db.update(cosplayers)
+  if (!(amount > 0)) return false;
+  const [res] = await db.update(cosplayers)
     .set({ cashBalance: sql`cashBalance - ${amount}` })
-    .where(eq(cosplayers.id, cosplayerId));
+    .where(and(eq(cosplayers.id, cosplayerId), sql`cashBalance >= ${amount}`)) as any;
+  return filasAfectadas(res) > 0;
+}
+
+export async function deductCosplayerCash(cosplayerId: number, amount: number) {
+  if (!(await descontarSaldoCosplayer(cosplayerId, amount))) throw new Error('Saldo insuficiente');
 }
 
 /**
@@ -2425,16 +2490,19 @@ export async function redeemGiftCard(code: string, userId: number | null, orderI
   const card = rows[0];
   if (!card) return false;
 
-  const newUses = (card.currentUses ?? 0) + 1;
-  const isExhausted = newUses >= (card.maxUses ?? 1);
-
-  await db.update(giftCards).set({
-    currentUses: newUses,
-    status: isExhausted ? 'used' : 'active',
+  // El uso se suma en la base, no aquí: con dos pedidos a la vez, antes los
+  // dos leían «lleva 0 usos» y la tarjeta de un solo uso servía dos veces.
+  const [resUso] = await db.update(giftCards).set({
+    currentUses: sql`COALESCE(${giftCards.currentUses}, 0) + 1`,
+    status: sql`IF(COALESCE(${giftCards.currentUses}, 0) + 1 >= COALESCE(${giftCards.maxUses}, 1), 'used', 'active')`,
     usedBy: userId,
     usedAt: new Date(),
     orderId,
-  }).where(eq(giftCards.code, code.toUpperCase()));
+  }).where(and(
+    eq(giftCards.id, card.id),
+    sql`COALESCE(${giftCards.currentUses}, 0) < COALESCE(${giftCards.maxUses}, 1)`,
+  )) as any;
+  if (!filasAfectadas(resUso)) return false;
 
   if (userId) {
     await db.insert(giftCardUsages).values({
@@ -3290,7 +3358,7 @@ export async function listarFeedback(estado?: string) {
     return {
       ...f,
       autorNombre: f.anonimo ? null : (autor?.artisticName ?? null),
-      autorFoto: f.anonimo ? null : (autor?.avatarUrl ?? null),
+      autorFoto: f.anonimo ? null : (autor?.photo ?? null),
     };
   });
 }
@@ -3378,11 +3446,15 @@ export async function marcarPedidoPagado(
     }
 
     // Se comprueba en el libro para no pagar dos veces el mismo pedido
-    const libro = await db.select().from(cosplayTicketLedger);
-    const yaPagado = libro.some(
-      l => l.type === "earned" &&
-           (l.description ?? "").toUpperCase().includes(pedido.orderNumber.toUpperCase()),
-    );
+    // (Se busca solo ese pedido: antes se traía el libro ENTERO en cada
+    // aprobación de pago, y con el tiempo eso hacía lento el panel.)
+    const libro = await db.select({ id: cosplayTicketLedger.id }).from(cosplayTicketLedger)
+      .where(and(
+        eq(cosplayTicketLedger.type, "earned"),
+        sql`UPPER(${cosplayTicketLedger.description}) LIKE ${"%" + pedido.orderNumber.toUpperCase() + "%"}`,
+      ))
+      .limit(1);
+    const yaPagado = libro.length > 0;
 
     if (!yaPagado) {
       const comision = getReferralCash(total);
@@ -3550,10 +3622,14 @@ export async function historialDeCodigo(cosplayerId: number) {
   const db = await getDb();
   if (!db) return [];
 
+  // Solo lo que viene de una VENTA con su código (lleva el número de orden).
+  // Antes salían aquí también los tickets de misiones y los dados a mano,
+  // todos rotulados como «Uso de código».
   const libro = await db.select().from(cosplayTicketLedger)
     .where(and(
       eq(cosplayTicketLedger.cosplayerId, cosplayerId),
       eq(cosplayTicketLedger.type, "earned"),
+      sql`${cosplayTicketLedger.description} LIKE '%Orden %'`,
     ))
     .orderBy(desc(cosplayTicketLedger.id))
     .limit(100);

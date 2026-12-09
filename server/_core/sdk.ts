@@ -51,6 +51,8 @@ export async function verifySession(
       algorithms: ["HS256"],
     });
     const { openId, name } = payload as Record<string, unknown>;
+    // Un pase entre apps (oauth.ts) no es una sesión: solo sirve en /api/auth/recibir
+    if ((payload as Record<string, unknown>).uso === "pase") return null;
     if (typeof openId !== "string" || !openId) return null;
     return { openId, name: typeof name === "string" ? name : "" };
   } catch {

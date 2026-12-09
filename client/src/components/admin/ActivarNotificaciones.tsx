@@ -19,7 +19,12 @@ function claveABytes(base64: string): ArrayBuffer {
   return Uint8Array.from(b, c => c.charCodeAt(0)).buffer as ArrayBuffer;
 }
 
-export default function ActivarNotificaciones() {
+/**
+ * `paraPublico`: se usa fuera del panel (la billetera del cosplayer). Si el
+ * servidor aún no tiene las claves, no se muestra nada: ese aviso técnico es
+ * para el administrador, no para quien usa el portal.
+ */
+export default function ActivarNotificaciones({ paraPublico = false }: { paraPublico?: boolean } = {}) {
   const [estado, setEstado] = useState<Estado>("cargando");
   const [trabajando, setTrabajando] = useState(false);
   const { data: clave, isLoading } = trpc.push.clave.useQuery(undefined, { staleTime: Infinity });
@@ -116,6 +121,7 @@ export default function ActivarNotificaciones() {
   }
 
   if (estado === "sinClaves") {
+    if (paraPublico) return null;
     return (
       <div className={caja} style={{ ...estiloCaja, borderColor: "rgba(251,191,36,0.3)" }}>
         <Bell size={18} className="shrink-0 text-[#fbbf24]" />

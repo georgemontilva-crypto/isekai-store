@@ -108,7 +108,7 @@ const BlogPost = lazy(() => import("./pages/BlogPost"));
 const Collections = lazy(() => import("./pages/Collections"));
 import { trpc } from "@/lib/trpc";
 import { useSocket } from "./hooks/useSocket";
-import { APP, ES_APP } from "@/lib/appActual";
+import { APP, ES_APP, ES_GUILD, enLaWeb } from "@/lib/appActual";
 import { useApps } from "@/lib/appsAparte";
 import { useAuth } from "@/_core/hooks/useAuth";
 
@@ -160,9 +160,9 @@ function ScrollToTop() {
  *   de="admin"   → app de Admin
  *   de="gestion" → pantallas del administrador que también están en la del Equipo
  */
-function SoloEnSuApp({ de, publico, children }: { de: "equipo" | "admin" | "gestion"; publico?: boolean; children: ReactNode }) {
+function SoloEnSuApp({ de, publico, children }: { de: "equipo" | "admin" | "gestion" | "guild"; publico?: boolean; children: ReactNode }) {
   const apps = useApps();
-  const destino = de === "admin" ? apps.admin : de === "gestion" ? apps.admin ?? apps.equipo : apps.equipo;
+  const destino = de === "guild" ? apps.guild : de === "admin" ? apps.admin : de === "gestion" ? apps.admin ?? apps.equipo : apps.equipo;
 
   /* El QR impreso en cada boleto apunta a la web (/vender/CÓDIGO). Si lo abre
      el comprador con su cámara, sigue a su Level Pass aquí mismo; solo quien
@@ -174,8 +174,16 @@ function SoloEnSuApp({ de, publico, children }: { de: "equipo" | "admin" | "gest
   const mudar = Boolean(destino) && !decidiendo && (!publico || esDelEquipo);
 
   useEffect(() => {
-    if (mudar && destino) window.location.replace(`${destino}${window.location.pathname}${window.location.search}`);
-  }, [mudar, destino]);
+    if (!mudar || !destino) return;
+    // Al Guild se llega con un pase: quien ya entró en la web no tiene que
+    // volver a entrar allí (su inicio es el panel del cosplayer)
+    if (de === "guild") {
+      const ir = window.location.pathname.startsWith("/guild/mejoras") ? "/guild/mejoras" : "/";
+      window.location.replace(`/api/auth/pasar?a=guild&ir=${encodeURIComponent(ir)}`);
+      return;
+    }
+    window.location.replace(`${destino}${window.location.pathname}${window.location.search}`);
+  }, [mudar, destino, de]);
 
   if (decidiendo || mudar) return <div className="min-h-screen bg-black" />;
   return <>{children}</>;
@@ -227,7 +235,7 @@ function Router() {
         {/* Control de acceso: pantalla del portero */}
         <Route path="/acceso">{() => <SoloEnSuApp de="equipo"><GateControl /></SoloEnSuApp>}</Route>
         {/* Buzón de mejoras del Guild */}
-        <Route path="/guild/mejoras" component={GuildFeedback} />
+        <Route path="/guild/mejoras">{() => <SoloEnSuApp de="guild"><GuildFeedback /></SoloEnSuApp>}</Route>
         {/* Zona del evento: espacio propio, fuera de la tienda */}
         <Route path="/worldfest/pass" component={WorldFestPass} />
         {/* Invitación a la rueda de negocios del World Fest */}
@@ -251,7 +259,9 @@ function Router() {
         <Route path="/cosplay/apply" component={CosplayApply} />
         <Route path="/cosplay/guild" component={CosplayGuild} />
         <Route path="/cosplay/guild/:username" component={CosplayProfile} />
-        <Route path="/cosplay/dashboard" component={CosplayDashboard} />
+        {/* El panel del cosplayer vive en guild.isekaiworld.co. Aquí solo se
+            ve mientras esa dirección no funcione */}
+        <Route path="/cosplay/dashboard">{() => <SoloEnSuApp de="guild"><CosplayDashboard /></SoloEnSuApp>}</Route>
         <Route path="/blog" component={Blog} />
         <Route path="/blog/:slug" component={BlogPost} />
         <Route path="/collections" component={Collections} />
@@ -394,8 +404,62 @@ function LayoutApp() {
   );
 }
 
+/**
+ * App del Cosplay Guild (guild.isekaiworld.co): el portal de los cosplayers,
+ * solo. Su inicio es el panel (perfil, kit, misiones, billetera y canjes);
+ * también vive aquí el buzón de mejoras. Cualquier otra dirección es de la
+ * web pública y se abre allá.
+ */
+function IrALaWeb() {
+  const [ubicacion] = useLocation();
+  useEffect(() => { window.location.replace(enLaWeb(`${ubicacion}${window.location.search}`)); }, [ubicacion]);
+  return null;
+}
+function LayoutGuild() {
+  useSocket();
+  const [location] = useLocation();
+  const { user, isAuthenticated, logout } = useAuth();
+  const { data: ajustes } = trpc.settings.getAll.useQuery();
+  const logo = ajustes?.["store_logo_dark_url"] || ajustes?.["store_logo_url"] || "";
+  useEffect(() => { document.title = "Isekai Cosplay Guild"; }, [location]);
+  return (
+    <>
+      <ScrollToTop />
+      <WelcomeToastHandler />
+      <InstalarApp />
+      <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#0a0a0a]/95 backdrop-blur" style={{ paddingTop: "env(safe-area-inset-top)" }}>
+        <div className="container flex h-14 max-w-5xl items-center justify-between gap-3">
+          <a href="/" className="flex min-w-0 items-center gap-2.5" aria-label="Inicio del Cosplay Guild">
+            {logo ? <img src={logo} alt="" className="h-7 w-auto max-w-[110px] object-contain" /> : null}
+            <span className="whitespace-nowrap text-[12px] font-black uppercase tracking-[0.12em] text-white sm:text-[13px] sm:tracking-[0.14em]">Cosplay <span className="text-[#e5007d]">Guild</span></span>
+          </a>
+          <nav className="flex shrink-0 items-center gap-1 text-[12.5px] font-semibold">
+            <a href="/guild/mejoras" className="rounded-full px-2 py-2 text-[#9a9aa4] transition-colors hover:text-white sm:px-3">Mejoras</a>
+            <a href={enLaWeb("/")} className="rounded-full px-2 py-2 text-[#9a9aa4] transition-colors hover:text-white sm:px-3"><span className="sm:hidden">Web</span><span className="hidden sm:inline">Ir a la web</span></a>
+            {isAuthenticated && (
+              <button type="button" onClick={() => logout()} title={user?.email ?? undefined} className="rounded-full px-2 py-2 text-[#9a9aa4] transition-colors hover:text-white sm:px-3">Salir</button>
+            )}
+          </nav>
+        </div>
+      </header>
+      <main className="min-h-screen bg-[#0a0a0a]">
+        <Suspense fallback={<div className="min-h-screen bg-[#0a0a0a]" />}>
+          <Switch>
+            <Route path="/" component={CosplayDashboard} />
+            <Route path="/cosplay/dashboard"><Redirect to="/" replace /></Route>
+            <Route path="/guild/mejoras" component={GuildFeedback} />
+            <Route component={IrALaWeb} />
+          </Switch>
+        </Suspense>
+      </main>
+      <AuthDialog />
+    </>
+  );
+}
+
 function AppRoot() {
   const [location] = useLocation();
+  if (ES_GUILD) return <LayoutGuild />;
   if (ES_APP) return <LayoutApp />;
   if (location.startsWith("/links")) return (
     <Suspense fallback={<div className="min-h-screen bg-[#0a0a0a]" />}>

@@ -88,7 +88,7 @@ import {
   evaluateCosplaySubmission, getAllCosplaySubmissions, addEvidenceToSubmission, getAdminUsers,
   getCosplayerByReferralCode, creditCashToReferrer, getCashWithdrawals, revisarComisiones, historialDeCodigo, marcarPedidoPagado,
   checkReferralEligibility, isCosplayerEmail, getMyActivityProgress,
-  processWithdrawal, getUserById, requestCashWithdrawal, deductCosplayerCash,
+  processWithdrawal, getUserById, requestCashWithdrawal, deductCosplayerCash, getCashWithdrawalsOfCosplayer,
   deleteCosplayer, resumenAntesDeEliminar, grantTicketsManually, findUserByEmail, getDb,
   getBlogPosts, getBlogPostBySlug, createBlogPost, updateBlogPost, deleteBlogPost,
   incrementBlogViews, getBlogCategories, createBlogCategory, deleteBlogCategory,
@@ -559,7 +559,7 @@ export const appRouter = router({
         try {
           await notifyOwner({
             title: `Nueva orden — ${order.orderNumber}`,
-            body: `
+            content: `
     <h1>Nueva orden recibida</h1>
     <p>Se ha recibido una nueva orden en Isekai World.</p>
     <div class="order-box">
@@ -816,7 +816,8 @@ export const appRouter = router({
             customerName: input.customerName,
             customerEmail: input.customerEmail,
             customerPhone: input.customerPhone ?? '',
-            shippingAddress: JSON.stringify({ street: '', city: '', country: '' }),
+            // Objeto, no texto: la columna es JSON y un texto quedaba guardado dos veces codificado
+            shippingAddress: { street: '', city: '', state: '', country: '', zip: '' },
             subtotal: input.total,
             total: input.total,
             status: 'pending',
@@ -3065,7 +3066,9 @@ export const appRouter = router({
       .mutation(async ({ input, ctx }) => {
         await guardPublicForm(input, clientIp(ctx.req), { form: 'cosplay-apply', max: 3 });
         const { hp, elapsedMs, captchaToken, ...datos } = input;
-        await createCosplayApplication(datos);
+        // La cuenta es la de la sesión, nunca la que diga el navegador: antes
+        // cualquiera podía enviar la solicitud a nombre de la cuenta de otro.
+        await createCosplayApplication({ ...datos, userId: ctx.user?.id });
         try {
           const admins = await getAdminUsers();
           for (const admin of admins) {
@@ -3302,7 +3305,7 @@ export const appRouter = router({
         const result = await grantTicketsManually(input.cosplayerId, input.basePoints, input.reason);
         const cosplayer = await getCosplayerById(input.cosplayerId);
         if (cosplayer) {
-          const user = await getUserById(cosplayer.userId);
+          const user = cosplayer.userId ? await getUserById(cosplayer.userId) : null;
           if (user?.email) {
             notifyCosplayTicketsGranted(
               user.email,
@@ -3366,7 +3369,11 @@ export const appRouter = router({
         if (parseFloat(cosplayer.cashBalance ?? '0') < input.amount) {
           throw new TRPCError({ code: 'BAD_REQUEST', message: `Saldo insuficiente. Tienes $${parseFloat(cosplayer.cashBalance ?? '0').toFixed(2)} USD` });
         }
-        await requestCashWithdrawal(cosplayer.id, input.amount, input.paymentMethod, input.paymentDetails);
+        try { await requestCashWithdrawal(cosplayer.id, input.amount, input.paymentMethod, input.paymentDetails); }
+        catch (e) {
+          if ((e as Error).message === 'Saldo insuficiente') throw new TRPCError({ code: 'BAD_REQUEST', message: 'Saldo insuficiente' });
+          throw e;
+        }
         try {
           await notifyOwner({
             title: `Solicitud de retiro — ${cosplayer.artisticName}`,
@@ -3375,6 +3382,12 @@ export const appRouter = router({
         } catch { /* non-critical */ }
         return { success: true };
       }),
+
+    /** Los retiros del propio cosplayer, con su estado */
+    getMyWithdrawals: protectedProcedure.query(async ({ ctx }) => {
+      const cosplayer = await getCosplayerByUserId(ctx.user.id);
+      return cosplayer ? getCashWithdrawalsOfCosplayer(cosplayer.id) : [];
+    }),
 
     getWithdrawals: adminProcedure
       .input(z.object({ status: z.string().optional() }))
@@ -3399,7 +3412,8 @@ export const appRouter = router({
         if (parseFloat(cosplayer.cashBalance ?? '0') < input.amount) {
           throw new TRPCError({ code: 'BAD_REQUEST', message: 'Saldo insuficiente' });
         }
-        await deductCosplayerCash(cosplayer.id, input.amount);
+        try { await deductCosplayerCash(cosplayer.id, input.amount); }
+        catch { throw new TRPCError({ code: 'BAD_REQUEST', message: 'Saldo insuficiente' }); }
         return { success: true, newBalance: parseFloat(cosplayer.cashBalance ?? '0') - input.amount };
       }),
   }),
