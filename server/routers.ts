@@ -3066,7 +3066,9 @@ export const appRouter = router({
       .mutation(async ({ input, ctx }) => {
         await guardPublicForm(input, clientIp(ctx.req), { form: 'cosplay-apply', max: 3 });
         const { hp, elapsedMs, captchaToken, ...datos } = input;
-        await createCosplayApplication(datos);
+        // La cuenta es la de la sesión, nunca la que diga el navegador: antes
+        // cualquiera podía enviar la solicitud a nombre de la cuenta de otro.
+        await createCosplayApplication({ ...datos, userId: ctx.user?.id });
         try {
           const admins = await getAdminUsers();
           for (const admin of admins) {
@@ -3367,7 +3369,11 @@ export const appRouter = router({
         if (parseFloat(cosplayer.cashBalance ?? '0') < input.amount) {
           throw new TRPCError({ code: 'BAD_REQUEST', message: `Saldo insuficiente. Tienes $${parseFloat(cosplayer.cashBalance ?? '0').toFixed(2)} USD` });
         }
-        await requestCashWithdrawal(cosplayer.id, input.amount, input.paymentMethod, input.paymentDetails);
+        try { await requestCashWithdrawal(cosplayer.id, input.amount, input.paymentMethod, input.paymentDetails); }
+        catch (e) {
+          if ((e as Error).message === 'Saldo insuficiente') throw new TRPCError({ code: 'BAD_REQUEST', message: 'Saldo insuficiente' });
+          throw e;
+        }
         try {
           await notifyOwner({
             title: `Solicitud de retiro — ${cosplayer.artisticName}`,
@@ -3400,7 +3406,8 @@ export const appRouter = router({
         if (parseFloat(cosplayer.cashBalance ?? '0') < input.amount) {
           throw new TRPCError({ code: 'BAD_REQUEST', message: 'Saldo insuficiente' });
         }
-        await deductCosplayerCash(cosplayer.id, input.amount);
+        try { await deductCosplayerCash(cosplayer.id, input.amount); }
+        catch { throw new TRPCError({ code: 'BAD_REQUEST', message: 'Saldo insuficiente' }); }
         return { success: true, newBalance: parseFloat(cosplayer.cashBalance ?? '0') - input.amount };
       }),
   }),
