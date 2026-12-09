@@ -58,6 +58,8 @@ async function startServer() {
   try {
     const { asegurarColumnasPatrocinantes } = await import("../patrocinantes");
     await asegurarColumnasPatrocinantes();
+    const { asegurarTablasMarcas } = await import("../marcas");
+    await asegurarTablasMarcas();
   } catch (e) { console.error("[Arranque] Patrocinantes:", e); }
   // Columnas nuevas del Cosplay Guild (antes de atender: la lista de entregas las lee)
   try {
@@ -312,6 +314,31 @@ async function startServer() {
           lang: 'es',
           dir: 'ltr',
           categories: ['entertainment', 'social'],
+        });
+      }
+      if (deApp === 'marcas') {
+        const icono = ajustes['pwa_icon_url'];
+        res.setHeader('Content-Type', 'application/manifest+json');
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.setHeader('Vary', 'Host');
+        return res.json({
+          id: '/',
+          name: 'Marcas · Isekai World Fest',
+          short_name: 'Marcas',
+          description: 'El portal de las marcas aliadas del Isekai World Fest.',
+          start_url: '/?origen=app',
+          scope: '/',
+          display: 'standalone',
+          display_override: ['standalone', 'minimal-ui'],
+          background_color: '#08070c',
+          theme_color: '#08070c',
+          orientation: 'portrait-primary',
+          icons: icono
+            ? [{ src: icono, sizes: '192x192', type: 'image/png', purpose: 'any' }, { src: icono, sizes: '512x512', type: 'image/png', purpose: 'any' }]
+            : [{ src: '/icons/isekai-192.png', sizes: '192x192', type: 'image/png', purpose: 'any maskable' }, { src: '/icons/isekai-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }],
+          lang: 'es',
+          dir: 'ltr',
+          categories: ['business'],
         });
       }
       if (deApp !== 'web') {

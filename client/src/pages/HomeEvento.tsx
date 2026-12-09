@@ -821,6 +821,9 @@ export default function HomeEvento() {
         ]} />
       </div>
 
+      {/* ═══ MARCAS ALIADAS: cada una abre su perfil ═══ */}
+      <MarcasAliadas en={en} />
+
       {/* ═══ 009 ACCESO ═══ */}
       <section id="pk-acceso" className="pk-sec pk-acceso">
         <div className="pk-ancho">
@@ -863,5 +866,37 @@ export default function HomeEvento() {
         <button onClick={() => ir("pk-acceso")}>{e.ctaAviso}</button>
       </div>
     </div>
+  );
+}
+
+/** Franja de marcas aliadas: logos que llevan a su perfil (/marcas/ID). Sin marcas no se muestra */
+function MarcasAliadas({ en }: { en: boolean }) {
+  const { data = [] } = trpc.patrocinantes.publicos.useQuery(undefined, { staleTime: 5 * 60_000 });
+  if (data.length === 0) return null;
+  const conBeneficio = data.filter((m: any) => m.beneficio).length;
+  return (
+    <section id="pk-marcas" className="pk-sec pk-oscuro" aria-labelledby="pk-marcas-titulo">
+      <div className="pk-ancho">
+        <p className="pk-mono pk-etq mb-2">{en ? "ALLIED BRANDS" : "MARCAS ALIADAS"}</p>
+        <h2 id="pk-marcas-titulo" className="pk-cond mb-3 text-[30px] leading-[0.95] text-white sm:text-5xl">{en ? "They make the Fest possible" : "Hacen posible el Fest"}</h2>
+        <p className="pk-texto mb-7">
+          {en ? "Tap a brand to see what they do, where to find them and their socials." : "Toca una marca para ver qué hacen, dónde encontrarlas y sus redes."}
+          {conBeneficio > 0 && (en ? ` ${conBeneficio} with perks for Level Pass holders.` : ` ${conBeneficio} con beneficios para quien tiene su Level Pass.`)}
+        </p>
+        <ul className="grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6">
+          {data.slice(0, 12).map((m: any) => (
+            <li key={m.id}>
+              <Link href={`/marcas/${m.id}`} className="group flex flex-col items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.03] p-3 text-center transition-colors hover:border-white/30">
+                <span className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-xl bg-black/40">
+                  {(m.logoUrl || m.imagenUrl) ? <img src={m.logoUrl || m.imagenUrl} alt="" loading="lazy" className={`h-full w-full ${m.logoUrl ? "object-contain p-[12%]" : "object-cover"}`} /> : <span className="pk-cond text-3xl text-white/60">{m.nombre.charAt(0)}</span>}
+                </span>
+                <span className="line-clamp-2 text-[12.5px] font-semibold leading-tight text-white">{m.nombre}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+        <Link href="/marcas" className="pk-mono mt-6 inline-flex items-center gap-1.5 text-[12px] font-bold text-[#6ff0ff] hover:underline">{en ? "SEE ALL BRANDS" : "VER TODAS LAS MARCAS"} <ChevronRight size={14} /></Link>
+      </div>
+    </section>
   );
 }

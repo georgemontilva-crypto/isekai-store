@@ -1,5 +1,5 @@
 import type { ElementType, ReactNode } from "react";
-import { Camera, Check, ChevronRight, Copy, ExternalLink, Package, Pencil, Tag, Ticket, Wallet, Zap } from "lucide-react";
+import { Camera, Check, ChevronRight, Copy, ExternalLink, Gift, Package, Pencil, Tag, Ticket, Wallet, Zap } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -15,7 +15,7 @@ import { toast } from "sonner";
  * avisa a qué sección ir. Cada cifra es un botón que lleva a donde se gestiona.
  */
 
-export type SeccionGuild = "home" | "activities" | "wallet" | "redeem" | "kit" | "profile";
+export type SeccionGuild = "home" | "activities" | "wallet" | "redeem" | "benefits" | "kit" | "profile";
 
 type Mision = { id: number; title: string; basePoints: number; deadline?: string | Date | null };
 
@@ -37,6 +37,8 @@ type Props = {
   codigosDisponibles: number;
   /** Tickets que cuesta el descuento más barato */
   costoMinimoDescuento: number;
+  /** Beneficios activos de marcas aliadas para el Guild */
+  beneficiosMarcas?: number;
   /** Estado del kit en palabras, o null si no tiene kit asignado */
   estadoKit: string | null;
   urlPerfilPublico: string | null;
@@ -114,7 +116,7 @@ export default function InicioGuild(p: Props) {
   };
 
   const leFaltan = Math.max(0, p.costoMinimoDescuento - p.tickets);
-  const sinNadaPendiente = p.misiones.length === 0 && p.entregasEnRevision === 0 && p.retirosEnRevision === 0 && p.codigosDisponibles === 0 && !p.estadoKit;
+  const sinNadaPendiente = p.misiones.length === 0 && p.entregasEnRevision === 0 && p.retirosEnRevision === 0 && p.codigosDisponibles === 0 && !p.estadoKit && !p.beneficiosMarcas;
 
   return (
     <div className="flex flex-col gap-4 sm:gap-5">
@@ -236,6 +238,10 @@ export default function InicioGuild(p: Props) {
             {p.retirosEnRevision > 0 && (
               <Pendiente Icono={Wallet} titulo={p.retirosEnRevision === 1 ? "1 retiro en revisión" : `${p.retirosEnRevision} retiros en revisión`}
                 detalle="Te avisamos cuando se pague" accion="Ver" onClick={() => p.ir("wallet")} />
+            )}
+            {(p.beneficiosMarcas ?? 0) > 0 && (
+              <Pendiente Icono={Gift} titulo={p.beneficiosMarcas === 1 ? "1 marca aliada tiene un beneficio para ti" : `${p.beneficiosMarcas} marcas aliadas tienen beneficios para ti`}
+                detalle="Muestra tu QR en su stand para usarlo" accion="Ver" onClick={() => p.ir("benefits")} />
             )}
             {p.estadoKit && (
               <Pendiente Icono={Package} titulo="Tu kit" detalle={p.estadoKit} accion="Seguir" onClick={() => p.ir("kit")} />

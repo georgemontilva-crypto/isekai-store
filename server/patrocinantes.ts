@@ -66,7 +66,7 @@ export async function listarPublicos() {
   try {
     const db = await getDb();
     if (!db) return [];
-    return await db.select({
+    const lista = await db.select({
       id: patrocinantes.id, nombre: patrocinantes.nombre,
       imagenUrl: patrocinantes.imagenUrl, enlace: patrocinantes.enlace,
       logoUrl: patrocinantes.logoUrl, descripcion: patrocinantes.descripcion, categoria: patrocinantes.categoria,
@@ -75,6 +75,10 @@ export async function listarPublicos() {
       youtube: patrocinantes.youtube, x: patrocinantes.x, whatsapp: patrocinantes.whatsapp,
     }).from(patrocinantes).where(eq(patrocinantes.activo, true))
       .orderBy(asc(patrocinantes.orden), asc(patrocinantes.id)).limit(60);
+    // El beneficio del Level Pass: el que la marca propuso y el equipo aprobó
+    // (si lo pausó, no se muestra). Si la marca nunca usó su portal, el del panel.
+    const delPortal = await (await import("./marcas")).beneficiosPassPorMarca();
+    return lista.map(m => (delPortal.has(m.id) ? { ...m, beneficio: delPortal.get(m.id) ?? null } : m));
   } catch {
     // Si la tabla todavía no existe (falta la migración), no se rompe la página
     return [];
@@ -91,6 +95,8 @@ export type DatosPatrocinante = {
   id?: number; nombre: string; imagenUrl: string; enlace?: string | null; activo?: boolean;
   logoUrl?: string | null; descripcion?: string | null; categoria?: string | null; beneficio?: string | null; ubicacion?: string | null;
   instagram?: string | null; tiktok?: string | null; facebook?: string | null; youtube?: string | null; x?: string | null; whatsapp?: string | null;
+  /** Con este correo entra la marca a su portal */
+  correoContacto?: string | null;
 };
 
 /**
@@ -107,6 +113,7 @@ export async function guardar(d: DatosPatrocinante) {
   if (d.categoria !== undefined) valores.categoria = texto(d.categoria);
   if (d.beneficio !== undefined) valores.beneficio = texto(d.beneficio);
   if (d.ubicacion !== undefined) valores.ubicacion = texto(d.ubicacion);
+  if (d.correoContacto !== undefined) valores.correoContacto = texto(d.correoContacto)?.toLowerCase() ?? null;
   for (const red of ["instagram", "tiktok", "facebook", "youtube", "x", "whatsapp"] as const) {
     if (d[red] !== undefined) valores[red] = enlaceDeRed(red, d[red]);
   }

@@ -35,7 +35,7 @@ function callbackUrl() {
  * pasar a las apps abiertas de esta lista (las de Equipo y Admin tienen su
  * propia puerta y no aceptan pases).
  */
-const APPS_CON_PASE: AppAparte[] = ["guild", "pass"];
+const APPS_CON_PASE: AppAparte[] = ["guild", "pass", "marcas"];
 const PASE_MS = 60_000;
 const pasesUsados = new Map<string, number>();
 const secretoPase = () => new TextEncoder().encode(ENV.cookieSecret);

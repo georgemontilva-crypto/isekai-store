@@ -6,12 +6,13 @@ import type { Request } from "express";
  *   admin.isekaiworld.co  → app de Administración
  *   guild.isekaiworld.co  → app del Cosplay Guild (el portal de los cosplayers)
  *   pass.isekaiworld.co   → app del Level Pass (boletos, rango y misiones de quien va al Fest)
+ *   marcas.isekaiworld.co → portal de las marcas patrocinantes
  *
  * Equipo y Admin son apps CERRADAS: solo entra el correo con rol, por su
  * puerta (clave o huella). El Guild es una app ABIERTA: se entra con la cuenta
  * de siempre (correo o Google), igual que en la web.
  */
-export type AppDeHost = "web" | "equipo" | "admin" | "guild" | "pass";
+export type AppDeHost = "web" | "equipo" | "admin" | "guild" | "pass" | "marcas";
 export type AppCerrada = "equipo" | "admin";
 export const esAppCerrada = (app: AppDeHost): app is AppCerrada => app === "equipo" || app === "admin";
 
@@ -22,7 +23,7 @@ export function anfitrion(req: Request): string {
 
 export function appDeHost(req: Request): AppDeHost {
   const h = anfitrion(req);
-  return h.startsWith("equipo.") ? "equipo" : h.startsWith("admin.") ? "admin" : h.startsWith("guild.") ? "guild" : h.startsWith("pass.") ? "pass" : "web";
+  return h.startsWith("equipo.") ? "equipo" : h.startsWith("admin.") ? "admin" : h.startsWith("guild.") ? "guild" : h.startsWith("pass.") ? "pass" : h.startsWith("marcas.") ? "marcas" : "web";
 }
 
 /**
@@ -32,9 +33,9 @@ export function appDeHost(req: Request): AppDeHost {
  */
 export function origenParaEnlace(req: Request): string {
   const h = anfitrion(req);
-  if (/^(equipo|admin|guild|pass)\.isekaiworld\.co$/.test(h)) return `https://${h}`;
+  if (/^(equipo|admin|guild|pass|marcas)\.isekaiworld\.co$/.test(h)) return `https://${h}`;
   // Pruebas en la propia máquina (equipo.localhost, admin.localhost, guild.localhost)
-  if (process.env.NODE_ENV !== "production" && /^(equipo|admin|guild|pass)\.localhost$/.test(h)) return `http://${req.headers.host}`;
+  if (process.env.NODE_ENV !== "production" && /^(equipo|admin|guild|pass|marcas)\.localhost$/.test(h)) return `http://${req.headers.host}`;
   return "https://www.isekaiworld.co";
 }
 
@@ -46,16 +47,17 @@ export function origenParaEnlace(req: Request): string {
  * su panel. En cuanto responde, la web retira esos accesos y las direcciones
  * viejas llevan a la app. Se comprueba solo, sin tocar nada a mano.
  */
-export type AppAparte = "equipo" | "admin" | "guild" | "pass";
-const APPS_APARTE = ["equipo", "admin", "guild", "pass"] as const;
+export type AppAparte = "equipo" | "admin" | "guild" | "pass" | "marcas";
+const APPS_APARTE = ["equipo", "admin", "guild", "pass", "marcas"] as const;
 const DIRECCION: Record<AppAparte, string> = {
   equipo: (process.env.URL_APP_EQUIPO || "https://equipo.isekaiworld.co").replace(/\/+$/, ""),
   admin: (process.env.URL_APP_ADMIN || "https://admin.isekaiworld.co").replace(/\/+$/, ""),
   guild: (process.env.URL_APP_GUILD || "https://guild.isekaiworld.co").replace(/\/+$/, ""),
   pass: (process.env.URL_APP_PASS || "https://pass.isekaiworld.co").replace(/\/+$/, ""),
+  marcas: (process.env.URL_APP_MARCAS || "https://marcas.isekaiworld.co").replace(/\/+$/, ""),
 };
-const activa: Record<AppAparte, boolean> = { equipo: false, admin: false, guild: false, pass: false };
-const fallos: Record<AppAparte, number> = { equipo: 0, admin: 0, guild: 0, pass: 0 };
+const activa: Record<AppAparte, boolean> = { equipo: false, admin: false, guild: false, pass: false, marcas: false };
+const fallos: Record<AppAparte, number> = { equipo: 0, admin: 0, guild: 0, pass: 0, marcas: 0 };
 
 /** Dirección de una app aparte (funcione ya o no) */
 export const direccionDeApp = (app: AppAparte): string => DIRECCION[app];
@@ -69,6 +71,7 @@ export function appsActivas(): Record<AppAparte, string | null> {
     admin: activa.admin ? DIRECCION.admin : null,
     guild: activa.guild ? DIRECCION.guild : null,
     pass: activa.pass ? DIRECCION.pass : null,
+    marcas: activa.marcas ? DIRECCION.marcas : null,
   };
 }
 

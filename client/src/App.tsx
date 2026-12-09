@@ -33,6 +33,8 @@ const GuildFeedback = lazy(() => import("./pages/GuildFeedback"));
 const SistemaPortal = lazy(() => import("./pages/SistemaPortal"));
 const WorldFestPass = lazy(() => import("./pages/WorldFestPass"));
 const LevelPassApp = lazy(() => import("./pages/LevelPassApp"));
+const MarcasPublicas = lazy(() => import("./pages/MarcasPublicas"));
+const PortalMarcas = lazy(() => import("./pages/PortalMarcas"));
 const ProductDetail = lazy(() => import("./pages/ProductDetail"));
 const Checkout = lazy(() => import("./pages/Checkout"));
 const Account = lazy(() => import("./pages/Account"));
@@ -110,7 +112,7 @@ const BlogPost = lazy(() => import("./pages/BlogPost"));
 const Collections = lazy(() => import("./pages/Collections"));
 import { trpc } from "@/lib/trpc";
 import { useSocket } from "./hooks/useSocket";
-import { APP, ES_APP, ES_GUILD, ES_PASS, enLaWeb } from "@/lib/appActual";
+import { APP, ES_APP, ES_GUILD, ES_MARCAS, ES_PASS, enLaWeb } from "@/lib/appActual";
 import { useApps } from "@/lib/appsAparte";
 import { useAuth } from "@/_core/hooks/useAuth";
 
@@ -268,6 +270,8 @@ function Router() {
         <Route path="/cosplay" component={CosplayLanding} />
         <Route path="/cosplay/apply" component={CosplayApply} />
         <Route path="/sistema" component={SistemaPortal} />
+        <Route path="/marcas" component={MarcasPublicas} />
+        <Route path="/marcas/:id" component={MarcasPublicas} />
         <Route path="/cosplay/guild" component={CosplayGuild} />
         <Route path="/cosplay/guild/:username" component={CosplayProfile} />
         {/* El panel del cosplayer vive en guild.isekaiworld.co. Aquí solo se
@@ -536,10 +540,55 @@ function LayoutPass() {
   );
 }
 
+/** Portal de las marcas patrocinantes (marcas.isekaiworld.co) */
+function LayoutMarcas() {
+  const [location] = useLocation();
+  const { user, isAuthenticated, logout } = useAuth();
+  const { data: ajustes } = trpc.settings.getAll.useQuery();
+  const logo = ajustes?.["store_logo_dark_url"] || ajustes?.["store_logo_url"] || "";
+  useEffect(() => { document.title = "Marcas · Isekai World Fest"; }, [location]);
+  return (
+    <>
+      <ScrollToTop />
+      <WelcomeToastHandler />
+      <InstalarApp />
+      <div className="pt">
+      <header className="pt-cabecera">
+        <div className="container flex h-16 max-w-5xl items-center justify-between gap-3">
+          <a href="/" className="flex min-w-0 items-center gap-3" aria-label="Inicio del portal de marcas">
+            {logo ? <img src={logo} alt="" className="h-8 w-auto max-w-[110px] object-contain" /> : null}
+            <span className="font-pt-display text-[12.5px] font-extrabold uppercase tracking-[0.16em] text-pt-texto sm:text-[13.5px]" style={{ fontStretch: "125%" }}>
+              <span className="pt-texto-portal">Marcas</span>
+            </span>
+          </a>
+          <nav className="flex shrink-0 items-center gap-0.5 font-pt-display text-[13px] font-semibold" aria-label="Enlaces">
+            <a href={enLaWeb("/marcas")} className="rounded-full px-2.5 py-2 text-pt-texto-2 transition-colors hover:text-pt-texto sm:px-3"><span className="sm:hidden">Web</span><span className="hidden sm:inline">Ver en la web</span></a>
+            {isAuthenticated && (
+              <button type="button" onClick={() => logout()} title={user?.email ?? undefined} className="rounded-full px-2.5 py-2 text-pt-texto-2 transition-colors hover:text-pt-texto sm:px-3">Salir</button>
+            )}
+          </nav>
+        </div>
+      </header>
+      <main>
+        <Suspense fallback={<div className="min-h-[60dvh]" />}>
+          <Switch>
+            <Route path="/" component={PortalMarcas} />
+            <Route path="/sistema" component={SistemaPortal} />
+            <Route component={IrALaWeb} />
+          </Switch>
+        </Suspense>
+      </main>
+      </div>
+      <AuthDialog />
+    </>
+  );
+}
+
 function AppRoot() {
   const [location] = useLocation();
   if (ES_GUILD) return <LayoutGuild />;
   if (ES_PASS) return <LayoutPass />;
+  if (ES_MARCAS) return <LayoutMarcas />;
   if (ES_APP) return <LayoutApp />;
   if (location.startsWith("/links")) return (
     <Suspense fallback={<div className="min-h-screen bg-[#0a0a0a]" />}>
