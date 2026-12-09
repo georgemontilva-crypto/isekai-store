@@ -939,6 +939,8 @@ export const patrocinantes = mysqlTable("patrocinantes", {
   youtube: varchar("youtube", { length: 300 }),
   x: varchar("x", { length: 300 }),
   whatsapp: varchar("whatsapp", { length: 300 }),
+  /** Correo con el que la marca entra a su portal (marcas.isekaiworld.co) */
+  correoContacto: varchar("correoContacto", { length: 320 }),
   /** Veces que se mostró y que se tocó: para rendirle cuentas al patrocinante */
   vistas: int("vistas").default(0).notNull(),
   clics: int("clics").default(0).notNull(),

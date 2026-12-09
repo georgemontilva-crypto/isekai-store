@@ -352,14 +352,61 @@ const REDES_MARCA = [
 ] as const;
 type RedMarca = typeof REDES_MARCA[number][0];
 type Patro = { id: number; nombre: string; imagenUrl: string; enlace: string | null; activo: boolean; vistas?: number; clics?: number;
-  logoUrl?: string | null; descripcion?: string | null; categoria?: string | null; beneficio?: string | null; ubicacion?: string | null } & Partial<Record<RedMarca, string | null>>;
-type FormPatro = { id: number; nombre: string; enlace: string; imagenUrl: string; logoUrl: string; descripcion: string; categoria: string; beneficio: string; ubicacion: string } & Record<RedMarca, string>;
-const PATRO_VACIO: FormPatro = { id: 0, nombre: "", enlace: "", imagenUrl: "", logoUrl: "", descripcion: "", categoria: "", beneficio: "", ubicacion: "", instagram: "", tiktok: "", facebook: "", youtube: "", x: "", whatsapp: "" };
+  logoUrl?: string | null; descripcion?: string | null; categoria?: string | null; beneficio?: string | null; ubicacion?: string | null; correoContacto?: string | null } & Partial<Record<RedMarca, string | null>>;
+type FormPatro = { id: number; nombre: string; enlace: string; imagenUrl: string; logoUrl: string; descripcion: string; categoria: string; beneficio: string; ubicacion: string; correoContacto: string } & Record<RedMarca, string>;
+const PATRO_VACIO: FormPatro = { id: 0, nombre: "", enlace: "", imagenUrl: "", logoUrl: "", descripcion: "", categoria: "", beneficio: "", ubicacion: "", correoContacto: "", instagram: "", tiktok: "", facebook: "", youtube: "", x: "", whatsapp: "" };
 const formDe = (p: Patro): FormPatro => ({
   id: p.id, nombre: p.nombre, enlace: p.enlace ?? "", imagenUrl: p.imagenUrl, logoUrl: p.logoUrl ?? "", descripcion: p.descripcion ?? "",
-  categoria: p.categoria ?? "", beneficio: p.beneficio ?? "", ubicacion: p.ubicacion ?? "",
+  categoria: p.categoria ?? "", beneficio: p.beneficio ?? "", ubicacion: p.ubicacion ?? "", correoContacto: p.correoContacto ?? "",
   instagram: p.instagram ?? "", tiktok: p.tiktok ?? "", facebook: p.facebook ?? "", youtube: p.youtube ?? "", x: p.x ?? "", whatsapp: p.whatsapp ?? "",
 });
+
+const PUBLICO_BENEFICIO = { pass: "Asistentes (Level Pass)", guild: "Cosplayers del Guild" } as const;
+
+/** Beneficios que las marcas propusieron desde su portal: el equipo los aprueba o los devuelve con un motivo */
+function BeneficiosPorAprobar() {
+  const utils = trpc.useUtils();
+  const pendientes = trpc.patrocinantes.beneficiosPendientes.useQuery(undefined, { refetchInterval: 60_000 });
+  const listo = (t: string) => () => { toast.success(t); void utils.patrocinantes.beneficiosPendientes.invalidate(); };
+  const aprobar = trpc.patrocinantes.aprobarBeneficio.useMutation({ onSuccess: listo("Aprobado: ya está activo y la marca recibió un correo"), onError: e => toast.error(e.message) });
+  const rechazar = trpc.patrocinantes.rechazarBeneficio.useMutation({ onSuccess: listo("Devuelto a la marca con tu motivo"), onError: e => toast.error(e.message) });
+  const [motivo, setMotivo] = useState<Record<number, string>>({});
+  const [devolviendo, setDevolviendo] = useState<number | null>(null);
+  const lista = pendientes.data ?? [];
+  if (lista.length === 0) return null;
+  return (
+    <section className="tie__nuevo" aria-labelledby="ben-pend">
+      <h3 id="ben-pend" className="ped__sub">Beneficios por aprobar ({lista.length})</h3>
+      <p className="field__hint">Las marcas los proponen desde su portal. Al aprobarlo queda activo al momento; si lo devuelves, la marca recibe tu motivo por correo.</p>
+      <ul className="ped">
+        {lista.map(b => (
+          <li key={b.id} className="tie__coleccion">
+            <div className="tie__texto">
+              <span className="ped__quien"><strong>{b.marca}</strong><span className="ped__insignias"><Badge tone="warn">{PUBLICO_BENEFICIO[b.publico]}</Badge></span></span>
+              <span>«{b.propuesta}»</span>
+              {b.vigente && <small className="pa-tenue">Reemplazaría al actual: «{b.vigente}»</small>}
+              {devolviendo === b.id ? (
+                <form className="form form--inline" onSubmit={e => { e.preventDefault(); rechazar.mutate({ id: b.id, motivo: motivo[b.id] ?? "" }, { onSuccess: () => setDevolviendo(null) }); }}>
+                  <label className="field tie__ancho"><span className="field__label">Motivo (se le envía a la marca)</span>
+                    <input autoFocus value={motivo[b.id] ?? ""} onChange={e => setMotivo(m => ({ ...m, [b.id]: e.target.value }))} maxLength={300} placeholder="Ej.: indica el porcentaje exacto del descuento" /></label>
+                  <span className="tie__acciones">
+                    <button className="btn btn--small" type="submit" disabled={rechazar.isPending || (motivo[b.id] ?? "").trim().length < 5}>Devolver</button>
+                    <button type="button" className="pa-accion" onClick={() => setDevolviendo(null)}>Cancelar</button>
+                  </span>
+                </form>
+              ) : (
+                <span className="tie__acciones">
+                  <button type="button" className="btn btn--small" disabled={aprobar.isPending} onClick={() => aprobar.mutate({ id: b.id })}>Aprobar</button>
+                  <button type="button" className="pa-accion" onClick={() => setDevolviendo(b.id)}>Devolver con motivo</button>
+                </span>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 function Patrocinantes() {
   const utils = trpc.useUtils();
@@ -369,6 +416,7 @@ function Patrocinantes() {
   const guardar = trpc.patrocinantes.guardar.useMutation({ onSuccess: refrescar, onError: alFallar });
   const borrar = trpc.patrocinantes.borrar.useMutation({ onSuccess: () => { toast.success("Patrocinante eliminado"); refrescar(); }, onError: alFallar });
   const ordenar = trpc.patrocinantes.ordenar.useMutation({ onSuccess: refrescar, onError: alFallar });
+  const invitar = trpc.patrocinantes.invitar.useMutation({ onSuccess: () => toast.success("Invitación enviada al correo de la marca"), onError: alFallar });
   const reiniciar = trpc.patrocinantes.reiniciar.useMutation({ onSuccess: () => { toast.success("Contadores en cero"); refrescar(); }, onError: alFallar });
   const subir = useSubirImagen();
   const [f, setF] = useState<FormPatro>(PATRO_VACIO);
@@ -387,6 +435,7 @@ function Patrocinantes() {
     const enlace = f.enlace.trim();
     if (!f.nombre.trim() || !f.imagenUrl) { toast.error("Escribe el nombre y sube el banner"); return; }
     if (enlace && !/^https:\/\//i.test(enlace)) { toast.error("El sitio web debe empezar con https://"); return; }
+    if (f.correoContacto.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.correoContacto.trim())) { toast.error("Revisa el correo de la marca"); return; }
     const { id, ...resto } = f;
     guardar.mutate({ ...(id ? { id } : {}), ...resto, nombre: f.nombre.trim(), enlace },
       { onSuccess: () => { toast.success(id ? "Patrocinante guardado" : "Patrocinante agregado"); setF(PATRO_VACIO); } });
@@ -394,7 +443,8 @@ function Patrocinantes() {
   const campo = (k: keyof FormPatro) => ({ value: String(f[k]), onChange: (e: { target: { value: string } }) => setF(x => ({ ...x, [k]: e.target.value })) });
 
   return (
-    <Panel title="Patrocinantes" lead="Las marcas aliadas, en este orden. Su banner rota en el Level Pass y en la portada del Fest; al tocarlo se abre su perfil en el Level Pass. Cada una cuenta cuántas veces se vio y cuántas se tocó.">
+    <Panel title="Patrocinantes" lead="Las marcas aliadas, en este orden. Su banner rota en el Level Pass y en la portada del Fest; al tocarlo se abre su perfil. Con un correo de contacto, la marca entra a su propio portal (marcas.isekaiworld.co) para editar su perfil y proponer beneficios.">
+      <BeneficiosPorAprobar />
       <form className="form tie__nuevo" onSubmit={enviar}>
         <h3 className="ped__sub">{f.id ? `Editar ${f.nombre || "patrocinante"}` : "Nuevo patrocinante"}</h3>
         <div className="form form--inline">
@@ -406,6 +456,8 @@ function Patrocinantes() {
           <label className="field tie__ancho"><span className="field__label">Beneficio para los asistentes</span><input {...campo("beneficio")} maxLength={200} placeholder="Ej.: 10% de descuento mostrando tu Level Pass" /></label>
           <label className="field"><span className="field__label">Dónde está en el evento</span><input {...campo("ubicacion")} maxLength={120} placeholder="Stand 12, pasillo B" /></label>
         </div>
+        <label className="field"><span className="field__label">Correo de la marca (para su portal)</span><input {...campo("correoContacto")} type="email" inputMode="email" autoCapitalize="off" maxLength={190} placeholder="contacto@marca.com" />
+          <span className="field__hint">Con este correo la marca entra a marcas.isekaiworld.co. El beneficio que apruebes desde su portal reemplaza al que escribas arriba.</span></label>
         <label className="field"><span className="field__label">Sobre la marca</span><textarea {...campo("descripcion")} rows={3} maxLength={800} placeholder="Qué hacen, qué venden, por qué visitarlos." /><span className="field__hint">{f.descripcion.length}/800 · se ve en su perfil del Level Pass.</span></label>
         <div className="form form--inline">
           {REDES_MARCA.map(([k, t, ph]) => (
@@ -433,12 +485,13 @@ function Patrocinantes() {
                 <span className="tie__mini fes__mini">{(p.logoUrl || p.imagenUrl) ? <img src={p.logoUrl || p.imagenUrl} alt="" loading="lazy" /> : null}</span>
                 <div className="tie__texto">
                   <span className="ped__quien"><strong>{p.nombre}</strong><span className="ped__insignias">{p.activo === false && <Badge tone="off">Oculto</Badge>}</span></span>
-                  <small className="pa-tenue">{p.vistas ?? 0} vistas · {p.clics ?? 0} toques{p.categoria ? ` · ${p.categoria}` : ""} · {redes ? `${redes} red${redes === 1 ? "" : "es"}` : "sin redes"}{p.descripcion ? "" : " · sin descripción"}</small>
+                  <small className="pa-tenue">{p.correoContacto ? `Portal: ${p.correoContacto} · ` : "Sin correo de portal · "}{p.vistas ?? 0} vistas · {p.clics ?? 0} toques{p.categoria ? ` · ${p.categoria}` : ""} · {redes ? `${redes} red${redes === 1 ? "" : "es"}` : "sin redes"}{p.descripcion ? "" : " · sin descripción"}</small>
                   <span className="tie__acciones">
                     <button type="button" className="pa-accion" disabled={i === 0 || ordenar.isPending} onClick={() => mover(i, -1)}>Subir</button>
                     <button type="button" className="pa-accion" disabled={i === lista.length - 1 || ordenar.isPending} onClick={() => mover(i, 1)}>Bajar</button>
                     <button type="button" className="pa-accion" disabled={guardar.isPending} onClick={() => guardar.mutate({ id: p.id, nombre: p.nombre, imagenUrl: p.imagenUrl, enlace: p.enlace ?? "", activo: p.activo === false })}>{p.activo === false ? "Mostrar" : "Ocultar"}</button>
                     <button type="button" className="pa-accion" onClick={() => { setF(formDe(p)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Editar</button>
+                    {p.correoContacto && <Confirmar texto="Invitar a su portal" pregunta={`¿Enviar a ${p.correoContacto} el enlace de su portal?`} si="Sí, enviar" disabled={invitar.isPending} onSi={() => invitar.mutate({ id: p.id })} />}
                     <Confirmar texto="Poner contadores en cero" pregunta="¿Borrar las vistas y toques de este patrocinante?" si="Sí" disabled={reiniciar.isPending} onSi={() => reiniciar.mutate({ id: p.id })} />
                     <Confirmar texto="Eliminar" pregunta="¿Eliminar este patrocinante?" si="Sí, eliminar" disabled={borrar.isPending} onSi={() => borrar.mutate({ id: p.id })} />
                   </span>
@@ -493,6 +546,7 @@ export default function Fest() {
   const ordenes = trpc.boletosOnline.ordenes.useQuery(undefined, { refetchInterval: 60_000 });
   const panel = trpc.stands.panel.useQuery(undefined, { refetchInterval: 60_000 });
   const reservas = new Map((((panel.data as any)?.reservas ?? []) as Reserva[]).map(r => [r.id, r]));
+  const beneficiosPend = trpc.patrocinantes.beneficiosPendientes.useQuery(undefined, { refetchInterval: 60_000 });
   const pagosStands = (((panel.data as any)?.pagos ?? []) as Pago[]).filter(p => p.estado === "pendiente" && reservas.get(p.reservaId) && reservas.get(p.reservaId)!.estado !== "rechazada").length
     + ((((panel.data as any)?.cashea?.ordenes ?? []) as OrdenCashea[]).filter(o => o.estado === "por_confirmar" || o.estado === "error").length);
   const comprasWeb = ((ordenes.data ?? []) as unknown as Orden[]).filter(o => o.estado === "pendiente").length;
@@ -502,7 +556,7 @@ export default function Fest() {
   const PESTANAS: { id: VistaFest; texto: string; n?: number }[] = [
     { id: "tablero", texto: "Tablero" }, { id: "compras", texto: "Compras por la web", n: comprasWeb }, { id: "boletos", texto: "Boletos y códigos" },
     { id: "tipos", texto: "Tipos y eventos" }, { id: "equipo", texto: "Equipo", n: misionesPorRevisar }, { id: "levelpass", texto: "Level Pass" }, { id: "dia", texto: "El día del evento" },
-    { id: "stands", texto: "Stands", n: pagosStands }, { id: "patrocinantes", texto: "Patrocinantes" }, { id: "jefe", texto: "Jefe del raid" },
+    { id: "stands", texto: "Stands", n: pagosStands }, { id: "patrocinantes", texto: "Patrocinantes", n: (beneficiosPend.data ?? []).length }, { id: "jefe", texto: "Jefe del raid" },
   ];
   const sinEvento = <Panel title="Sin evento"><p className="empty">Todavía no hay un evento creado. Créalo en «Tipos y eventos».</p></Panel>;
   return (

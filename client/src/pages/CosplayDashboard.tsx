@@ -5,7 +5,7 @@ import { comprimirImagen } from "@/lib/comprimirImagen";
 import { REFERRAL_TIERS } from "@shared/referral";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { toast } from "sonner";
-import { User, Package, Zap, Wallet, Tag, LayoutDashboard, Copy, ClipboardList, Settings, Printer, Sparkles, Truck, CheckCircle } from "lucide-react";
+import { Gift, User, Package, Zap, Wallet, Tag, LayoutDashboard, Copy, ClipboardList, Settings, Printer, Sparkles, Truck, CheckCircle } from "lucide-react";
 import { openLoginModal } from "@/const";
 import { APP, enLaWeb } from "@/lib/appActual";
 import RecortarImagen from "@/components/RecortarImagen";
@@ -13,6 +13,7 @@ import ActivarNotificaciones from "@/components/admin/ActivarNotificaciones";
 import InicioGuild from "@/components/guild/InicioGuild";
 import BilleteraGuild from "@/components/guild/BilleteraGuild";
 import RetiroGuild from "@/components/guild/RetiroGuild";
+import BeneficiosGuild from "@/components/guild/BeneficiosGuild";
 import { SinPerfilGuild, SinSesionGuild } from "@/components/guild/EntradaGuild";
 import { Cargando, Encabezado } from "@/components/portal";
 import DescuentosGuild from "@/components/guild/DescuentosGuild";
@@ -20,7 +21,7 @@ import ActividadesGuild from "@/components/guild/ActividadesGuild";
 import PerfilGuild from "@/components/guild/PerfilGuild";
 import KitGuild from "@/components/guild/KitGuild";
 import { galeriaComoLista } from "@/lib/galeria";
-type Tab = "home" | "activities" | "wallet" | "redeem" | "kit" | "profile";
+type Tab = "home" | "activities" | "wallet" | "redeem" | "benefits" | "kit" | "profile";
 
 const TIER_MULTIPLIERS: Record<string, number> = { bronce: 1, plata: 1.5, oro: 2, diamante: 3, platino: 5 };
 
@@ -48,6 +49,8 @@ const TABS: { id: Tab; label: string; corto: string; icon: React.ElementType; en
   { id: "activities", label: "Actividades", corto: "Actividades", icon: Zap,             enBarra: true,  ancla: "actividades" },
   { id: "wallet",     label: "Billetera",   corto: "Billetera",   icon: Wallet,          enBarra: true,  ancla: "billetera" },
   { id: "redeem",     label: "Descuentos",  corto: "Descuentos",  icon: Tag,             enBarra: true,  ancla: "descuentos" },
+  // Beneficios de las marcas aliadas: en el teléfono se llega desde Inicio
+  { id: "benefits",   label: "Beneficios",  corto: "Beneficios",  icon: Gift,            enBarra: false, ancla: "beneficios" },
   { id: "kit",        label: "Mi kit",      corto: "Kit",         icon: Package,         enBarra: false, ancla: "kit" },
   { id: "profile",    label: "Mi perfil",   corto: "Perfil",      icon: User,            enBarra: true,  ancla: "perfil" },
 ];
@@ -92,6 +95,7 @@ export default function CosplayDashboard() {
   });
   const cosplayer = cosplayerQuery.data as any;
   const cpLoading = cosplayerQuery.isLoading;
+  const beneficiosMarcas = trpc.cosplay.beneficiosMarcas.useQuery(undefined, { enabled: isAuthenticated && !!cosplayerQuery.data, staleTime: 60_000 });
   // Sin perfil: con qué correo entró y cómo va su solicitud
   const solicitudQuery = trpc.cosplay.miSolicitud.useQuery(undefined, { enabled: isAuthenticated && !cpLoading && !cosplayerQuery.data, retry: false });
 
@@ -396,6 +400,7 @@ export default function CosplayDashboard() {
                 ventas={new Set((historialCodigo as any[]).map((h: any) => h.referencia)).size}
                 codigosDisponibles={(discountCodes as any[]).filter((c: any) => !c.used).length}
                 costoMinimoDescuento={Math.min(...DISCOUNT_OPTIONS.map(o => o.cost))}
+                beneficiosMarcas={(beneficiosMarcas.data ?? []).length}
                 estadoKit={kitOrder && kitOrder.status !== "delivered" ? (kitSteps.find(k => k.key === kitOrder.status)?.label ?? String(kitOrder.status)) : null}
                 urlPerfilPublico={cosplayer.username ? enLaWeb(`/cosplay/guild/${cosplayer.username}`) : null}
                 ir={setActiveTab}
@@ -530,6 +535,9 @@ export default function CosplayDashboard() {
                 )}
               </div>
             )}
+
+            {/* ── BENEFICIOS DE MARCAS ── */}
+            {activeTab === "benefits" && <BeneficiosGuild />}
 
             {/* ── CANJEAR ── */}
             {activeTab === "redeem" && (

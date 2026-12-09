@@ -194,6 +194,13 @@ const campanaInput = z.object({
 });
 const pruebasRecientes = new Map<number, number[]>();
 
+/** Solo la marca dueña (su correo de contacto) o un administrador */
+async function exigirMarca(user: { role?: string | null; email?: string | null }, marcaId: number) {
+  if (user.role === "admin") return;
+  const mias = await (await import("./marcas")).marcasDeCorreo(user.email ?? "");
+  if (!mias.some(m => m.id === marcaId)) throw new TRPCError({ code: "FORBIDDEN", message: "Esta marca no está a tu nombre" });
+}
+
 export const appRouter = router({
   system: systemRouter,
 
@@ -1233,6 +1240,7 @@ export const appRouter = router({
         youtube: z.string().trim().max(300).optional().nullable(),
         x: z.string().trim().max(300).optional().nullable(),
         whatsapp: z.string().trim().max(300).optional().nullable(),
+        correoContacto: z.string().trim().toLowerCase().email("Revisa el correo de contacto").max(320).optional().nullable().or(z.literal("").transform(() => null)),
       }))
       .mutation(async ({ input }) => {
         try { return await patro.guardar(input); }
@@ -1244,6 +1252,98 @@ export const appRouter = router({
     registrar: publicProcedure
       .input(z.object({ tipo: z.enum(["vista", "clic"]), ids: z.array(z.number().int().positive()).max(20) }))
       .mutation(({ input, ctx }) => patro.registrar(input.tipo, input.ids, clientIp(ctx.req))),
+
+    // Equipo: los beneficios que proponen las marcas desde su portal
+    beneficiosPendientes: adminProcedure.query(async () => (await import("./marcas")).beneficiosPendientes()),
+    aprobarBeneficio: adminProcedure.input(z.object({ id: z.number().int().positive() }))
+      .mutation(async ({ input }) => {
+        try { return await (await import("./marcas")).aprobarBeneficio(input.id); }
+        catch (e: any) { throw new TRPCError({ code: "CONFLICT", message: e.message }); }
+      }),
+    rechazarBeneficio: adminProcedure.input(z.object({ id: z.number().int().positive(), motivo: z.string().trim().min(5, "Escribe el motivo: se le envía a la marca").max(300) }))
+      .mutation(async ({ input }) => {
+        try { return await (await import("./marcas")).rechazarBeneficio(input.id, input.motivo); }
+        catch (e: any) { throw new TRPCError({ code: "CONFLICT", message: e.message }); }
+      }),
+    invitar: adminProcedure.input(z.object({ id: z.number().int().positive() }))
+      .mutation(async ({ input }) => {
+        try { return await (await import("./marcas")).invitarMarca(input.id); }
+        catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
+      }),
+  }),
+
+  /**
+   * Portal de las marcas (marcas.isekaiworld.co). Entra quien sea el correo
+   * de contacto de una marca; el administrador puede ver cualquiera.
+   */
+  marca: router({
+    yo: protectedProcedure
+      .input(z.object({ marcaId: z.number().int().positive().optional() }).optional())
+      .query(async ({ ctx, input }) => {
+        const m = await import("./marcas");
+        const esAdmin = ctx.user.role === "admin";
+        const mias = esAdmin ? await m.todasLasMarcas() : await m.marcasDeCorreo(ctx.user.email ?? "");
+        if (mias.length === 0) return { marcas: [], panel: null, esAdmin, correo: ctx.user.email ?? null };
+        const id = mias.some(x => x.id === input?.marcaId) ? input!.marcaId! : mias[0].id;
+        return { marcas: mias, panel: await m.panelDeMarca(id), esAdmin, correo: ctx.user.email ?? null };
+      }),
+    guardar: protectedProcedure
+      .input(z.object({
+        marcaId: z.number().int().positive(),
+        nombre: z.string().trim().min(1).max(120),
+        imagenUrl: z.string().trim().url().max(500).refine(u => /^https:\/\//i.test(u), "El banner debe ser https"),
+        logoUrl: z.string().trim().max(500).refine(u => u === "" || /^https:\/\//i.test(u), "El logo debe ser https").optional().nullable(),
+        enlace: z.string().trim().max(500).refine(u => u === "" || /^https:\/\//i.test(u), "El sitio web debe empezar con https://").optional().nullable(),
+        descripcion: z.string().trim().max(800).optional().nullable(),
+        categoria: z.string().trim().max(60).optional().nullable(),
+        ubicacion: z.string().trim().max(120).optional().nullable(),
+        instagram: z.string().trim().max(300).optional().nullable(),
+        tiktok: z.string().trim().max(300).optional().nullable(),
+        facebook: z.string().trim().max(300).optional().nullable(),
+        youtube: z.string().trim().max(300).optional().nullable(),
+        x: z.string().trim().max(300).optional().nullable(),
+        whatsapp: z.string().trim().max(300).optional().nullable(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const { marcaId, ...datos } = input;
+        await exigirMarca(ctx.user, marcaId);
+        // La marca edita su perfil; el beneficio del panel y si está visible los decide el equipo
+        try { return await patro.guardar({ id: marcaId, ...datos, enlace: datos.enlace || null }); }
+        catch (e: any) { if (/WhatsApp/.test(e?.message ?? "")) throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); throw e; }
+      }),
+    subirImagen: protectedProcedure
+      .input(z.object({ marcaId: z.number().int().positive(), fileName: z.string().max(256), contentType: z.string().max(100), base64Data: z.string().max(14_000_000) }))
+      .mutation(async ({ ctx, input }) => {
+        await exigirMarca(ctx.user, input.marcaId);
+        const buffer = Buffer.from(input.base64Data, "base64");
+        validateUpload(input.contentType, buffer);
+        if (!input.contentType.startsWith("image/")) throw new TRPCError({ code: "BAD_REQUEST", message: "Sube una imagen" });
+        const key = `marcas/${input.marcaId}/${Date.now()}-${input.fileName.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+        const { url } = await storagePut(key, buffer, input.contentType);
+        return { url };
+      }),
+    proponer: protectedProcedure
+      .input(z.object({ marcaId: z.number().int().positive(), publico: z.enum(["pass", "guild"]), texto: z.string().max(200) }))
+      .mutation(async ({ ctx, input }) => {
+        await exigirMarca(ctx.user, input.marcaId);
+        try { return await (await import("./marcas")).proponerBeneficio(input.marcaId, input.publico, input.texto); }
+        catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
+      }),
+    activar: protectedProcedure
+      .input(z.object({ marcaId: z.number().int().positive(), publico: z.enum(["pass", "guild"]), activo: z.boolean() }))
+      .mutation(async ({ ctx, input }) => {
+        await exigirMarca(ctx.user, input.marcaId);
+        try { return await (await import("./marcas")).activarBeneficio(input.marcaId, input.publico, input.activo); }
+        catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
+      }),
+    validar: protectedProcedure
+      .input(z.object({ marcaId: z.number().int().positive(), codigo: z.string().trim().min(3).max(300) }))
+      .mutation(async ({ ctx, input }) => {
+        await exigirMarca(ctx.user, input.marcaId);
+        if (!limitarPorUsuario(`marca-validar:${ctx.user.id}`, 120, 60 * 60 * 1000)) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Demasiados intentos. Espera unos minutos." });
+        try { return await (await import("./marcas")).validarCanje(input.marcaId, input.codigo, ctx.user.id); }
+        catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
+      }),
   }),
 
   // ─── World Fest: rueda de prensa (confirmar asistencia sin registro) ─────────
@@ -3214,6 +3314,20 @@ export const appRouter = router({
       .mutation(({ ctx, input }) => redeemCosplayDiscountCode(ctx.user.id, input.discountPercent)),
 
     getMyDiscountCodes: protectedProcedure.query(({ ctx }) => getMyCosplayerDiscountCodes(ctx.user.id)),
+
+    /** Beneficios de las marcas aliadas para los cosplayers */
+    beneficiosMarcas: protectedProcedure.query(async ({ ctx }) => {
+      if (!(await getCosplayerByUserId(ctx.user.id))) return [];
+      return (await import("./marcas")).beneficiosParaGuild();
+    }),
+    /** El QR para usar los beneficios: cambia cada 30 segundos */
+    qrBeneficios: protectedProcedure.query(async ({ ctx }) => {
+      const c = await getCosplayerByUserId(ctx.user.id);
+      if (!c) throw new TRPCError({ code: "FORBIDDEN", message: "No eres cosplayer del Guild" });
+      // Mismo criterio que la marca al validar: una cuenta pausada no puede usar beneficios
+      if ((c as any).isActive === false || (c as any).isActive === 0) throw new TRPCError({ code: "FORBIDDEN", message: "Tu cuenta del Guild está pausada: escríbenos para reactivarla y usar los beneficios" });
+      return (await import("./marcas")).qrBeneficios(c.id);
+    }),
 
     uploadImage: protectedProcedure
       .input(z.object({ fileName: z.string().max(256), contentType: z.string().max(100), base64Data: z.string() }))

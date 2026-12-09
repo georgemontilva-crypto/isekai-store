@@ -76,7 +76,7 @@ export default function InstalarApp() {
     if (r.outcome === "accepted") setVisible(false); else cerrar();
   };
   // En las apps del Guild y del Level Pass la barra de abajo está en todas las pantallas
-  const conBarra = APP === "guild" || APP === "pass" || CON_BARRA_INFERIOR.some(r => location.startsWith(r));
+  const conBarra = APP === "guild" || APP === "pass" || APP === "marcas" || CON_BARRA_INFERIOR.some(r => location.startsWith(r));
 
   return (
     <div
