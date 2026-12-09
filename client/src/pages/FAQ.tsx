@@ -50,7 +50,7 @@ export default function FAQ() {
   const { data: siteSettings } = trpc.settings.getAll.useQuery();
   const faqImage = siteSettings?.["faq_image"] ?? "";
 
-  const categories = [...new Set(items.map(i => i.category ?? "General"))];
+  const categories = Array.from(new Set(items.map(i => i.category ?? "General")));
 
   return (
     <div className="min-h-screen bg-white pt-20">

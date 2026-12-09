@@ -790,9 +790,9 @@ export default function Admin() {
   // Popups state
   const emptyPopupForm = {
     name: "", active: false, title: "", subtitle: "", bodyText: "", buttonText: "", buttonUrl: "",
-    image: "", showEmail: false, couponCode: "", triggerType: "time" as const,
+    image: "", showEmail: false, couponCode: "", triggerType: "time" as "time" | "product" | "page" | "entry" | "exit",
     triggerDelay: 3, triggerPage: "", triggerProductId: "" as string | number,
-    showOnce: true, position: "center" as const, audience: "all" as const, startDate: "", endDate: "",
+    showOnce: true, position: "center" as "bottom-right" | "bottom-left" | "center" | "top", audience: "all" as const, startDate: "", endDate: "",
   };
   const [showPopupModal, setShowPopupModal] = useState(false);
   const [editingPopup, setEditingPopup] = useState<any | null>(null);
@@ -1023,7 +1023,7 @@ export default function Admin() {
     onSuccess: (data) => {
       setShowManualOrder(false);
       setShowConfirm(false);
-      setManualForm({ customerName: '', customerEmail: '', customerPhone: '', notes: '', items: [{ productName: '', quantity: 1, price: '' }], paymentStatus: 'pending', amountPaid: '' });
+      setManualForm({ customerName: '', customerEmail: '', customerPhone: '', notes: '', items: [{ productName: '', quantity: 1, price: '' }], paymentStatus: 'pending', amountPaid: '', referralCode: '' });
       toast.success(`Pedido ${data.orderNumber} creado exitosamente`);
       refetchOrders();
     },
@@ -1631,7 +1631,7 @@ export default function Admin() {
                   <h1 className="text-2xl font-bold">Categorías</h1>
                   <Button
                     className="bg-primary text-primary-foreground hover:bg-primary/90"
-                    onClick={() => { setEditingCategory("new"); setCategoryForm({ name: "", slug: "", description: "", imageUrl: "" }); setCategoryPreviewUrl(""); }}
+                    onClick={() => { setEditingCategory("new"); setCategoryForm({ name: "", slug: "", description: "", imageUrl: "", featured: false }); setCategoryPreviewUrl(""); }}
                   >
                     <Plus className="w-4 h-4 mr-2" />
                     Nueva categoría

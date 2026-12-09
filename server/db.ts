@@ -873,7 +873,7 @@ export async function createManualOrder(input: {
   items: Array<{ productName: string; quantity: number; price: string }>;
   total: string;
   notes?: string;
-  shippingAddress?: Record<string, any>;
+  shippingAddress?: { street: string; city: string; state: string; country: string; zip: string };
 }) {
   const db = await getDb();
   if (!db) throw new Error('DB not available');
@@ -886,7 +886,7 @@ export async function createManualOrder(input: {
     customerName: input.customerName,
     customerEmail: input.customerEmail,
     customerPhone: input.customerPhone ?? '',
-    shippingAddress: input.shippingAddress ?? {},
+    shippingAddress: input.shippingAddress ?? { street: '', city: '', state: '', country: '', zip: '' },
     total: input.total,
     subtotal: input.total,
     status: 'pending',
@@ -1321,7 +1321,7 @@ export async function approveCosplayApplication(input: {
     bio: app.bio ?? null,
     photo: app.photo ?? null,
     bannerImage: app.bannerImage ?? null,
-    gallery: app.gallery ?? null,
+    gallery: Array.isArray(app.gallery) ? (app.gallery as string[]) : null,
     tier: input.tier,
     totalFollowers: input.totalFollowers,
     instagram: app.instagram,
@@ -3290,7 +3290,7 @@ export async function listarFeedback(estado?: string) {
     return {
       ...f,
       autorNombre: f.anonimo ? null : (autor?.artisticName ?? null),
-      autorFoto: f.anonimo ? null : (autor?.avatarUrl ?? null),
+      autorFoto: f.anonimo ? null : (autor?.photo ?? null),
     };
   });
 }

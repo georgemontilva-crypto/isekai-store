@@ -559,7 +559,7 @@ export const appRouter = router({
         try {
           await notifyOwner({
             title: `Nueva orden — ${order.orderNumber}`,
-            body: `
+            content: `
     <h1>Nueva orden recibida</h1>
     <p>Se ha recibido una nueva orden en Isekai World.</p>
     <div class="order-box">
@@ -816,7 +816,8 @@ export const appRouter = router({
             customerName: input.customerName,
             customerEmail: input.customerEmail,
             customerPhone: input.customerPhone ?? '',
-            shippingAddress: JSON.stringify({ street: '', city: '', country: '' }),
+            // Objeto, no texto: la columna es JSON y un texto quedaba guardado dos veces codificado
+            shippingAddress: { street: '', city: '', state: '', country: '', zip: '' },
             subtotal: input.total,
             total: input.total,
             status: 'pending',
@@ -3302,7 +3303,7 @@ export const appRouter = router({
         const result = await grantTicketsManually(input.cosplayerId, input.basePoints, input.reason);
         const cosplayer = await getCosplayerById(input.cosplayerId);
         if (cosplayer) {
-          const user = await getUserById(cosplayer.userId);
+          const user = cosplayer.userId ? await getUserById(cosplayer.userId) : null;
           if (user?.email) {
             notifyCosplayTicketsGranted(
               user.email,

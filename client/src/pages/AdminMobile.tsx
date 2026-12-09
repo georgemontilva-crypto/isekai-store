@@ -3356,7 +3356,7 @@ export default function AdminMobile() {
         style={{ height: '52px' }}>
         <div className="flex items-center gap-2">
           {isExtraTab ? (
-            <button onClick={() => setActiveTab(activeTab === 'newOrder' ? 'orders' : 'more')} className="p-1 -ml-1">
+            <button onClick={() => setActiveTab('more')} className="p-1 -ml-1">
               <ArrowLeft size={20} className="text-[#111]" />
             </button>
           ) : (
