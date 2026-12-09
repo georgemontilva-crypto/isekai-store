@@ -691,3 +691,84 @@ export async function miBoletoPorCorreo(email: string) {
   const suyo = candidatos.find(t => (t.buyerEmail ?? "").trim().toLowerCase() === correo);
   return suyo ? { codigo: suyo.code, eventId: suyo.eventId } : null;
 }
+
+// ─── App del Level Pass: todos los boletos de una cuenta ─────────────────────
+
+const filasDe = <T,>(r: unknown) => ((r as any)?.[0] ?? []) as T[];
+
+/**
+ * Los boletos a nombre del correo de la cuenta, con su rango, y las compras
+ * en línea que aún esperan confirmación del pago.
+ *
+ * Antes la zona del evento abría solo UN boleto por correo: quien compró
+ * para su familia o sus amigos no veía los demás, y tenía que buscar cada
+ * correo para mostrar el QR en la puerta.
+ */
+export async function misBoletos(email: string) {
+  const db = await getDb();
+  const correo = (email ?? "").trim().toLowerCase();
+  if (!db || !correo) return { boletos: [], ordenes: [] };
+
+  const boletos = filasDe<any>(await db.execute(sql`
+    SELECT t.id, t.code, t.token, t.status, t.buyerName, t.buyerLastName, t.eventId,
+      tt.name AS tipo, tt.days, tt.color, tt.esVip,
+      e.name AS evento, e.startDate, e.endDate, e.location,
+      p.xpTotal, p.rango,
+      (SELECT COUNT(*) FROM ticketCheckins c WHERE c.ticketId = t.id) AS ingresos
+    FROM eventTickets t
+    LEFT JOIN ticketTypes tt ON tt.id = t.ticketTypeId
+    JOIN events e ON e.id = t.eventId
+    LEFT JOIN levelProgress p ON p.ticketId = t.id
+    WHERE t.buyerEmail = ${correo} AND t.status IN ('sold', 'void')
+    ORDER BY e.startDate DESC, t.id ASC
+    LIMIT 60`));
+
+  let ordenes: any[] = [];
+  try {
+    ordenes = filasDe<any>(await db.execute(sql`
+      SELECT clave, tipoNombre, cantidad, monto, metodo, estado, creadoEn AS createdAt
+      FROM festBoletoOrdenes WHERE email = ${correo} AND estado IN ('pendiente', 'rechazado')
+      ORDER BY id DESC LIMIT 10`));
+  } catch (e) {
+    // Sin la tabla de compras en línea no hay nada que mostrar; otro error sí se registra
+    if (!/doesn't exist|no such table/i.test(String((e as any)?.message ?? e))) console.error("[Level Pass] Compras pendientes:", e);
+  }
+
+  const ahora = new Date();
+  return {
+    boletos: boletos.map(b => {
+      const xp = Number(b.xpTotal ?? 0);
+      const fin = new Date(b.endDate);
+      return {
+        codigo: b.code as string,
+        token: b.token as string,
+        anulado: b.status === "void",
+        nombre: `${b.buyerName ?? ""} ${b.buyerLastName ?? ""}`.trim(),
+        tipo: (b.tipo ?? "Boleto") as string,
+        dias: Number(b.days ?? 1),
+        color: (b.color ?? null) as string | null,
+        esVip: Boolean(b.esVip),
+        evento: b.evento as string,
+        inicio: b.startDate as Date,
+        fin: b.endDate as Date,
+        lugar: (b.location ?? null) as string | null,
+        ingresos: Number(b.ingresos ?? 0),
+        xpTotal: xp,
+        rango: (b.rango ?? rangoPara(xp)) as string,
+        /** El Level Pass suma puntos solo los días del evento */
+        pasActivo: b.status === "sold" && diaDelEvento({ startDate: b.startDate, endDate: b.endDate }, ahora) !== null,
+        /** Evento ya terminado: el boleto queda como recuerdo */
+        pasado: fin.getTime() + 36 * 3600_000 < ahora.getTime(),
+      };
+    }),
+    ordenes: ordenes.map(o => ({
+      clave: o.clave as string,
+      tipo: o.tipoNombre as string,
+      cantidad: Number(o.cantidad),
+      monto: Number(o.monto),
+      metodo: o.metodo as string,
+      estado: o.estado as "pendiente" | "rechazado",
+      fecha: o.createdAt as Date,
+    })),
+  };
+}

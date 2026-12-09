@@ -284,6 +284,31 @@ async function startServer() {
           categories: ['entertainment', 'social'],
         });
       }
+      if (deApp === 'pass') {
+        const icono = ajustes['pwa_icon_url'];
+        res.setHeader('Content-Type', 'application/manifest+json');
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.setHeader('Vary', 'Host');
+        return res.json({
+          id: '/',
+          name: 'Level Pass · Isekai World Fest',
+          short_name: 'Level Pass',
+          description: 'Tus boletos, tu rango y tus misiones del Isekai World Fest.',
+          start_url: '/?origen=app',
+          scope: '/',
+          display: 'standalone',
+          display_override: ['standalone', 'minimal-ui'],
+          background_color: '#08070c',
+          theme_color: '#08070c',
+          orientation: 'portrait-primary',
+          icons: icono
+            ? [{ src: icono, sizes: '192x192', type: 'image/png', purpose: 'any' }, { src: icono, sizes: '512x512', type: 'image/png', purpose: 'any' }]
+            : [{ src: '/icons/isekai-192.png', sizes: '192x192', type: 'image/png', purpose: 'any maskable' }, { src: '/icons/isekai-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }],
+          lang: 'es',
+          dir: 'ltr',
+          categories: ['entertainment', 'social'],
+        });
+      }
       if (deApp !== 'web') {
         res.setHeader('Content-Type', 'application/manifest+json');
         res.setHeader('Cache-Control', 'public, max-age=3600');

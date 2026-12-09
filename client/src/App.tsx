@@ -32,6 +32,7 @@ const GateControl = lazy(() => import("./pages/GateControl"));
 const GuildFeedback = lazy(() => import("./pages/GuildFeedback"));
 const SistemaPortal = lazy(() => import("./pages/SistemaPortal"));
 const WorldFestPass = lazy(() => import("./pages/WorldFestPass"));
+const LevelPassApp = lazy(() => import("./pages/LevelPassApp"));
 const ProductDetail = lazy(() => import("./pages/ProductDetail"));
 const Checkout = lazy(() => import("./pages/Checkout"));
 const Account = lazy(() => import("./pages/Account"));
@@ -109,7 +110,7 @@ const BlogPost = lazy(() => import("./pages/BlogPost"));
 const Collections = lazy(() => import("./pages/Collections"));
 import { trpc } from "@/lib/trpc";
 import { useSocket } from "./hooks/useSocket";
-import { APP, ES_APP, ES_GUILD, enLaWeb } from "@/lib/appActual";
+import { APP, ES_APP, ES_GUILD, ES_PASS, enLaWeb } from "@/lib/appActual";
 import { useApps } from "@/lib/appsAparte";
 import { useAuth } from "@/_core/hooks/useAuth";
 
@@ -161,9 +162,9 @@ function ScrollToTop() {
  *   de="admin"   → app de Admin
  *   de="gestion" → pantallas del administrador que también están en la del Equipo
  */
-function SoloEnSuApp({ de, publico, children }: { de: "equipo" | "admin" | "gestion" | "guild"; publico?: boolean; children: ReactNode }) {
+function SoloEnSuApp({ de, publico, children }: { de: "equipo" | "admin" | "gestion" | "guild" | "pass"; publico?: boolean; children: ReactNode }) {
   const apps = useApps();
-  const destino = de === "guild" ? apps.guild : de === "admin" ? apps.admin : de === "gestion" ? apps.admin ?? apps.equipo : apps.equipo;
+  const destino = de === "guild" ? apps.guild : de === "pass" ? apps.pass : de === "admin" ? apps.admin : de === "gestion" ? apps.admin ?? apps.equipo : apps.equipo;
 
   /* El QR impreso en cada boleto apunta a la web (/vender/CÓDIGO). Si lo abre
      el comprador con su cámara, sigue a su Level Pass aquí mismo; solo quien
@@ -181,6 +182,14 @@ function SoloEnSuApp({ de, publico, children }: { de: "equipo" | "admin" | "gest
     if (de === "guild") {
       const ir = window.location.pathname.startsWith("/guild/mejoras") ? "/guild/mejoras" : "/";
       window.location.replace(`/api/auth/pasar?a=guild&ir=${encodeURIComponent(ir)}`);
+      return;
+    }
+    // Al Level Pass también, con el boleto del enlace (?boleto=) en la ruta:
+    // el pase solo acepta rutas simples
+    if (de === "pass") {
+      const boleto = new URLSearchParams(window.location.search).get("boleto");
+      const ir = boleto && /^[A-Za-z0-9-]{4,64}$/.test(boleto) ? `/b/${boleto}` : "/";
+      window.location.replace(`/api/auth/pasar?a=pass&ir=${encodeURIComponent(ir)}`);
       return;
     }
     window.location.replace(`${destino}${window.location.pathname}${window.location.search}`);
@@ -238,7 +247,7 @@ function Router() {
         {/* Buzón de mejoras del Guild */}
         <Route path="/guild/mejoras">{() => <SoloEnSuApp de="guild"><GuildFeedback /></SoloEnSuApp>}</Route>
         {/* Zona del evento: espacio propio, fuera de la tienda */}
-        <Route path="/worldfest/pass" component={WorldFestPass} />
+        <Route path="/worldfest/pass">{() => <SoloEnSuApp de="pass"><WorldFestPass /></SoloEnSuApp>}</Route>
         {/* Invitación a la rueda de negocios del World Fest */}
         <Route path="/rueda-de-negocios" component={RuedaPrensa} />
         <Route path="/stands" component={Stands} />
@@ -467,9 +476,70 @@ function LayoutGuild() {
   );
 }
 
+/**
+ * App del Level Pass (pass.isekaiworld.co): boletos, rango y misiones de
+ * quien va al Isekai World Fest. También vive aquí la compra de boletos.
+ * Cualquier otra dirección es de la web pública y se abre allá.
+ */
+/** El enlace del correo: con sesión abre el boleto en la app; sin ella, el boleto público (como en la web) */
+function BoletoEnPass() {
+  const { isAuthenticated, loading } = useAuth();
+  if (loading) return <div className="min-h-[60dvh]" />;
+  return isAuthenticated ? <LevelPassApp /> : <MiBoleto />;
+}
+function LayoutPass() {
+  const [location] = useLocation();
+  const { user, isAuthenticated, logout } = useAuth();
+  const { data: ajustes } = trpc.settings.getAll.useQuery();
+  const logo = ajustes?.["store_logo_dark_url"] || ajustes?.["store_logo_url"] || "";
+  useEffect(() => { document.title = "Level Pass · Isekai World Fest"; }, [location]);
+  return (
+    <>
+      <ScrollToTop />
+      <WelcomeToastHandler />
+      <InstalarApp />
+      <div className="pt">
+      <header className="pt-cabecera">
+        <div className="container flex h-16 max-w-5xl items-center justify-between gap-3">
+          <a href="/" className="flex min-w-0 items-center gap-3" aria-label="Inicio del Level Pass">
+            {logo ? <img src={logo} alt="" className="h-8 w-auto max-w-[110px] object-contain" /> : null}
+            <span className="flex flex-col font-pt-display text-[12.5px] font-extrabold uppercase leading-[1.05] tracking-[0.16em] text-pt-texto sm:flex-row sm:gap-[0.45em] sm:text-[13.5px] sm:leading-none" style={{ fontStretch: "125%" }}>
+              <span>Level</span>
+              <span className="pt-texto-portal">Pass</span>
+            </span>
+          </a>
+          <nav className="flex shrink-0 items-center gap-0.5 font-pt-display text-[13px] font-semibold" aria-label="Enlaces">
+            <a href="/boletos" className="rounded-full px-2.5 py-2 text-pt-texto-2 transition-colors hover:text-pt-texto sm:px-3"><span className="sm:hidden">Comprar</span><span className="hidden sm:inline">Comprar boletos</span></a>
+            <a href={enLaWeb("/")} className="rounded-full px-2.5 py-2 text-pt-texto-2 transition-colors hover:text-pt-texto sm:px-3"><span className="sm:hidden">Web</span><span className="hidden sm:inline">Ir a la web</span></a>
+            {isAuthenticated && (
+              <button type="button" onClick={() => logout()} title={user?.email ?? undefined} className="rounded-full px-2.5 py-2 text-pt-texto-2 transition-colors hover:text-pt-texto sm:px-3">Salir</button>
+            )}
+          </nav>
+        </div>
+      </header>
+      <main>
+        <Suspense fallback={<div className="min-h-[60dvh]" />}>
+          <Switch>
+            <Route path="/" component={LevelPassApp} />
+            <Route path="/b/:token" component={LevelPassApp} />
+            <Route path="/boleto/:token" component={BoletoEnPass} />
+            <Route path="/worldfest/pass">{() => { const b = new URLSearchParams(window.location.search).get("boleto"); return <Redirect to={b && /^[A-Za-z0-9-]{4,64}$/.test(b) ? `/b/${b}` : "/"} replace />; }}</Route>
+            <Route path="/boletos" component={ComprarBoletos} />
+            <Route path="/sistema" component={SistemaPortal} />
+            <Route component={IrALaWeb} />
+          </Switch>
+        </Suspense>
+      </main>
+      </div>
+      <AuthDialog />
+    </>
+  );
+}
+
 function AppRoot() {
   const [location] = useLocation();
   if (ES_GUILD) return <LayoutGuild />;
+  if (ES_PASS) return <LayoutPass />;
   if (ES_APP) return <LayoutApp />;
   if (location.startsWith("/links")) return (
     <Suspense fallback={<div className="min-h-screen bg-[#0a0a0a]" />}>
