@@ -93,7 +93,7 @@ import {
   getBlogPosts, getBlogPostBySlug, createBlogPost, updateBlogPost, deleteBlogPost,
   incrementBlogViews, getBlogCategories, createBlogCategory, deleteBlogCategory,
   getBlogComments, getAllBlogComments, createBlogComment, updateBlogCommentStatus, deleteBlogComment,
-  createGiftCard, getGiftCards, validateGiftCard, redeemGiftCard, deleteGiftCard,
+  createGiftCard, getGiftCards, validateGiftCard, deleteGiftCard, reservarCodigo, liberarCodigo, registrarUsoDeCodigo,
 } from "./db";
 import { notifyWelcome } from "./_core/notification";
 
@@ -510,6 +510,7 @@ export const appRouter = router({
             quantity: i.quantity,
           })),
           giftCardCode: input.giftCardCode,
+          userId: ctx.user?.id ?? null,
         });
 
         // Se avisa si el importe no coincide con lo que vio el cliente: puede
@@ -521,9 +522,22 @@ export const appRouter = router({
           );
         }
 
+        // El código de descuento se aparta ANTES del pedido: con dos compras a
+        // la vez, solo una lo consigue y la otra recibe un error claro (antes
+        // se marcaba como usado después y las dos recibían el descuento).
+        const codigo = validado.codigo;
+        if (codigo && !(await reservarCodigo(codigo))) {
+          throw new TRPCError({ code: 'BAD_REQUEST', message: 'Ese código acaba de usarse en otra compra' });
+        }
+
         // Reserva de stock antes de crear el pedido: si algo se agotó en el
         // camino, se falla aquí y no queda un pedido de algo inexistente.
-        await descontarStock(validado.items);
+        try {
+          await descontarStock(validado.items);
+        } catch (e) {
+          if (codigo) await liberarCodigo(codigo).catch(() => {});
+          throw e;
+        }
 
         // El cosplayer se saca del código ya validado en el servidor. Antes se
         // usaba el id que mandaba el navegador: si el código se descartaba,
@@ -545,13 +559,14 @@ export const appRouter = router({
             giftCardDiscount: validado.giftCardDiscount,
           });
         } catch (e) {
-          // Si el pedido no se pudo guardar, el stock vuelve a su sitio
+          // Si el pedido no se pudo guardar, el stock y el código vuelven a su sitio
           await devolverStock(validado.items).catch(() => {});
+          if (codigo) await liberarCodigo(codigo).catch(() => {});
           throw e;
         }
-        // Redeem gift card if provided
-        if (input.giftCardCode) {
-          try { await redeemGiftCard(input.giftCardCode, ctx.user?.id ?? null, order.id); } catch { /* non-critical */ }
+        // Constancia de quién usó el código y en qué pedido
+        if (codigo) {
+          try { await registrarUsoDeCodigo(codigo, ctx.user?.id ?? null, order.id); } catch (e) { console.error('[Checkout] Uso de código:', e); }
         }
         // Clear cart after order
         await clearCart(ctx.user?.id, input.sessionId);

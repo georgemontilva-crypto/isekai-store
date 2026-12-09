@@ -2405,12 +2405,19 @@ export async function validateGiftCard(code: string, userId?: number, orderTotal
 
   if (dcto) {
     if (dcto.used) return { valid: false, reason: 'Ese descuento ya se usó' };
+    // Misma forma que una tarjeta (`card`): el checkout lee el descuento de
+    // ahí. Antes faltaba, y el código salía como «Código no válido».
+    const pct = dcto.discountPercent ?? 0;
     return {
       valid: true,
-      discountType: 'percent' as const,
-      discountPercent: dcto.discountPercent,
-      amount: '0.00',
-      code: limpio,
+      card: {
+        id: dcto.id,
+        code: limpio,
+        amount: '0.00',
+        discountType: 'percent' as const,
+        discountPercent: String(pct),
+        discount: (orderTotal ? Math.min(orderTotal, orderTotal * pct / 100) : 0).toFixed(2),
+      },
       esDescuentoCosplayer: true,
     };
   }
@@ -2467,6 +2474,64 @@ export async function validateGiftCard(code: string, userId?: number, orderTotal
       currentUses: card.currentUses,
     },
   };
+}
+
+/**
+ * Código de descuento ya validado para un pedido: qué es y cuál.
+ * Lo devuelve validarPedido (orderValidation.ts).
+ */
+export type CodigoDelPedido = { tipo: 'cosplay' | 'tarjeta'; id: number; code: string };
+
+/**
+ * Aparta el código para este pedido ANTES de crearlo, en una sola operación:
+ * solo uno de dos pedidos simultáneos con el mismo código lo consigue. Antes
+ * se marcaba como usado después de crear el pedido, y dos compras a la vez
+ * recibían las dos el descuento.
+ *
+ * Devuelve false si ya no quedaba (el pedido no debe crearse).
+ */
+export async function reservarCodigo(c: CodigoDelPedido): Promise<boolean> {
+  const db = await getDb();
+  if (!db) throw new Error("DB not available");
+  if (c.tipo === 'cosplay') {
+    const [r] = await db.update(cosplayDiscountCodes)
+      .set({ used: true, usedAt: new Date() })
+      .where(and(eq(cosplayDiscountCodes.id, c.id), eq(cosplayDiscountCodes.used, false))) as any;
+    return filasAfectadas(r) > 0;
+  }
+  const [r] = await db.update(giftCards).set({
+    currentUses: sql`COALESCE(${giftCards.currentUses}, 0) + 1`,
+    status: sql`IF(COALESCE(${giftCards.currentUses}, 0) + 1 >= COALESCE(${giftCards.maxUses}, 1), 'used', 'active')`,
+    usedAt: new Date(),
+  }).where(and(
+    eq(giftCards.id, c.id),
+    eq(giftCards.status, 'active'),
+    sql`COALESCE(${giftCards.currentUses}, 0) < COALESCE(${giftCards.maxUses}, 1)`,
+  )) as any;
+  return filasAfectadas(r) > 0;
+}
+
+/** Deshace la reserva si el pedido al final no se creó */
+export async function liberarCodigo(c: CodigoDelPedido): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  if (c.tipo === 'cosplay') {
+    await db.update(cosplayDiscountCodes).set({ used: false, usedAt: null })
+      .where(eq(cosplayDiscountCodes.id, c.id));
+    return;
+  }
+  await db.update(giftCards).set({
+    currentUses: sql`GREATEST(COALESCE(${giftCards.currentUses}, 0) - 1, 0)`,
+    status: 'active',
+  }).where(eq(giftCards.id, c.id));
+}
+
+/** Deja constancia de qué pedido y qué cuenta usaron el código (ya reservado) */
+export async function registrarUsoDeCodigo(c: CodigoDelPedido, userId: number | null, orderId: number): Promise<void> {
+  const db = await getDb();
+  if (!db || c.tipo !== 'tarjeta') return;
+  await db.update(giftCards).set({ usedBy: userId, orderId }).where(eq(giftCards.id, c.id));
+  if (userId) await db.insert(giftCardUsages).values({ giftCardId: c.id, userId, orderId });
 }
 
 export async function redeemGiftCard(code: string, userId: number | null, orderId: number) {

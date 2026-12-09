@@ -1,7 +1,8 @@
 import { TRPCError } from "@trpc/server";
 import { getDb } from "./db";
-import { products, productVariants, giftCards } from "../drizzle/schema";
+import { products, productVariants, giftCards, cosplayDiscountCodes, orders, giftCardUsages } from "../drizzle/schema";
 import { eq, and } from "drizzle-orm";
+import type { CodigoDelPedido } from "./db";
 
 /**
  * Validación de pedidos del lado del servidor.
@@ -37,6 +38,8 @@ export interface PedidoValidado {
   subtotal: string;
   giftCardDiscount: string;
   total: string;
+  /** Código aplicado (hay que reservarlo antes de crear el pedido) */
+  codigo?: CodigoDelPedido;
 }
 
 const money = (n: number) => n.toFixed(2);
@@ -48,6 +51,8 @@ const money = (n: number) => n.toFixed(2);
 export async function validarPedido(opts: {
   items: ItemPedido[];
   giftCardCode?: string;
+  /** Cuenta que compra: para las tarjetas «solo clientes nuevos» y «una vez por persona» */
+  userId?: number | null;
   /** Umbral de envío gratis (informativo: el envío hoy no se cobra) */
   shipping?: number;
 }): Promise<PedidoValidado> {
@@ -127,10 +132,21 @@ export async function validarPedido(opts: {
     });
   }
 
-  // Tarjeta de regalo: el descuento se calcula aquí, no se acepta del cliente
+  // Tarjeta de regalo o descuento de cosplayer: el descuento se calcula aquí,
+  // no se acepta del cliente
   let descuento = 0;
-  if (opts.giftCardCode) {
-    const codigo = opts.giftCardCode.trim().toUpperCase();
+  let codigoAplicado: CodigoDelPedido | undefined;
+  const codigo = opts.giftCardCode?.trim().toUpperCase();
+  // Descuento canjeado por un cosplayer con sus tickets (otra tabla). Antes
+  // no se buscaba aquí y el pedido fallaba con «Esa tarjeta no existe».
+  const [dctoCosplay] = codigo
+    ? await db.select().from(cosplayDiscountCodes).where(eq(cosplayDiscountCodes.code, codigo)).limit(1)
+    : [];
+  if (dctoCosplay) {
+    if (dctoCosplay.used) throw new TRPCError({ code: "BAD_REQUEST", message: "Ese descuento ya se usó" });
+    descuento = Math.round(Math.min(subtotal * ((dctoCosplay.discountPercent ?? 0) / 100), subtotal) * 100) / 100;
+    codigoAplicado = { tipo: "cosplay", id: dctoCosplay.id, code: codigo! };
+  } else if (codigo) {
     const [tarjeta] = await db.select().from(giftCards).where(eq(giftCards.code, codigo)).limit(1);
 
     if (!tarjeta) throw new TRPCError({ code: "BAD_REQUEST", message: "Esa tarjeta de regalo no existe" });
@@ -141,6 +157,22 @@ export async function validarPedido(opts: {
     if ((tarjeta.currentUses ?? 0) >= (tarjeta.maxUses ?? 1)) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "Esa tarjeta de regalo ya se usó" });
     }
+    // Las mismas reglas que muestra el checkout, ahora también al comprar
+    // (antes solo se comprobaban en la pantalla y se podían saltar)
+    const minimo = parseFloat((tarjeta.minOrderAmount as any) ?? "0") || 0;
+    if (minimo > 0 && subtotal < minimo) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: `Esa tarjeta pide una compra mínima de $${minimo.toFixed(2)} USD` });
+    }
+    if (tarjeta.onlyNewUsers && opts.userId) {
+      const [previo] = await db.select({ id: orders.id }).from(orders).where(eq(orders.userId, opts.userId)).limit(1);
+      if (previo) throw new TRPCError({ code: "BAD_REQUEST", message: "Esa tarjeta es solo para clientes nuevos" });
+    }
+    if (tarjeta.oncePerUser && opts.userId) {
+      const [usada] = await db.select({ id: giftCardUsages.id }).from(giftCardUsages)
+        .where(and(eq(giftCardUsages.giftCardId, tarjeta.id), eq(giftCardUsages.userId, opts.userId))).limit(1);
+      if (usada) throw new TRPCError({ code: "BAD_REQUEST", message: "Ya usaste esa tarjeta" });
+    }
+    codigoAplicado = { tipo: "tarjeta", id: tarjeta.id, code: codigo };
 
     // La tarjeta puede ser de monto fijo o de porcentaje
     if (tarjeta.discountType === 'percent') {
@@ -159,6 +191,7 @@ export async function validarPedido(opts: {
     subtotal: money(subtotal),
     giftCardDiscount: money(descuento),
     total: money(total),
+    codigo: codigoAplicado,
   };
 }
 
