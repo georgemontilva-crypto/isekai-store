@@ -54,6 +54,11 @@ async function startServer() {
     const { asegurarEsquemaBeneficios } = await import("../beneficios");
     await asegurarEsquemaBeneficios();
   } catch (e) { console.error("[Arranque] Esquema de boletería:", e); }
+  // Perfil de marca de los patrocinantes (antes de atender: la lista pública las lee)
+  try {
+    const { asegurarColumnasPatrocinantes } = await import("../patrocinantes");
+    await asegurarColumnasPatrocinantes();
+  } catch (e) { console.error("[Arranque] Patrocinantes:", e); }
   // Columnas nuevas del Cosplay Guild (antes de atender: la lista de entregas las lee)
   try {
     const { asegurarColumnasGuild } = await import("../guildAvisos");

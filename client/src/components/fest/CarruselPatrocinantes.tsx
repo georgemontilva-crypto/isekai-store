@@ -17,7 +17,11 @@ const MUESTRAS = [
   { id: -3, nombre: "Aliado del evento", color: "#a78bfa", texto: "Pasa solo cada 5 segundos" },
 ];
 
-export default function CarruselPatrocinantes({ className = "", etiqueta = "Aliados del evento", muestra = false }: { className?: string; etiqueta?: string; muestra?: boolean }) {
+/**
+ * alTocar: si llega, tocar un banner abre el perfil de la marca (en el
+ * Level Pass) en lugar de su sitio web.
+ */
+export default function CarruselPatrocinantes({ className = "", etiqueta = "Aliados del evento", muestra = false, alTocar }: { className?: string; etiqueta?: string; muestra?: boolean; alTocar?: (id: number) => void }) {
   const { data: reales = [] } = trpc.patrocinantes.publicos.useQuery(undefined, { staleTime: 5 * 60_000 });
   const deMuestra = reales.length === 0 && muestra;
   const banners: { id: number; nombre: string; imagenUrl?: string; enlace?: string | null; color?: string; texto?: string }[] = deMuestra ? MUESTRAS : reales;
@@ -90,8 +94,8 @@ export default function CarruselPatrocinantes({ className = "", etiqueta = "Alia
   return (
     <section className={`cp-carrusel ${className}`} aria-roledescription="carrusel" aria-label={etiqueta}>
       <div className="mb-2 flex items-center justify-between px-0.5">
-        <p className="font-mono text-[9.5px] uppercase tracking-[0.28em] text-[#5f7f96]">{etiqueta}</p>
-        <p className="font-mono text-[9px] uppercase tracking-[0.2em] text-[#3a5a72]">Patrocinado</p>
+        <p className="pt-eyebrow">{etiqueta}</p>
+        <p className="pt-eyebrow !text-[9.5px] opacity-70">Patrocinado</p>
       </div>
       <div
         ref={carril}
@@ -122,7 +126,11 @@ export default function CarruselPatrocinantes({ className = "", etiqueta = "Alia
           );
           return (
             <div key={b.id} data-id={b.id} className="cp-slide relative w-full shrink-0 snap-center" aria-label={`${i + 1} de ${banners.length}: ${b.nombre}`}>
-              {b.enlace ? (
+              {alTocar && b.id > 0 ? (
+                <button type="button" onClick={() => alTocar(b.id)} className="block h-full w-full" aria-label={`Ver el perfil de ${b.nombre}`}>
+                  {img}
+                </button>
+              ) : b.enlace ? (
                 <a
                   href={b.enlace}
                   target="_blank"

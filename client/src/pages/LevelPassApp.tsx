@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRoute } from "wouter";
-import { History, LayoutGrid, LogIn, Sparkles, Swords, Ticket, Zap } from "lucide-react";
+import { History, LayoutGrid, LogIn, Sparkles, Store, Swords, Ticket, Zap } from "lucide-react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import { openLoginModal } from "@/const";
@@ -8,6 +8,7 @@ import { useBoletoSocket } from "@/hooks/useBoletoSocket";
 import { Cargando, Vacio } from "@/components/portal";
 import BoletosPass, { QRCompleto } from "@/components/pass/BoletosPass";
 import { AnuncioAscenso, HistorialPase, InicioPase, MisionesPase } from "@/components/pass/PasePass";
+import { ListaMarcas, PerfilMarca, type Marca } from "@/components/pass/MarcasPass";
 import { fechaEvento, rangoDeXp, siguienteDeXp, type Boleto, type EstadoPase, type Mision, type SeccionPass } from "@/components/pass/comun";
 
 /**
@@ -26,13 +27,18 @@ const SECCIONES: { id: SeccionPass; texto: string; Icono: typeof LayoutGrid }[] 
   { id: "inicio", texto: "Inicio", Icono: LayoutGrid },
   { id: "boletos", texto: "Boletos", Icono: Ticket },
   { id: "misiones", texto: "Misiones", Icono: Swords },
+  { id: "marcas", texto: "Marcas", Icono: Store },
   { id: "historial", texto: "Historial", Icono: History },
 ];
 const CLAVE_PASE = "iw_pase_elegido";
+const hashActual = () => (typeof window !== "undefined" ? window.location.hash : "").replace("#", "");
 const seccionDeHash = (): SeccionPass => {
-  const h = (typeof window !== "undefined" ? window.location.hash : "").replace("#", "");
+  const h = hashActual();
+  if (/^marca-\d+$/.test(h)) return "marcas";
   return (SECCIONES.find(s => s.id === h)?.id ?? "inicio");
 };
+/** El perfil de una marca vive en #marca-ID: el botón atrás del teléfono vuelve a la lista */
+const marcaDeHash = (): number | null => { const m = /^marca-(\d+)$/.exec(hashActual()); return m ? Number(m[1]) : null; };
 
 /** Misiones de ejemplo para la demo (se enciende desde el panel: ajuste lp_demo) */
 const MISIONES_DEMO: Omit<Mision, "completada" | "veces">[] = [
@@ -54,15 +60,17 @@ export default function LevelPassApp() {
 
   // ── Sección (en el hash: atrás/adelante del teléfono funcionan) ──
   const [seccion, setSeccionEstado] = useState<SeccionPass>(seccionDeHash);
+  const [marcaId, setMarcaId] = useState<number | null>(marcaDeHash);
   useEffect(() => {
-    const alCambiar = () => setSeccionEstado(seccionDeHash());
+    const alCambiar = () => { setSeccionEstado(seccionDeHash()); setMarcaId(marcaDeHash()); };
     window.addEventListener("hashchange", alCambiar);
     window.addEventListener("popstate", alCambiar);
     return () => { window.removeEventListener("hashchange", alCambiar); window.removeEventListener("popstate", alCambiar); };
   }, []);
   const ir = useCallback((s: SeccionPass) => {
-    if (s !== seccionDeHash()) window.history.pushState(null, "", `/#${s}`);
+    if (s !== seccionDeHash() || marcaDeHash() !== null) window.history.pushState(null, "", `/#${s}`);
     setSeccionEstado(s);
+    setMarcaId(null);
     window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }, []);
 
@@ -156,6 +164,17 @@ export default function LevelPassApp() {
 
   const urlComprar = "/boletos";
 
+  // ── Marcas aliadas ──
+  const marcasQ = trpc.patrocinantes.publicos.useQuery(undefined, { staleTime: 5 * 60_000 });
+  const marcas = (marcasQ.data ?? []) as Marca[];
+  const abrirMarca = useCallback((id: number) => {
+    window.history.pushState(null, "", `/#marca-${id}`);
+    setSeccionEstado("marcas");
+    setMarcaId(id);
+    window.scrollTo({ top: 0, behavior: "auto" });
+  }, []);
+  const marcaAbierta = marcaId !== null ? marcas.find(m => m.id === marcaId) ?? null : null;
+
   // ── Pantallas ──
   if (cargandoSesion) return <Cargando texto="Cargando tu Level Pass" />;
 
@@ -194,7 +213,11 @@ export default function LevelPassApp() {
   ));
 
   let contenido: React.ReactNode;
-  if (seccion === "boletos") {
+  if (seccion === "marcas") {
+    contenido = marcaAbierta
+      ? <PerfilMarca m={marcaAbierta} volver={() => (window.history.length > 1 && marcaDeHash() !== null ? window.history.back() : ir("marcas"))} />
+      : <ListaMarcas marcas={marcas} cargando={marcasQ.isLoading} abrir={abrirMarca} />;
+  } else if (seccion === "boletos") {
     contenido = <BoletosPass boletos={boletos} ordenes={ordenes} cargando={mios.isLoading} alMostrarQR={setQrDe} urlComprar={urlComprar} />;
   } else if (sinPase) {
     contenido = (
@@ -221,6 +244,7 @@ export default function LevelPassApp() {
         activo={demo || Boolean(actual?.pasActivo)}
         fechaActiva={actual && !actual.pasado ? fechaEvento(actual.inicio, { day: "numeric", month: "long" }) : null}
         alMostrarQR={!demo && actual ? () => setQrDe(actual.codigo) : undefined}
+        alTocarMarca={abrirMarca} hayMarcas={marcas.length > 0}
         ensayo={ensayo} />
     );
   }
@@ -238,12 +262,12 @@ export default function LevelPassApp() {
       <div className="container max-w-5xl py-6 md:py-10">
         <div className="md:grid md:grid-cols-[220px_minmax(0,1fr)] md:items-start md:gap-10">
           <aside className="sticky top-24 hidden md:block">
-            {d && seccion !== "boletos" && <PaseActual nombre={d.nombre} codigo={d.codigo} rango={d.rango} />}
+            {d && seccion !== "boletos" && seccion !== "marcas" && <PaseActual nombre={d.nombre} codigo={d.codigo} rango={d.rango} />}
             <nav aria-label="Secciones" className="pt-menu-lateral mt-4">{nav(false)}</nav>
           </aside>
           <div className="min-w-0">
             {/* Varios boletos: se elige de cuál se ve el pase */}
-            {!demo && seccion !== "boletos" && conPase.length > 1 && (
+            {!demo && seccion !== "boletos" && seccion !== "marcas" && conPase.length > 1 && (
               <div className="mb-5">
                 <p className="pt-eyebrow mb-2" id="elegir-pase">Ver el pase de</p>
                 <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]" role="radiogroup" aria-labelledby="elegir-pase">
