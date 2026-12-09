@@ -18,7 +18,7 @@ type Actividad = { id: number; title: string; description?: string | null; type?
 type Entrega = {
   id: number; activityId: number; evidenceUrl: string; phase?: number | null; status?: string | null;
   pointsAwarded?: number | null; createdAt?: string | Date | null; evaluatedAt?: string | Date | null;
-  activityTitle?: string | null; activityPhases?: number | null;
+  activityTitle?: string | null; activityPhases?: number | null; rejectionReason?: string | null;
 };
 
 type Props = {
@@ -136,7 +136,8 @@ export default function ActividadesGuild(p: Props) {
               const abierta = desplegada === a.id;
               const url = enlace[a.id] ?? "";
               const urlMala = url.trim().length > 0 && !esUrl(url);
-              const rechazadaAntes = p.entregas.some(s => s.activityId === a.id && s.status === "rejected" && (s.phase ?? 1) === fase);
+              // La última entrega rechazada de esta fase, para decir por qué
+              const rechazadaAntes = p.entregas.find(s => s.activityId === a.id && s.status === "rejected" && (s.phase ?? 1) === fase);
               return (
                 <li key={a.id} className={`${tarjeta} overflow-hidden`}>
                   <div className="p-4 sm:p-5">
@@ -191,10 +192,15 @@ export default function ActividadesGuild(p: Props) {
                       </div>
                     )}
                     {rechazadaAntes && (
-                      <p className="mb-3 flex items-start gap-1.5 rounded-xl bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                      <div className="mb-3 flex items-start gap-1.5 rounded-xl bg-red-500/10 px-3 py-2 text-xs text-red-300">
                         <RotateCcw className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-                        Tu entrega anterior de esta fase fue rechazada. Puedes enviar un enlace nuevo.
-                      </p>
+                        <div className="min-w-0">
+                          <p>Tu entrega anterior de esta fase fue rechazada. Corrígela y envía un enlace nuevo.</p>
+                          {rechazadaAntes.rejectionReason && (
+                            <p className="mt-1 text-red-200" style={{ overflowWrap: "anywhere" }}><span className="font-bold">Motivo:</span> {rechazadaAntes.rejectionReason}</p>
+                          )}
+                        </div>
+                      </div>
                     )}
                     <label htmlFor={`enlace-${a.id}`} className="mb-1.5 block text-xs font-semibold text-[#b4b4c2]">
                       {total > 1 ? `Enlace de la fase ${fase}` : "Enlace de tu publicación"}
@@ -293,7 +299,7 @@ export default function ActividadesGuild(p: Props) {
               const aprobada = s.status === "approved";
               const reintentable = !aprobada && abiertaPorId.has(s.activityId);
               return (
-                <li key={s.id} className="flex items-center gap-3 px-4 py-3.5">
+                <li key={s.id} className="flex items-start gap-3 px-4 py-3.5">
                   <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full" style={{ background: aprobada ? "rgba(74,222,128,0.12)" : "rgba(248,113,113,0.12)" }}>
                     {aprobada ? <Check className="h-4 w-4 text-green-400" aria-hidden /> : <X className="h-4 w-4 text-red-400" aria-hidden />}
                   </span>
@@ -304,6 +310,11 @@ export default function ActividadesGuild(p: Props) {
                       {(s.activityPhases ?? 1) > 1 ? ` · fase ${s.phase ?? 1}` : ""}
                       {s.evaluatedAt ? ` · ${fechaCorta(s.evaluatedAt)}` : ""}
                     </span>
+                    {!aprobada && s.rejectionReason && (
+                      <span className="mt-1 block text-xs leading-relaxed text-red-300" style={{ overflowWrap: "anywhere" }}>
+                        Motivo: {s.rejectionReason}
+                      </span>
+                    )}
                   </span>
                   {aprobada && (s.pointsAwarded ?? 0) > 0 && (
                     <span className="shrink-0 text-sm font-bold tabular-nums text-green-400">+{(s.pointsAwarded ?? 0).toLocaleString("es-VE")}</span>

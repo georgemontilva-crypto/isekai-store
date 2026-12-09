@@ -33,6 +33,7 @@ describe.skipIf(!URL_PRUEBAS)("billetera del Cosplay Guild (base de datos real)"
     m = await import("./db");
     t = await import("../drizzle/schema");
     db = await m.getDb();
+    await (await import("./guildAvisos")).asegurarColumnasGuild();
     const marca = `prueba-${Date.now()}`;
     await db.insert(t.cosplayers).values({ applicationId: 0, artisticName: marca, tier: "bronce", username: marca, referralCode: marca.toUpperCase() });
     const [c] = await db.select().from(t.cosplayers).where(eq(t.cosplayers.username, marca));

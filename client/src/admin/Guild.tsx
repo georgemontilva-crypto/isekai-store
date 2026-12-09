@@ -97,6 +97,7 @@ function Entregas() {
   const evaluar = trpc.cosplay.evaluateSubmission.useMutation({ onSuccess: (_r, v) => { toast.success(v.status === "approved" ? "Entrega aprobada" : "Entrega rechazada"); setAbierta(null); void utils.cosplay.invalidate(); }, onError: e => toast.error(e.message) });
   const [abierta, setAbierta] = useState<number | null>(null);
   const [puntos, setPuntos] = useState("");
+  const [motivo, setMotivo] = useState("");
   const items = (pendientes.data ?? []) as unknown as Entrega[];
   return (
     <Panel title="Entregas por evaluar" lead="La evidencia que sube cada cosplayer al cumplir una misión. Los tickets que recibe son los puntos por el multiplicador de su nivel.">
@@ -107,7 +108,7 @@ function Entregas() {
             const base = Math.max(0, parseInt(puntos, 10) || 0);
             return (
               <li key={e.id} className={esta ? "is-open" : undefined}>
-                <button type="button" className="ped__fila" aria-expanded={esta} onClick={() => { setAbierta(esta ? null : e.id); setPuntos(String(e.activityBasePoints ?? "")); }}>
+                <button type="button" className="ped__fila" aria-expanded={esta} onClick={() => { setAbierta(esta ? null : e.id); setPuntos(String(e.activityBasePoints ?? "")); setMotivo(""); }}>
                   <span className="ped__quien"><strong>{e.artisticName ?? "Cosplayer"}</strong><span className="rows__side">{e.activityBasePoints ?? 0} pts</span></span>
                   <span className="ped__pidio">{e.activityTitle ?? "Misión eliminada"}</span>
                   <span className="ped__pie-fila"><small>{fases > 1 ? `Fase ${e.phase} de ${fases} · ` : ""}{nivelDe(e.tier).texto} · {fecha(e.createdAt)}</small><span className="ped__insignias"><Badge tone="hot">Por evaluar</Badge></span></span>
@@ -121,7 +122,11 @@ function Entregas() {
                       <form className="form form--inline" onSubmit={(ev: FormEvent) => { ev.preventDefault(); evaluar.mutate({ submissionId: e.id, pointsAwarded: base, status: "approved" }); }}>
                         <label className="field"><span className="field__label">Puntos que le das</span><input value={puntos} onChange={ev => setPuntos(ev.target.value.replace(/\D/g, ""))} inputMode="numeric" /><span className="field__hint">Con su nivel {nivelDe(e.tier).texto} (×{por}) son {Math.round(base * por)} tickets.</span></label>
                         <button className="btn btn--small" type="submit" disabled={evaluar.isPending}>Aprobar</button>
-                        <Confirmar texto="Rechazar" pregunta="¿Rechazar esta entrega?" si="Sí, rechazar" disabled={evaluar.isPending} onSi={() => evaluar.mutate({ submissionId: e.id, pointsAwarded: 0, status: "rejected" })} />
+                      </form>
+                      <p className="field__hint">Al aprobar o rechazar, al cosplayer le llega un correo y, si las activó, una notificación.</p>
+                      <form className="form form--inline" onSubmit={(ev: FormEvent) => { ev.preventDefault(); if (motivo.trim().length < 5) { toast.error("Escribe el motivo: el cosplayer lo ve para corregir su entrega"); return; } evaluar.mutate({ submissionId: e.id, pointsAwarded: 0, status: "rejected", motivo: motivo.trim() }); }}>
+                        <label className="field tie__ancho"><span className="field__label">Motivo, si la rechazas</span><input value={motivo} onChange={ev => setMotivo(ev.target.value)} placeholder="Ej.: el enlace no abre, o falta etiquetar a @isekaiworld" maxLength={500} /><span className="field__hint">Se le envía al cosplayer y lo ve en su portal para corregir.</span></label>
+                        <button className="btn btn--ghost btn--small" type="submit" disabled={evaluar.isPending}>Rechazar</button>
                       </form>
                     </div>
                   </div>
@@ -163,10 +168,12 @@ function Retiros({ nombres }: { nombres: Map<number, string> }) {
                       <h3>Paga {dinero(r.amount)}</h3>
                       <p>Por {r.paymentMethod ?? "un método sin indicar"}, a estos datos:</p>
                       <p className="cot__enlace gui__datos">{r.paymentDetails || "No dejó datos de pago."}</p>
-                      <label className="field"><span className="field__label">Nota (opcional)</span><input value={nota} onChange={e => setNota(e.target.value)} placeholder="Referencia del pago, o por qué se rechaza" maxLength={500} /></label>
+                      <label className="field"><span className="field__label">Nota para el cosplayer</span><input value={nota} onChange={e => setNota(e.target.value)} placeholder="Referencia del pago, o por qué se rechaza" maxLength={500} /><span className="field__hint">Se le envía por correo junto con el aviso. Para rechazar, es obligatoria.</span></label>
                       <div className="eq-acciones">
                         <button className="btn btn--small" type="button" disabled={procesar.isPending} onClick={() => procesar.mutate({ withdrawalId: r.id, status: "completed", notes: nota.trim() || undefined })}>Ya le pagué</button>
-                        <Confirmar texto="Rechazar" pregunta="¿Rechazar el retiro? El saldo vuelve al cosplayer." si="Sí, rechazar" disabled={procesar.isPending} onSi={() => procesar.mutate({ withdrawalId: r.id, status: "rejected", notes: nota.trim() || undefined })} />
+                        {nota.trim().length < 5
+                          ? <button type="button" className="btn btn--ghost btn--small" onClick={() => toast.error("Escribe en la nota por qué se rechaza: se le envía al cosplayer")}>Rechazar</button>
+                          : <Confirmar texto="Rechazar" pregunta="¿Rechazar el retiro? El saldo vuelve al cosplayer." si="Sí, rechazar" disabled={procesar.isPending} onSi={() => procesar.mutate({ withdrawalId: r.id, status: "rejected", notes: nota.trim() })} />}
                       </div>
                     </div>
                   </div>

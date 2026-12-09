@@ -13,7 +13,7 @@ import { ArrowDownLeft, ArrowUpRight, Ticket, Wallet } from "lucide-react";
  */
 
 type Movimiento = { id: number; description?: string | null; createdAt: string | Date; amount?: number | null; cashAmount?: string | number | null };
-type Retiro = { id: number; amount: string | number; status: string; paymentMethod?: string | null; createdAt?: string | Date | null };
+type Retiro = { id: number; amount: string | number; status: string; paymentMethod?: string | null; notes?: string | null; createdAt?: string | Date | null };
 
 type Props = {
   tickets: number;
@@ -189,12 +189,17 @@ export default function BilleteraGuild(p: Props) {
                     : r.status === "rejected" ? { t: "Rechazado · devuelto", c: "#f87171" }
                     : { t: "En revisión", c: ORO };
                   return (
-                    <li key={r.id} className="flex items-center gap-3 py-3">
+                    <li key={r.id} className="flex items-start gap-3 py-3">
                       <span className="min-w-0 flex-1">
                         <span className="block text-sm font-bold text-white tabular-nums">${(parseFloat(String(r.amount)) || 0).toFixed(2)}</span>
                         <span className="block truncate text-xs text-[#6f6f7a]">
                           {[NOMBRE_METODO[r.paymentMethod ?? ""] ?? r.paymentMethod, fecha(r.createdAt)].filter(Boolean).join(" · ")}
                         </span>
+                        {r.notes && r.status !== "pending" && (
+                          <span className="mt-1 block text-xs leading-relaxed" style={{ color: r.status === "rejected" ? "#fca5a5" : "#a6a6b2", overflowWrap: "anywhere" }}>
+                            {r.status === "rejected" ? "Motivo" : "Nota del equipo"}: {r.notes}
+                          </span>
+                        )}
                       </span>
                       <span className="shrink-0 rounded-full px-2.5 py-1 text-xs font-bold" style={{ color: estado.c, background: `${estado.c}1a` }}>{estado.t}</span>
                     </li>
