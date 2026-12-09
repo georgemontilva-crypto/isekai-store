@@ -16,6 +16,7 @@ export function useApps() {
     equipo: enWeb ? data?.equipo ?? null : null,
     admin: enWeb ? data?.admin ?? null : null,
     guild: enWeb ? data?.guild ?? null : null,
+    pass: enWeb ? data?.pass ?? null : null,
     cargando: enWeb && isLoading,
   };
 }

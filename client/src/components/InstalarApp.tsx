@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import { Download, Share, SquarePlus, X } from "lucide-react";
+import { APP } from "@/lib/appActual";
 
 /**
  * Invitación a instalar la app en el teléfono.
@@ -74,7 +75,8 @@ export default function InstalarApp() {
     setEvento(null);
     if (r.outcome === "accepted") setVisible(false); else cerrar();
   };
-  const conBarra = CON_BARRA_INFERIOR.some(r => location.startsWith(r));
+  // En las apps del Guild y del Level Pass la barra de abajo está en todas las pantallas
+  const conBarra = APP === "guild" || APP === "pass" || CON_BARRA_INFERIOR.some(r => location.startsWith(r));
 
   return (
     <div

@@ -3,6 +3,8 @@ import { ArrowLeft, Check, Clock, Loader2, Minus, Plus, ShieldCheck, Ticket, Upl
 import { Link, useSearch } from "wouter";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { ES_PASS } from "@/lib/appActual";
 import { BINANCE_PAY_ID, PAGO_MOVIL } from "@shared/payment";
 
 /**
@@ -10,17 +12,19 @@ import { BINANCE_PAY_ID, PAGO_MOVIL } from "@shared/payment";
  * pago. Con Binance Pay se verifica solo con el número de transacción; con
  * Pago Móvil lo confirma el equipo. Al aprobarse, el boleto llega por correo.
  */
-const campo = "w-full rounded-xl border border-white/10 bg-[#0f0e15] px-4 py-3 text-[16px] text-white outline-none placeholder:text-[#5d5766] focus:border-[#ff3d9e]";
-const etiqueta = "mb-1.5 block text-[12.5px] font-semibold text-[#bfb8c9]";
+const campo = "pt-entrada !text-[16px]";
+const etiqueta = "pt-etiqueta";
 const dinero = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 const fecha = (d: any) => new Date(d).toLocaleDateString("es-VE", { timeZone: "UTC", day: "numeric", month: "long" });
 
 function Marco({ children }: { children: React.ReactNode }) {
+  // En la app del Level Pass la cabecera ya la pone la app
+  if (ES_PASS) return <div className="mx-auto max-w-xl px-4 pb-24 pt-8">{children}</div>;
   return (
-    <main className="min-h-[100svh] bg-[#06050a] pb-20 text-white">
-      <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-white/[0.06] bg-[#06050a]/90 px-4 py-3 backdrop-blur" style={{ paddingTop: "calc(env(safe-area-inset-top) + 0.75rem)" }}>
+    <main className="pt pb-20">
+      <header className="pt-cabecera flex items-center gap-3 px-4 py-3" style={{ paddingTop: "calc(env(safe-area-inset-top) + 0.75rem)" }}>
         <Link href="/" className="flex h-10 w-10 items-center justify-center rounded-full bg-white/[0.06]" aria-label="Volver"><ArrowLeft size={18} /></Link>
-        <p className="font-bold">Boletos · Isekai World Fest</p>
+        <p className="font-pt-display font-bold" style={{ fontStretch: "106%" }}>Boletos · Isekai World Fest</p>
       </header>
       <div className="mx-auto max-w-xl px-4 pt-6">{children}</div>
     </main>
@@ -46,6 +50,16 @@ function Compra({ onListo }: { onListo: (clave: string) => void }) {
   const [apellido, setApellido] = useState("");
   const [telefono, setTelefono] = useState("");
   const [email, setEmail] = useState("");
+  // Con sesión: el correo y el nombre de la cuenta, para que los boletos
+  // aparezcan solos en su Level Pass (se buscan por ese correo)
+  const { user } = useAuth();
+  useEffect(() => {
+    if (!user) return;
+    if (user.email) setEmail(e => e || user.email!);
+    const partes = (user.name && !user.name.includes("@") ? user.name : "").trim().split(/\s+/);
+    if (partes[0]) setNombre(n => n || partes[0]);
+    if (partes.length > 1) setApellido(a => a || partes.slice(1).join(" "));
+  }, [user?.email, user?.name]);
   const [metodo, setMetodo] = useState<"pago_movil" | "crypto">("pago_movil");
   const [referencia, setReferencia] = useState("");
   const [comprobanteUrl, setComprobanteUrl] = useState("");
@@ -57,14 +71,14 @@ function Compra({ onListo }: { onListo: (clave: string) => void }) {
     onError: e => toast.error(e.message.includes("email") ? "Revisa el correo" : e.message.includes("Teléfono") ? "Revisa el teléfono" : e.message),
   });
 
-  if (isLoading) return <div className="flex justify-center py-24"><Loader2 className="animate-spin text-[#ff3d9e]" /></div>;
+  if (isLoading) return <div className="flex justify-center py-24"><span className="pt-giro" role="status" aria-label="Cargando" /></div>;
   if (!data?.evento || data.tipos.length === 0) {
     return (
-      <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-7 text-center">
-        <Ticket size={26} className="mx-auto text-[#ff3d9e]" />
-        <p className="mt-3 text-[18px] font-bold">La venta en línea abre pronto</p>
-        <p className="mt-2 text-[14px] leading-relaxed text-[#9a93a6]">Todavía no hay boletos a la venta por la web. Síguenos para enterarte cuando abra.</p>
-        <Link href="/" className="mt-5 inline-block rounded-full bg-[#ff3d9e] px-6 py-3 font-bold">Volver al Fest</Link>
+      <div className="pt-tarjeta p-7 text-center">
+        <Ticket size={26} className="mx-auto text-pt-magenta-texto" />
+        <p className="pt-titulo mt-3 text-[20px]">La venta en línea abre pronto</p>
+        <p className="mt-2 text-[14px] leading-relaxed text-pt-tenue">Todavía no hay boletos a la venta por la web. Síguenos para enterarte cuando abra.</p>
+        <a href="/" className="pt-boton pt-boton--secundario mt-5">{ES_PASS ? "Ir a mi Level Pass" : "Volver al Fest"}</a>
       </div>
     );
   }
@@ -98,36 +112,37 @@ function Compra({ onListo }: { onListo: (clave: string) => void }) {
 
   const Dato = ({ k, v }: { k: string; v: string }) => (
     <button type="button" onClick={() => copiar(v)} className="flex w-full items-center justify-between gap-3 py-1 text-left">
-      <span className="text-[#9a93a6]">{k}</span><span className="font-semibold text-white">{v}</span>
+      <span className="text-pt-tenue">{k}</span><span className="font-semibold text-pt-texto">{v}</span>
     </button>
   );
 
   return (
     <>
-      <h1 className="text-[30px] font-black leading-[1.08]">Compra tu boleto</h1>
-      <p className="mt-2 text-[14.5px] leading-relaxed text-[#bfb8c9]">
+      <p className="pt-eyebrow">Isekai World Fest</p>
+      <h1 className="pt-titulo mt-2 text-[30px]">Compra tu boleto</h1>
+      <p className="mt-2 text-[14.5px] leading-relaxed text-pt-texto-2">
         {data.evento.nombre} · {fecha(data.evento.inicio)}{fecha(data.evento.fin) !== fecha(data.evento.inicio) ? ` y ${fecha(data.evento.fin)}` : ""}{data.evento.lugar ? ` · ${data.evento.lugar}` : ""}. Tu boleto llega a tu correo con su código QR. Todos incluyen el Level Pass.
       </p>
 
       <div className="mt-6 flex flex-col gap-2.5">
         {data.tipos.map(t => {
-          const sel = tipoId === t.id, agotado = t.quedan === 0, c = t.color ?? "#ff3d9e";
+          const sel = tipoId === t.id, agotado = t.quedan === 0, c = t.color ?? "var(--pt-magenta)";
           return (
             <button key={t.id} disabled={agotado} aria-pressed={sel}
               onClick={() => { setTipoId(t.id); setCantidad(1); window.setTimeout(() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 150); }}
-              className="rounded-3xl border p-4 text-left transition-colors disabled:opacity-45"
-              style={{ borderColor: sel ? c : "rgba(255,255,255,0.09)", background: sel ? `${c}14` : "rgba(255,255,255,0.03)" }}>
+              className="pt-tarjeta pt-tocable p-4 text-left disabled:opacity-45 sm:p-5"
+              style={sel ? { borderColor: c, background: `color-mix(in srgb, ${c} 9%, var(--pt-capa))`, boxShadow: `0 0 0 1px ${c}` } : undefined}>
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-[17px] font-bold">{t.nombre}</p>
-                  <p className="text-[12.5px] text-[#9a93a6]">{t.dias === 2 ? "Los dos días" : "Un día, el que elijas"}{t.cupo != null ? (agotado ? " · Agotado" : ` · Quedan ${t.quedan}`) : ""}</p>
+                  <p className="pt-titulo text-[18px]">{t.nombre}</p>
+                  <p className="text-[12.5px] text-pt-tenue">{t.dias === 2 ? "Los dos días" : "Un día, el que elijas"}{t.cupo != null ? (agotado ? " · Agotado" : ` · Quedan ${t.quedan}`) : ""}</p>
                 </div>
-                <p className="shrink-0 text-[24px] font-black leading-none tabular-nums">{dinero(t.precio)}</p>
+                <p className="pt-cifra shrink-0 text-[26px]">{dinero(t.precio)}</p>
               </div>
               {t.beneficios.length > 0 && (
-                <ul className={`mt-3 flex flex-col gap-1 text-[13px] leading-snug text-[#cfc9d8] ${sel ? "" : "line-clamp-2"}`}>
+                <ul className={`mt-3 flex flex-col gap-1 text-[13px] leading-snug text-pt-texto-2 ${sel ? "" : "line-clamp-2"}`}>
                   {(sel ? t.beneficios : t.beneficios.slice(0, 2)).map(b => <li key={b} className="flex gap-2"><Check size={14} className="mt-0.5 shrink-0" style={{ color: c }} />{b}</li>)}
-                  {!sel && t.beneficios.length > 2 && <li className="text-[12px] text-[#8a8494]">y {t.beneficios.length - 2} más</li>}
+                  {!sel && t.beneficios.length > 2 && <li className="text-[12px] text-pt-tenue">y {t.beneficios.length - 2} más</li>}
                 </ul>
               )}
             </button>
@@ -136,48 +151,48 @@ function Compra({ onListo }: { onListo: (clave: string) => void }) {
       </div>
 
       {tipo && (
-        <div ref={formRef} className="mt-7 scroll-mt-24 rounded-3xl border border-white/10 bg-white/[0.03] p-5">
+        <div ref={formRef} className="pt-tarjeta pt-tarjeta--portal mt-7 scroll-mt-24 p-5 sm:p-6">
           <div className="flex items-center justify-between gap-3">
             <div>
               <p className="text-[15px] font-bold">¿Cuántos boletos?</p>
-              <p className="text-[12.5px] text-[#9a93a6]">Hasta {tope} por compra</p>
+              <p className="text-[12.5px] text-pt-tenue">Hasta {tope} por compra</p>
             </div>
             <div className="flex items-center gap-3">
-              <button onClick={() => setCantidad(Math.max(1, n - 1))} disabled={n <= 1} className="flex h-11 w-11 items-center justify-center rounded-full bg-white/[0.08] disabled:opacity-30" aria-label="Uno menos"><Minus size={18} /></button>
-              <span className="w-6 text-center text-[20px] font-black tabular-nums">{n}</span>
-              <button onClick={() => setCantidad(Math.min(tope, n + 1))} disabled={n >= tope} className="flex h-11 w-11 items-center justify-center rounded-full bg-white/[0.08] disabled:opacity-30" aria-label="Uno más"><Plus size={18} /></button>
+              <button onClick={() => setCantidad(Math.max(1, n - 1))} disabled={n <= 1} className="flex h-11 w-11 items-center justify-center rounded-full border border-pt-linea-fuerte disabled:opacity-30" aria-label="Uno menos"><Minus size={18} /></button>
+              <span className="pt-cifra w-7 text-center text-[22px]">{n}</span>
+              <button onClick={() => setCantidad(Math.min(tope, n + 1))} disabled={n >= tope} className="flex h-11 w-11 items-center justify-center rounded-full border border-pt-linea-fuerte disabled:opacity-30" aria-label="Uno más"><Plus size={18} /></button>
             </div>
           </div>
 
           <div className="mt-5 grid gap-3 sm:grid-cols-2">
             <label><span className={etiqueta}>Nombre *</span><input value={nombre} onChange={e => setNombre(e.target.value)} maxLength={100} autoComplete="given-name" className={campo} /></label>
             <label><span className={etiqueta}>Apellido *</span><input value={apellido} onChange={e => setApellido(e.target.value)} maxLength={100} autoComplete="family-name" className={campo} /></label>
-            <label><span className={etiqueta}>Correo * (ahí llega tu boleto)</span><input value={email} onChange={e => setEmail(e.target.value)} type="email" autoComplete="email" className={campo} /></label>
+            <label><span className={etiqueta}>Correo * (ahí llega tu boleto)</span><input value={email} onChange={e => setEmail(e.target.value)} type="email" autoComplete="email" className={campo} />
+              {user?.email && email.trim().toLowerCase() !== user.email.toLowerCase() && <span className="pt-ayuda block">Con otro correo, estos boletos no aparecerán en tu Level Pass ({user.email}).</span>}</label>
             <label><span className={etiqueta}>WhatsApp *</span><input value={telefono} onChange={e => setTelefono(e.target.value)} inputMode="tel" placeholder="0414 123 4567" className={campo} /></label>
           </div>
-          {n > 1 && <p className="mt-2 text-[12.5px] text-[#9a93a6]">Los {n} boletos llegan a este correo, cada uno con su propio QR, para que los repartas.</p>}
+          {n > 1 && <p className="mt-2 text-[12.5px] text-pt-tenue">Los {n} boletos llegan a este correo, cada uno con su propio QR, para que los repartas.</p>}
 
           <p className={`${etiqueta} mt-6`}>Paga {dinero(monto)} por:</p>
           <div className="grid grid-cols-2 gap-2">
             {([["pago_movil", "Pago Móvil"], ["crypto", "Binance Pay"]] as const).map(([id, t]) => (
-              <button key={id} type="button" onClick={() => { setMetodo(id); setReferencia(""); }} className="rounded-xl border px-3 py-3 text-[14px] font-bold"
-                style={metodo === id ? { borderColor: "#ff3d9e", background: "rgba(255,61,158,0.12)" } : { borderColor: "rgba(255,255,255,0.12)" }}>{t}</button>
+              <button key={id} type="button" role="radio" aria-checked={metodo === id} onClick={() => { setMetodo(id); setReferencia(""); }} className="pt-opcion !justify-center">{t}</button>
             ))}
           </div>
-          <div className="mt-3 rounded-2xl bg-black/40 p-4 text-[14px] leading-relaxed">
+          <div className="mt-3 rounded-pt bg-pt-hundido p-4 text-[14px] leading-relaxed">
             {metodo === "pago_movil" ? (
               <>
                 <Dato k="Banco" v={PAGO_MOVIL.bank} />
                 <Dato k="Teléfono" v={PAGO_MOVIL.phone} />
                 <Dato k="Cédula" v={PAGO_MOVIL.ci} />
                 {tasa > 0 && <Dato k="Monto en Bs" v={(monto * tasa).toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} />}
-                <p className="mt-2 flex items-start gap-2 text-[12.5px] text-[#9a93a6]"><Clock size={14} className="mt-0.5 shrink-0" /> Lo confirma nuestro equipo. Tu boleto llega al correo en cuanto lo revisemos.</p>
+                <p className="mt-2 flex items-start gap-2 text-[12.5px] text-pt-tenue"><Clock size={14} className="mt-0.5 shrink-0" /> Lo confirma nuestro equipo. Tu boleto llega al correo en cuanto lo revisemos.</p>
               </>
             ) : (
               <>
                 <Dato k="Binance Pay ID" v={BINANCE_PAY_ID} />
                 <Dato k="Monto" v={`${monto} USDT`} />
-                <p className="mt-2 flex items-start gap-2 text-[12.5px] text-[#a7f3d0]"><ShieldCheck size={14} className="mt-0.5 shrink-0" /> {data.binanceAutomatico ? "Se verifica solo: pega el número de transacción y tu boleto llega al instante." : "Pega el número de transacción de tu pago para confirmarlo."}</p>
+                <p className="mt-2 flex items-start gap-2 text-[12.5px] text-[#86efac]"><ShieldCheck size={14} className="mt-0.5 shrink-0" /> {data.binanceAutomatico ? "Se verifica solo: pega el número de transacción y tu boleto llega al instante." : "Pega el número de transacción de tu pago para confirmarlo."}</p>
               </>
             )}
           </div>
@@ -185,13 +200,13 @@ function Compra({ onListo }: { onListo: (clave: string) => void }) {
           <label className="mt-4 block">
             <span className={etiqueta}>{metodo === "crypto" ? "Número de transacción de Binance *" : "Número de referencia *"}</span>
             <input value={referencia} onChange={e => setReferencia(e.target.value)} maxLength={120} inputMode={metodo === "crypto" ? "text" : "numeric"} autoCapitalize="off" autoCorrect="off" className={campo} />
-            {metodo === "crypto" && <span className="mt-1.5 block text-[12px] leading-relaxed text-[#8a8494]">En Binance: abre el pago que hiciste (Pay → Historial) y copia el «ID de la transacción» u «Order ID». Tiene que ser exacto.</span>}
+            {metodo === "crypto" && <span className="mt-1.5 block text-[12px] leading-relaxed text-pt-tenue">En Binance: abre el pago que hiciste (Pay → Historial) y copia el «ID de la transacción» u «Order ID». Tiene que ser exacto.</span>}
           </label>
           {metodo === "pago_movil" && (
             <label className="mt-3 block">
               <span className={etiqueta}>Captura del pago (opcional, ayuda a confirmarlo más rápido)</span>
-              <span className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-white/20 px-3 py-3 text-[14px] text-[#cfc9d8]">
-                {subiendo ? <Loader2 size={16} className="animate-spin" /> : comprobanteUrl ? <Check size={16} className="text-[#4ade80]" /> : <Upload size={16} />}
+              <span className="flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-pt border border-dashed border-pt-linea-fuerte px-3 py-3 text-[14px] text-pt-texto-2 hover:border-pt-magenta-texto">
+                {subiendo ? <Loader2 size={16} className="animate-spin" /> : comprobanteUrl ? <Check size={16} className="text-pt-exito" /> : <Upload size={16} />}
                 {comprobanteUrl ? "Comprobante cargado" : "Subir captura"}
                 <input type="file" accept="image/*,application/pdf" className="hidden" onChange={e => void archivo(e.target.files?.[0] ?? null)} />
               </span>
@@ -201,12 +216,12 @@ function Compra({ onListo }: { onListo: (clave: string) => void }) {
           <button
             disabled={!listo || comprar.isPending || subiendo}
             onClick={() => comprar.mutate({ ticketTypeId: tipo.id, cantidad: n, nombre, apellido, telefono, email, metodo, referencia: referencia.trim(), comprobanteUrl: comprobanteUrl || undefined })}
-            className="mt-6 flex w-full items-center justify-between gap-3 rounded-full bg-[#ff3d9e] px-6 py-4 text-[16px] font-black disabled:opacity-40"
+            className="pt-boton pt-boton--primario pt-boton--grande pt-boton--bloque mt-6 !justify-between"
           >
             <span className="flex items-center gap-2">{comprar.isPending ? <Loader2 size={18} className="animate-spin" /> : <Ticket size={18} />} {comprar.isPending ? "Verificando…" : "Ya pagué: enviar"}</span>
-            <span className="tabular-nums">{dinero(monto)}</span>
+            <span className="pt-cifra text-[17px]">{dinero(monto)}</span>
           </button>
-          <p className="mt-3 text-center text-[12px] text-[#8d8697]">Primero haz el pago y luego envía este formulario.</p>
+          <p className="mt-3 text-center text-[12px] text-pt-tenue">Primero haz el pago y luego envía este formulario.</p>
         </div>
       )}
     </>
@@ -223,56 +238,56 @@ function Orden({ clave }: { clave: string }) {
     onError: e => toast.error(e.message),
   });
 
-  if (isLoading) return <div className="flex justify-center py-24"><Loader2 className="animate-spin text-[#ff3d9e]" /></div>;
+  if (isLoading) return <div className="flex justify-center py-24"><span className="pt-giro" role="status" aria-label="Cargando" /></div>;
   if (!o) return (
-    <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-7 text-center">
-      <p className="text-[17px] font-bold">No encontramos esa compra</p>
-      <Link href="/boletos" className="mt-4 inline-block rounded-full bg-[#ff3d9e] px-6 py-3 font-bold">Comprar boletos</Link>
+    <div className="pt-tarjeta p-7 text-center">
+      <p className="pt-titulo text-[19px]">No encontramos esa compra</p>
+      <Link href="/boletos" className="pt-boton pt-boton--primario mt-4">Comprar boletos</Link>
     </div>
   );
 
   if (o.estado === "aprobado") return (
     <div className="text-center">
-      <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#4ade80]/15 text-[#4ade80]"><Check size={30} strokeWidth={3} /></span>
-      <h1 className="mt-4 text-[28px] font-black">¡{o.cantidad === 1 ? "Tu boleto está listo" : `Tus ${o.cantidad} boletos están listos`}!</h1>
-      <p className="mt-2 text-[14.5px] leading-relaxed text-[#bfb8c9]">{o.cantidad} × {o.tipo}. También {o.cantidad === 1 ? "lo enviamos" : "los enviamos"} a <b className="text-white">{o.email}</b>.</p>
+      <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-pt-exito/15 text-pt-exito"><Check size={30} strokeWidth={3} /></span>
+      <h1 className="pt-titulo mt-4 text-[28px]">¡{o.cantidad === 1 ? "Tu boleto está listo" : `Tus ${o.cantidad} boletos están listos`}!</h1>
+      <p className="mt-2 text-[14.5px] leading-relaxed text-pt-texto-2">{o.cantidad} × {o.tipo}. También {o.cantidad === 1 ? "lo enviamos" : "los enviamos"} a <b className="text-pt-texto">{o.email}</b>.</p>
       <div className="mt-6 flex flex-col gap-2.5">
         {o.boletos.map((b, i) => (
-          <Link key={b.token} href={`/boleto/${b.token}`} className="flex items-center justify-between gap-3 rounded-3xl border border-white/10 bg-white/[0.04] p-4 text-left">
-            <span className="flex items-center gap-3"><span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#ff3d9e]/15 text-[#ff3d9e]"><Ticket size={20} /></span>
-              <span><span className="block text-[12px] text-[#9a93a6]">Boleto {o.boletos.length > 1 ? i + 1 : ""}</span><span className="block font-mono text-[17px] font-bold tracking-wider">{b.codigo}</span></span></span>
-            <span className="text-[13px] font-bold text-[#7dd8ff]">Ver QR</span>
+          <Link key={b.token} href={`/boleto/${b.token}`} className="pt-tarjeta pt-tocable flex items-center justify-between gap-3 p-4 text-left">
+            <span className="flex items-center gap-3"><span className="flex h-11 w-11 items-center justify-center rounded-pt bg-pt-magenta/15 text-pt-magenta-texto"><Ticket size={20} /></span>
+              <span><span className="block text-[12px] text-pt-tenue">Boleto {o.boletos.length > 1 ? i + 1 : ""}</span><span className="pt-cifra block text-[18px] tracking-[0.08em]">{b.codigo}</span></span></span>
+            <span className="text-[13px] font-bold text-pt-magenta-texto">Ver QR</span>
           </Link>
         ))}
       </div>
-      <Link href="/" className="mt-7 inline-block rounded-full border border-white/15 px-6 py-3 font-semibold">Volver al Fest</Link>
+      <Link href="/" className="pt-boton pt-boton--secundario mt-7">{ES_PASS ? "Ir a mi Level Pass" : "Volver al Fest"}</Link>
     </div>
   );
 
   if (o.estado === "rechazado") return (
-    <div className="rounded-3xl border border-[#f87171]/30 bg-[#f87171]/[0.07] p-7 text-center">
-      <p className="text-[19px] font-bold">No pudimos confirmar tu pago</p>
-      <p className="mt-2 text-[14px] leading-relaxed text-[#fecaca]">Revisa la referencia y vuelve a intentarlo, o escríbenos a ventas@isekaiworld.co con tu comprobante.</p>
-      <a href="/boletos" className="mt-5 inline-block rounded-full bg-[#ff3d9e] px-6 py-3 font-bold">Intentar de nuevo</a>
+    <div className="pt-tarjeta p-7 text-center" style={{ borderColor: "rgba(248,113,113,0.35)" }}>
+      <p className="pt-titulo text-[20px]">No pudimos confirmar tu pago</p>
+      <p className="mt-2 text-[14px] leading-relaxed text-pt-error-texto">Revisa la referencia y vuelve a intentarlo, o escríbenos a ventas@isekaiworld.co con tu comprobante.</p>
+      <a href="/boletos" className="pt-boton pt-boton--primario mt-5">Intentar de nuevo</a>
     </div>
   );
 
   return (
     <div className="text-center">
-      <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#fbbf24]/15 text-[#fbbf24]"><Clock size={28} /></span>
-      <h1 className="mt-4 text-[26px] font-black">Estamos confirmando tu pago</h1>
-      <p className="mt-2 text-[14.5px] leading-relaxed text-[#bfb8c9]">{o.cantidad} × {o.tipo} · {dinero(o.monto)}. En cuanto se confirme, {o.cantidad === 1 ? "tu boleto llega" : "tus boletos llegan"} a <b className="text-white">{o.email}</b>. Esta página se actualiza sola; puedes guardarla o cerrarla.</p>
+      <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-pt-oro/15 text-pt-oro"><Clock size={28} /></span>
+      <h1 className="pt-titulo mt-4 text-[26px]">Estamos confirmando tu pago</h1>
+      <p className="mt-2 text-[14.5px] leading-relaxed text-pt-texto-2">{o.cantidad} × {o.tipo} · {dinero(o.monto)}. En cuanto se confirme, {o.cantidad === 1 ? "tu boleto llega" : "tus boletos llegan"} a <b className="text-pt-texto">{o.email}</b>. Esta página se actualiza sola; puedes guardarla o cerrarla.</p>
       {o.metodo === "crypto" && (
-        <div className="mt-6 rounded-3xl border border-white/10 bg-white/[0.03] p-5 text-left">
+        <div className="pt-tarjeta mt-6 p-5 text-left">
           <p className="text-[14.5px] font-bold">¿Ya aparece tu pago en Binance?</p>
-          <p className="mt-1 text-[12.5px] leading-relaxed text-[#9a93a6]">Si el número que pusiste tenía un error o acabas de pagar, pégalo otra vez y lo verificamos al momento.</p>
+          <p className="mt-1 text-[12.5px] leading-relaxed text-pt-tenue">Si el número que pusiste tenía un error o acabas de pagar, pégalo otra vez y lo verificamos al momento.</p>
           <input value={tx} onChange={e => setTx(e.target.value)} placeholder="Número de transacción de Binance" autoCapitalize="off" autoCorrect="off" className={`${campo} mt-3`} />
-          <button disabled={verificar.isPending || tx.replace(/\s/g, "").length < 8} onClick={() => verificar.mutate({ clave, transactionId: tx.trim() })} className="mt-3 flex w-full items-center justify-center gap-2 rounded-full bg-[#ff3d9e] py-3.5 font-bold disabled:opacity-40">
+          <button disabled={verificar.isPending || tx.replace(/\s/g, "").length < 8} onClick={() => verificar.mutate({ clave, transactionId: tx.trim() })} className="pt-boton pt-boton--primario pt-boton--bloque mt-3">
             {verificar.isPending ? <Loader2 size={17} className="animate-spin" /> : <ShieldCheck size={17} />} Verificar ahora
           </button>
         </div>
       )}
-      <Link href="/" className="mt-7 inline-block rounded-full border border-white/15 px-6 py-3 font-semibold">Volver al Fest</Link>
+      <Link href="/" className="pt-boton pt-boton--secundario mt-7">{ES_PASS ? "Ir a mi Level Pass" : "Volver al Fest"}</Link>
     </div>
   );
 }

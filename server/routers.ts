@@ -31,6 +31,7 @@ import {
   otorgarExperiencia, estadoPublico, resumenLevelPass,
   crearStaff, listarStaff, borrarStaff, esStaffPorCorreo, puedeOtorgar,
   levelPassActivo, crearEntornoPrueba, borrarEntornoPrueba, buscarBoleto, darXpDePrueba, miBoletoPorCorreo,
+  misBoletos,
 } from "./levelPass";
 import { getReferralCash, getReferralTickets, REFERRAL_TIERS } from "@shared/referral";
 import { reprocesarTanda, pendientesDeReprocesar } from "./reprocesarImagenes";
@@ -1937,6 +1938,9 @@ export const appRouter = router({
 
     /** ¿Tiene boleto este usuario? Para ofrecerle el acceso directo */
     miBoleto: protectedProcedure.query(({ ctx }) => miBoletoPorCorreo(ctx.user.email ?? "")),
+
+    /** App del Level Pass: todos los boletos a nombre del correo de la cuenta */
+    misBoletos: protectedProcedure.query(({ ctx }) => misBoletos(ctx.user.email ?? "")),
 
     /** TEMPORAL: sumar puntos a mano para ensayar la subida de rango */
     darXpPrueba: adminProcedure

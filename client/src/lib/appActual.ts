@@ -4,6 +4,7 @@
  *   equipo.isekaiworld.co → la app del Equipo (tiendas y personal del evento)
  *   admin.isekaiworld.co  → la app de Administración
  *   guild.isekaiworld.co  → la app del Cosplay Guild (portal de los cosplayers)
+ *   pass.isekaiworld.co   → la app del Level Pass (boletos, rango y misiones)
  *   cualquier otra        → la web pública
  *
  * Todas salen del mismo servidor; solo cambia lo que se muestra. Quien
@@ -13,13 +14,14 @@
  * el correo que tiene el rol. El Guild es una app ABIERTA: se entra con la
  * cuenta de siempre (correo o Google).
  */
-export type AppActual = "web" | "equipo" | "admin" | "guild";
+export type AppActual = "web" | "equipo" | "admin" | "guild" | "pass";
 
 const anfitrion = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
 
-export const APP: AppActual = anfitrion.startsWith("equipo.") ? "equipo" : anfitrion.startsWith("admin.") ? "admin" : anfitrion.startsWith("guild.") ? "guild" : "web";
+export const APP: AppActual = anfitrion.startsWith("equipo.") ? "equipo" : anfitrion.startsWith("admin.") ? "admin" : anfitrion.startsWith("guild.") ? "guild" : anfitrion.startsWith("pass.") ? "pass" : "web";
 export const ES_APP = APP === "equipo" || APP === "admin";
 export const ES_GUILD = APP === "guild";
+export const ES_PASS = APP === "pass";
 
 /** Enlace a una página de la web pública desde cualquier app */
 export const enLaWeb = (ruta: string): string => (APP === "web" ? ruta : `https://www.isekaiworld.co${ruta}`);
