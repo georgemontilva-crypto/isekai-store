@@ -41,7 +41,7 @@ const esUrl = (u: string) => /^https?:\/\/\S+\.\S+/i.test(u.trim());
 const enlaces = (e: Entrega): string[] => {
   try { const v = JSON.parse(e.evidenceUrl); return Array.isArray(v) ? v : [String(v)]; } catch { return [e.evidenceUrl]; }
 };
-const NOMBRE_TIPO: Record<string, string> = { post: "Publicación", reel: "Reel", story: "Historia", video: "Video", evento: "Evento", grupo: "Grupo" };
+const NOMBRE_TIPO: Record<string, string> = { post: "Publicación", reel: "Reel", tiktok: "TikTok", story: "Historia", event: "Evento", video: "Video", evento: "Evento", grupo: "Grupo" };
 
 function Enlaces({ e }: { e: Entrega }) {
   return (

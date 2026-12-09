@@ -162,6 +162,8 @@ html .eq.eq.eq .ped__sub { color: var(--ash) !important; }
 .eq .field input[type="date"] { color-scheme: dark; }
 .eq .rows + .ped__sub, .eq .form + .ped__sub { margin-top: 18px; }
 .gui__datos { white-space: pre-line; }
+.gui__enlaces { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 6px; }
+.gui__enlaces small { margin-left: 6px; overflow-wrap: anywhere; }
 
 /* ── Plano de mesas ── */
 .fes__fichas { display: flex; flex-wrap: wrap; gap: 6px; }

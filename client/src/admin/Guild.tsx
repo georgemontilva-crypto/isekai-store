@@ -22,7 +22,11 @@ const enlaceRed = (red: string, v: string) => /^https?:\/\//.test(v) ? v : `http
 
 type Solicitud = { id: number; artisticName: string | null; photo: string | null; gallery: unknown; bio: string | null; fullName: string; lastName: string; age: number; city: string; country: string; address: string; phone: string; email: string; experience: number; instagram: string | null; tiktok: string | null; youtube: string | null; facebook: string | null; twitter: string | null; whyIsekai: string | null; status: string; rejectionReason: string | null; createdAt: string };
 type Cosplayer = { id: number; artisticName: string; photo: string | null; tier: string | null; totalFollowers: number | null; ticketBalance: number | null; cashBalance: string | null; referralCode: string | null; username: string | null; isActive: boolean | null; approvedAt: string | null; correoSolicitud?: string | null; correoCuenta?: string | null };
-type Entrega = { id: number; cosplayerId: number; evidenceUrl: string; status: string; pointsAwarded: number | null; createdAt: string; artisticName: string | null; tier: string | null; activityTitle: string | null; activityBasePoints: number | null; phase: number; activityPhases: number | null };
+type Entrega = { id: number; cosplayerId: number; evidenceUrl: string; status: string; pointsAwarded: number | null; createdAt: string; evaluatedAt: string | null; rejectionReason: string | null; artisticName: string | null; tier: string | null; activityTitle: string | null; activityBasePoints: number | null; phase: number; activityPhases: number | null };
+/** La evidencia puede ser un enlace o una lista (al añadir más enlaces se guarda como JSON) */
+const enlacesDe = (v: string): string[] => { try { const j = JSON.parse(v); return Array.isArray(j) ? j.map(String) : [String(j)]; } catch { return v ? [v] : []; } };
+/** Día en hora de Venezuela: las fechas límite valen hasta el final de ese día allá */
+const diaCaracas = (d: string | Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Caracas" }).format(new Date(d));
 type Retiro = { id: number; cosplayerId: number; amount: string; status: string; paymentMethod: string | null; paymentDetails: string | null; notes: string | null; createdAt: string };
 type Mision = { id: number; title: string; description: string | null; basePoints: number; type: string; deadline: string | null; phases: number; active: boolean | null };
 
@@ -96,14 +100,36 @@ function Solicitudes() {
 function Entregas() {
   const utils = trpc.useUtils();
   const pendientes = trpc.cosplay.getAllSubmissions.useQuery({ status: "pending" }, { refetchInterval: 60_000 });
+  const [ver, setVer] = useState<"pending" | "hechas">("pending");
+  const todas = trpc.cosplay.getAllSubmissions.useQuery({ status: "all" }, { enabled: ver === "hechas" });
+  const hechas = ((todas.data ?? []) as unknown as Entrega[]).filter(e => e.status !== "pending").sort((a, b) => new Date(b.evaluatedAt ?? b.createdAt).getTime() - new Date(a.evaluatedAt ?? a.createdAt).getTime());
   const evaluar = trpc.cosplay.evaluateSubmission.useMutation({ onSuccess: (_r, v) => { toast.success(v.status === "approved" ? "Entrega aprobada" : "Entrega rechazada"); setAbierta(null); void utils.cosplay.invalidate(); }, onError: e => toast.error(e.message) });
   const [abierta, setAbierta] = useState<number | null>(null);
   const [puntos, setPuntos] = useState("");
   const [motivo, setMotivo] = useState("");
   const items = (pendientes.data ?? []) as unknown as Entrega[];
   return (
-    <Panel title="Entregas por evaluar" lead="La evidencia que sube cada cosplayer al cumplir una misión. Los tickets que recibe son los puntos por el multiplicador de su nivel.">
-      {pendientes.isLoading ? <p className="empty">Cargando…</p> : items.length === 0 ? <p className="empty">No hay entregas por evaluar.</p> : (
+    <Panel title="Entregas" lead="La evidencia que sube cada cosplayer al cumplir una misión. Los tickets que recibe son los puntos por el multiplicador de su nivel.">
+      <div className="tabs" role="tablist" aria-label="Entregas">
+        <button type="button" role="tab" aria-selected={ver === "pending"} className={ver === "pending" ? "is-active" : undefined} onClick={() => setVer("pending")}>Por evaluar{items.length ? <span className="tabs__n tabs__n--hot">{items.length}</span> : null}</button>
+        <button type="button" role="tab" aria-selected={ver === "hechas"} className={ver === "hechas" ? "is-active" : undefined} onClick={() => { setVer("hechas"); setAbierta(null); }}>Evaluadas</button>
+      </div>
+      {ver === "hechas" ? (
+        todas.isLoading ? <p className="empty">Cargando…</p> : hechas.length === 0 ? <p className="empty">Todavía no hay entregas evaluadas.</p> : (
+          <ul className="rows">
+            {hechas.slice(0, 80).map(e => (
+              <li key={e.id} className="tie__variante">
+                <span className="rows__main">
+                  <strong>{e.artisticName ?? "Cosplayer"} · {e.activityTitle ?? "Misión eliminada"}{(e.activityPhases ?? 1) > 1 ? ` · fase ${e.phase}` : ""}</strong>
+                  <small>{e.status === "approved" ? "Aprobada" : "Rechazada"}{e.evaluatedAt ? ` el ${fecha(e.evaluatedAt)}` : ""}{e.status === "rejected" && e.rejectionReason ? ` · ${e.rejectionReason}` : ""}</small>
+                  <small>{enlacesDe(e.evidenceUrl).map((u, i) => <a key={i} href={u} target="_blank" rel="noreferrer" className="pa-accion">{i === 0 ? "Evidencia" : `Enlace ${i + 1}`}</a>)}</small>
+                </span>
+                <span className={`rows__side${e.status === "approved" ? "" : " fes__tachado"}`}>{e.status === "approved" ? `${num(e.pointsAwarded ?? 0)} tickets` : "—"}</span>
+              </li>
+            ))}
+          </ul>
+        )
+      ) : pendientes.isLoading ? <p className="empty">Cargando…</p> : items.length === 0 ? <p className="empty">No hay entregas por evaluar.</p> : (
         <ul className="ped">
           {items.map(e => {
             const esta = abierta === e.id, por = nivelDe(e.tier).por, fases = e.activityPhases ?? 1;
@@ -119,7 +145,7 @@ function Entregas() {
                   <div className="ped__ficha">
                     <div className="ped__paso">
                       <h3>Evalúa la entrega</h3>
-                      <p><a href={e.evidenceUrl} target="_blank" rel="noreferrer">Abrir la evidencia</a></p>
+                      <ul className="gui__enlaces">{enlacesDe(e.evidenceUrl).map((u, i) => <li key={i}><a href={u} target="_blank" rel="noreferrer">{enlacesDe(e.evidenceUrl).length > 1 ? `Abrir el enlace ${i + 1}` : "Abrir la evidencia"}</a> <small className="pa-tenue">{u.replace(/^https?:\/\/(www\.)?/, "").slice(0, 60)}</small></li>)}</ul>
                       {fases > 1 && <p className="fes__aviso">Misión de {fases} fases: los tickets se entregan completos al aprobar la última. Aprobar una fase suelta todavía no paga.</p>}
                       <form className="form form--inline" onSubmit={(ev: FormEvent) => { ev.preventDefault(); evaluar.mutate({ submissionId: e.id, pointsAwarded: base, status: "approved" }); }}>
                         <label className="field"><span className="field__label">Puntos que le das</span><input value={puntos} onChange={ev => setPuntos(ev.target.value.replace(/\D/g, ""))} inputMode="numeric" /><span className="field__hint">Con su nivel {nivelDe(e.tier).texto} (×{por}) son {Math.round(base * por)} tickets.</span></label>
@@ -338,12 +364,12 @@ function Misiones() {
               <li key={m.id} className={esta ? "is-open" : undefined}>
                 <button type="button" className="ped__fila" aria-expanded={esta} onClick={() => setAbierta(esta ? null : m.id)}>
                   <span className="ped__quien"><strong>{m.title}</strong><span className="rows__side">{m.basePoints} pts</span></span>
-                  <span className="ped__pie-fila"><small>{TIPO[m.type] ?? m.type}{m.phases > 1 ? ` · ${m.phases} fases` : ""}{m.deadline ? ` · hasta el ${new Intl.DateTimeFormat("es-VE", { day: "numeric", month: "short" }).format(new Date(m.deadline))}` : " · sin fecha límite"}</small>
+                  <span className="ped__pie-fila"><small>{TIPO[m.type] ?? m.type}{m.phases > 1 ? ` · ${m.phases} fases` : ""}{m.deadline ? ` · hasta el ${new Intl.DateTimeFormat("es-VE", { day: "numeric", month: "short", timeZone: "America/Caracas" }).format(new Date(m.deadline))}` : " · sin fecha límite"}</small>
                     <span className="ped__insignias">{m.active === false && <Badge tone="off">Pausada</Badge>}</span></span>
                 </button>
                 {esta && (
                   <div className="ped__ficha">
-                    <FormularioMision key={m.id} editando texto="Guardar cambios" enviando={editar.isPending} inicial={{ title: m.title, description: m.description ?? "", puntos: String(m.basePoints), type: m.type, deadline: m.deadline ? new Date(m.deadline).toISOString().slice(0, 10) : "", fases: String(m.phases), notificar: false }}
+                    <FormularioMision key={m.id} editando texto="Guardar cambios" enviando={editar.isPending} inicial={{ title: m.title, description: m.description ?? "", puntos: String(m.basePoints), type: m.type, deadline: m.deadline ? diaCaracas(m.deadline) : "", fases: String(m.phases), notificar: false }}
                       alEnviar={f => editar.mutate({ id: m.id, ...datosMision(f), description: f.description || null, deadline: f.deadline || null, notificar: f.notificar })} />
                     <div className="ped__otras">
                       <button type="button" className="pa-accion" disabled={alternar.isPending} onClick={() => alternar.mutate({ id: m.id, active: m.active === false })}>{m.active === false ? "Volver a activar" : "Pausar"}</button>
@@ -371,7 +397,10 @@ export function usePendientesGuild(activo: boolean) {
 
 export default function Guild() {
   const pend = usePendientesGuild(true);
-  const [vista, setVista] = useState<"solicitudes" | "entregas" | "retiros" | "cosplayers" | "misiones">("solicitudes");
+  type Vista = "solicitudes" | "entregas" | "retiros" | "cosplayers" | "misiones";
+  const [elegida, setVista] = useState<Vista | null>(null);
+  // Sin elegir, abre la primera bandeja con algo por decidir
+  const vista: Vista = elegida ?? (pend.solicitudes ? "solicitudes" : pend.entregas ? "entregas" : pend.retiros ? "retiros" : "solicitudes");
   const cosplayers = trpc.cosplay.getAllCosplayers.useQuery();
   const todos = (cosplayers.data ?? []) as unknown as Cosplayer[];
   const nombres = useMemo(() => new Map(todos.map(c => [c.id, c.artisticName])), [todos]);

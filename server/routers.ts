@@ -3215,17 +3215,21 @@ export const appRouter = router({
       .input(z.object({
         applicationId: z.number(),
         tier: z.enum(['bronce', 'plata', 'oro', 'diamante', 'platino']),
-        totalFollowers: z.number(),
+        totalFollowers: z.number().int().min(0),
       }))
       .mutation(async ({ input }) => {
         const kitSetting = await getSetting('cosplay_kit_product_id');
         const kitProductId = kitSetting ? parseInt(kitSetting) : null;
-        return await approveCosplayApplication({ ...input, kitProductId });
+        try { return await approveCosplayApplication({ ...input, kitProductId }); }
+        catch (e: any) { if (/ya fue decidida/.test(e?.message ?? '')) throw new TRPCError({ code: 'CONFLICT', message: e.message }); throw e; }
       }),
 
     rejectApplication: adminProcedure
-      .input(z.object({ applicationId: z.number(), reason: z.string().min(1) }))
-      .mutation(({ input }) => rejectCosplayApplication(input)),
+      .input(z.object({ applicationId: z.number(), reason: z.string().trim().min(1).max(500) }))
+      .mutation(async ({ input }) => {
+        try { return await rejectCosplayApplication(input); }
+        catch (e: any) { if (/ya fue decidida/.test(e?.message ?? '')) throw new TRPCError({ code: 'CONFLICT', message: e.message }); throw e; }
+      }),
 
     getAllCosplayers: adminProcedure.query(async () => {
       const result = await getAllCosplayers();
