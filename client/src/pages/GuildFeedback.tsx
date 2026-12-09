@@ -43,8 +43,8 @@ export default function GuildFeedback() {
 
   if (loading) {
     return (
-      <div className="flex min-h-[70vh] items-center justify-center bg-[#0a0a0a]">
-        <Loader2 className="h-6 w-6 animate-spin text-[#e5007d]" />
+      <div className="pt flex min-h-[70vh] items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-pt-magenta-texto" />
       </div>
     );
   }
@@ -52,13 +52,13 @@ export default function GuildFeedback() {
   // ── Enviado ──
   if (enviado) {
     return (
-      <div className="flex min-h-[80vh] items-center justify-center bg-[#0a0a0a] px-6">
+      <div className="pt flex min-h-[80vh] items-center justify-center px-6">
         <div className="max-w-md text-center">
-          <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-full bg-[#e5007d]/15">
-            <Check className="h-7 w-7 text-[#e5007d]" />
+          <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-full bg-pt-magenta/15">
+            <Check className="h-7 w-7 text-pt-magenta-texto" />
           </div>
-          <h1 className="mb-3 text-2xl font-black text-white">Gracias por escribir</h1>
-          <p className="mb-8 text-sm leading-relaxed text-[#b4b4c2]">
+          <h1 className="pt-titulo mb-3 text-[26px]">Gracias por escribir</h1>
+          <p className="mb-8 text-sm leading-relaxed text-pt-texto-2">
             Lo leemos todo. No siempre podremos responder uno por uno, pero cada mensaje
             cambia cómo hacemos las cosas.
           </p>
@@ -68,7 +68,7 @@ export default function GuildFeedback() {
                 setEnviado(false); setCategoria(""); setMensaje(""); setValoracion(0);
                 window.scrollTo({ top: 0 });
               }}
-              className="w-full rounded-xl border border-white/10 font-bold text-white"
+              className="pt-boton pt-boton--secundario pt-boton--bloque"
               style={{ minHeight: 50 }}
             >
               Escribir otra cosa
@@ -83,17 +83,17 @@ export default function GuildFeedback() {
   // ── Sin sesión ──
   if (!isAuthenticated) {
     return (
-      <div className="flex min-h-[80vh] items-center justify-center bg-[#0a0a0a] px-6">
+      <div className="pt flex min-h-[80vh] items-center justify-center px-6">
         <div className="max-w-sm text-center">
-          <MessageSquare className="mx-auto mb-4 h-10 w-10 text-[#3a3a48]" />
-          <h1 className="mb-3 text-xl font-black text-white">Buzón de mejoras</h1>
-          <p className="mb-6 text-sm leading-relaxed text-[#b4b4c2]">
+          <MessageSquare className="mx-auto mb-4 h-10 w-10 text-pt-linea-fuerte" />
+          <h1 className="pt-titulo mb-3 text-[24px]">Buzón de mejoras</h1>
+          <p className="mb-6 text-sm leading-relaxed text-pt-texto-2">
             Entra con tu cuenta para escribirnos. Te lo pedimos solo para evitar mensajes
-            automáticos: <strong className="text-white">tu mensaje es anónimo y ni la organización puede ver tu nombre</strong>.
+            automáticos: <strong className="text-pt-texto">tu mensaje es anónimo y ni la organización puede ver tu nombre</strong>.
           </p>
           <button
             onClick={openLoginModal}
-            className="w-full rounded-xl bg-[#e5007d] font-bold text-white"
+            className="pt-boton pt-boton--primario pt-boton--bloque"
             style={{ minHeight: 52 }}
           >
             Iniciar sesión
@@ -103,28 +103,28 @@ export default function GuildFeedback() {
     );
   }
 
-  const campo = "w-full rounded-xl border border-white/10 bg-[#101319] px-4 text-white outline-none transition-colors placeholder:text-[#6a6a7c] focus:border-[#e5007d]";
+  const campo = "pt-entrada";
 
   return (
-    <div className="min-h-screen bg-[#0a0a0a] pb-20 text-white">
+    <div className="pt pb-20">
       <div className="mx-auto max-w-2xl px-5 py-10 sm:px-6">
 
-        <p className="mb-2 font-mono text-[11px] uppercase tracking-[0.3em] text-[#e5007d]">
+        <p className="pt-eyebrow mb-2">
           Cosplay Guild
         </p>
-        <h1 className="mb-3 text-3xl font-black leading-tight sm:text-4xl">
+        <h1 className="pt-titulo mb-3 text-[30px] sm:text-[38px]">
           ¿Qué podemos hacer mejor?
         </h1>
-        <p className="mb-8 text-[15px] leading-relaxed text-[#b4b4c2]">
+        <p className="mb-8 text-[15px] leading-relaxed text-pt-texto-2">
           Este espacio existe para escucharte. Cuéntanos qué funciona, qué no, y qué
           cambiarías. Sin filtros.
         </p>
 
         {/* Cómo se trata su identidad: dicho claro y sin promesas falsas */}
-        <div className="mb-8 flex items-start gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-4">
-          <ShieldCheck size={18} className="mt-0.5 shrink-0 text-[#ff45a0]" />
-          <div className="text-xs leading-relaxed text-[#b4b4c2]">
-            <p className="font-bold text-white">Tu mensaje es anónimo</p>
+        <div className="pt-tarjeta pt-tarjeta--portal mb-8 flex items-start gap-3 p-4 sm:p-5">
+          <ShieldCheck size={18} className="mt-0.5 shrink-0 text-pt-magenta-texto" />
+          <div className="text-xs leading-relaxed text-pt-texto-2">
+            <p className="font-bold text-pt-texto">Tu mensaje es anónimo</p>
             <p className="mt-1">
               Ni la organización puede ver tu nombre: no se guarda ningún dato tuyo junto al
               mensaje. Por eso no podremos responderte ni pedirte detalles; cuéntanos todo lo
@@ -134,29 +134,27 @@ export default function GuildFeedback() {
         </div>
 
         {/* Categoría */}
-        <p className="mb-3 text-sm font-bold">¿De qué quieres hablar?</p>
+        <p className="pt-titulo mb-3 text-[17px]">¿De qué quieres hablar?</p>
         <div className="mb-8 grid gap-2 sm:grid-cols-2">
           {CATEGORIAS.map(c => (
             <button
               key={c.id}
               onClick={() => setCategoria(c.id)}
-              className={`rounded-xl border px-4 py-3.5 text-left transition-colors ${
-                categoria === c.id
-                  ? "border-[#e5007d] bg-[#e5007d]/10"
-                  : "border-white/10 hover:border-white/25"
-              }`}
+              type="button"
+              aria-pressed={categoria === c.id}
+              className="pt-opcion !block !py-3.5"
             >
-              <p className={`text-sm font-bold ${categoria === c.id ? "text-[#ff45a0]" : "text-white"}`}>
+              <p className="text-sm font-bold text-pt-texto">
                 {c.label}
               </p>
-              <p className="mt-0.5 text-[11px] leading-snug text-[#8a8a9c]">{c.desc}</p>
+              <p className="mt-0.5 font-pt-cuerpo text-[12px] font-normal leading-snug text-pt-tenue">{c.desc}</p>
             </button>
           ))}
         </div>
 
         {/* Valoración */}
-        <p className="mb-1 text-sm font-bold">¿Cómo va tu experiencia hasta ahora?</p>
-        <p className="mb-3 text-xs text-[#8a8a9c]">Opcional</p>
+        <p className="pt-titulo mb-1 text-[17px]">¿Cómo va tu experiencia hasta ahora?</p>
+        <p className="mb-3 text-xs text-pt-tenue">Opcional</p>
         <div className="mb-8 flex items-center gap-2">
           {[1, 2, 3, 4, 5].map(n => (
             <button
@@ -167,25 +165,25 @@ export default function GuildFeedback() {
             >
               <Star
                 size={30}
-                className={n <= valoracion ? "fill-[#e5007d] text-[#e5007d]" : "text-white/20"}
+                className={n <= valoracion ? "fill-[var(--pt-magenta)] text-pt-magenta-texto" : "text-pt-linea-fuerte"}
               />
             </button>
           ))}
           {valoracion > 0 && (
-            <span className="ml-2 text-sm text-[#b4b4c2]">{valoracion} de 5</span>
+            <span className="ml-2 text-sm text-pt-texto-2">{valoracion} de 5</span>
           )}
         </div>
 
         {/* Mensaje */}
-        <p className="mb-3 text-sm font-bold">Cuéntanos</p>
+        <p className="pt-titulo mb-3 text-[17px]">Cuéntanos</p>
         <textarea
           rows={7}
           value={mensaje}
           onChange={e => setMensaje(e.target.value)}
           placeholder="Sé todo lo directo que quieras. Lo que más ayuda son los ejemplos concretos: qué pasó, cuándo, y qué habrías esperado."
-          className={`${campo} resize-y py-3.5 leading-relaxed`}
+          className={`${campo} leading-relaxed`}
         />
-        <p className="mb-8 mt-2 text-right text-[11px] text-[#6a6a7c]">
+        <p className="mb-8 mt-2 text-right text-[11px] text-pt-tenue">
           {mensaje.trim().length < 10
             ? `Escribe al menos ${10 - mensaje.trim().length} caracteres más`
             : `${mensaje.length} caracteres`}
@@ -199,14 +197,13 @@ export default function GuildFeedback() {
             anonimo: true,
           })}
           disabled={!puedeEnviar}
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#e5007d] text-base font-bold text-white transition-colors hover:bg-[#c4006b] disabled:bg-white/[0.06] disabled:text-[#6a6a7c]"
-          style={{ minHeight: 54 }}
+          className="pt-boton pt-boton--primario pt-boton--grande pt-boton--bloque"
         >
           {enviar.isPending ? <Loader2 size={18} className="animate-spin" /> : null}
           Enviar
         </button>
 
-        <p className="mt-4 text-center text-xs leading-relaxed text-[#6a6a7c]">
+        <p className="mt-4 text-center text-xs leading-relaxed text-pt-tenue">
           Puedes escribir tantas veces como quieras. Si algo cambia gracias a ti, lo contaremos.
         </p>
       </div>

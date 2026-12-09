@@ -46,27 +46,27 @@ type Props = {
   subiendo: "perfil" | "portada" | null;
 };
 
-const tarjeta = "rounded-2xl border border-white/10 bg-[#16191f]";
+const tarjeta = "pt-tarjeta";
 
-/** Cifra del panel: toda la tarjeta es el botón que lleva a su sección */
-function Cifra({ etiqueta, valor, nota, Icono, color, onClick }: {
-  etiqueta: string; valor: ReactNode; nota: string; Icono: ElementType; color: string; onClick: () => void;
+/** Cifra del panel (ventana de estado): toda la tarjeta lleva a su sección */
+function Cifra({ etiqueta, valor, nota, Icono, color, hud, onClick }: {
+  etiqueta: string; valor: ReactNode; nota: string; Icono: ElementType; color: string; hud?: "oro" | "cian"; onClick: () => void;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`${tarjeta} group flex min-h-[112px] flex-col justify-between p-4 text-left transition-colors hover:border-white/25 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e5007d]`}
+      className={`pt-tarjeta pt-hud pt-tocable ${hud ? `pt-hud--${hud}` : ""} group flex min-h-[124px] flex-col justify-between p-4 text-left sm:p-5`}
     >
       <span className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#8a8a96]">{etiqueta}</span>
+        <span className="pt-eyebrow">{etiqueta}</span>
         <Icono className="h-4 w-4 shrink-0" style={{ color }} aria-hidden />
       </span>
       <span>
-        <span className="block text-[26px] font-black leading-none tracking-tight text-white tabular-nums">{valor}</span>
-        <span className="mt-1.5 flex min-h-[32px] items-start gap-1 text-xs leading-4 text-[#8a8a96]">
+        <span className="pt-cifra block text-[28px]" style={{ color }}>{valor}</span>
+        <span className="mt-2 flex min-h-[32px] items-start gap-1 text-xs leading-4 text-pt-tenue">
           {nota}
-          <ChevronRight className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
+          <ChevronRight className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
         </span>
       </span>
     </button>
@@ -82,17 +82,17 @@ function Pendiente({ Icono, titulo, detalle, accion, onClick }: {
       <button
         type="button"
         onClick={onClick}
-        className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-white/[0.03] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#e5007d]"
+        className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-white/[0.03] sm:px-5"
       >
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#e5007d]/12">
-          <Icono className="h-4 w-4 text-[#ff5fb0]" aria-hidden />
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-pt-s bg-pt-magenta/12">
+          <Icono className="h-4 w-4 text-pt-magenta-texto" aria-hidden />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-semibold text-white">{titulo}</span>
-          <span className="block truncate text-xs text-[#8a8a96]">{detalle}</span>
+          <span className="block truncate text-sm font-semibold text-pt-texto">{titulo}</span>
+          <span className="block truncate text-xs text-pt-tenue">{detalle}</span>
         </span>
-        <span className="hidden shrink-0 text-xs font-bold text-[#ff5fb0] sm:inline">{accion}</span>
-        <ChevronRight className="h-4 w-4 shrink-0 text-[#555]" aria-hidden />
+        <span className="hidden shrink-0 text-xs font-bold text-pt-magenta-texto sm:inline">{accion}</span>
+        <ChevronRight className="h-4 w-4 shrink-0 text-pt-tenue" aria-hidden />
       </button>
     </li>
   );
@@ -117,62 +117,60 @@ export default function InicioGuild(p: Props) {
   const sinNadaPendiente = p.misiones.length === 0 && p.entregasEnRevision === 0 && p.retirosEnRevision === 0 && p.codigosDisponibles === 0 && !p.estadoKit;
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-4 sm:gap-5">
 
       {/* ── Identidad: portada, foto, nombre y rango ── */}
       <section className={`${tarjeta} overflow-hidden`} aria-label="Tu perfil">
-        <div className="relative h-32 bg-[#101216] sm:h-44">
+        <div className="relative h-32 bg-pt-hundido sm:h-44">
           {cosplayer.bannerImage
             ? <img src={cosplayer.bannerImage} alt="" className="h-full w-full object-cover" />
-            : <div className="h-full w-full" style={{ background: `linear-gradient(120deg, ${tierColor}22, #e5007d1f 55%, #101216)` }} />}
+            : <div className="h-full w-full" style={{ background: "radial-gradient(60% 120% at 10% 0%, rgba(56,189,248,0.22), transparent 60%), radial-gradient(60% 120% at 90% 10%, rgba(229,0,125,0.28), transparent 60%), linear-gradient(120deg, #120f1c, #0d0b13)" }} />}
           <button
             type="button"
             onClick={() => p.onCambiarImagen("portada")}
             disabled={p.subiendo !== null}
-            className="absolute right-3 top-3 flex min-h-[36px] items-center gap-1.5 rounded-full bg-black/65 px-3 text-xs font-bold text-white backdrop-blur transition-colors hover:bg-black/85 disabled:opacity-60"
+            className="absolute right-3 top-3 flex min-h-[36px] items-center gap-1.5 rounded-full bg-black/65 px-3 text-xs font-bold text-pt-texto backdrop-blur transition-colors hover:bg-black/85 disabled:opacity-60"
           >
             <Camera className="h-3.5 w-3.5" aria-hidden />
             {p.subiendo === "portada" ? "Subiendo…" : cosplayer.bannerImage ? "Cambiar portada" : "Subir portada"}
           </button>
         </div>
 
-        <div className="flex flex-col gap-4 px-4 pb-5 sm:flex-row sm:items-end sm:justify-between sm:px-6">
+        <div className="flex flex-col gap-4 px-4 pb-5 sm:px-6 lg:flex-row lg:items-end lg:justify-between">
           <div className="flex min-w-0 items-end gap-4">
             <button
               type="button"
               onClick={() => p.onCambiarImagen("perfil")}
               disabled={p.subiendo !== null}
               aria-label={cosplayer.photo ? "Cambiar tu foto" : "Subir tu foto"}
-              className="relative -mt-12 h-24 w-24 shrink-0 rounded-full border-[3px] bg-[#1b1e25] transition-opacity hover:opacity-90 disabled:opacity-60 sm:-mt-14 sm:h-28 sm:w-28"
+              className="relative -mt-12 h-24 w-24 shrink-0 rounded-full border-[3px] bg-pt-capa-2 transition-opacity hover:opacity-90 disabled:opacity-60 sm:-mt-14 sm:h-28 sm:w-28"
               style={{ borderColor: tierColor }}
             >
               <span className="block h-full w-full overflow-hidden rounded-full">
                 {cosplayer.photo
                   ? <img src={cosplayer.photo} alt="" className="h-full w-full object-cover" />
-                  : <span className="flex h-full w-full items-center justify-center text-3xl font-black text-[#555]">{String(cosplayer.artisticName ?? "?").trim().charAt(0).toUpperCase()}</span>}
+                  : <span className="flex h-full w-full items-center justify-center text-3xl font-black text-pt-tenue">{String(cosplayer.artisticName ?? "?").trim().charAt(0).toUpperCase()}</span>}
               </span>
-              <span className="absolute bottom-0 right-0 flex h-8 w-8 items-center justify-center rounded-full border-2 border-[#16191f] bg-[#e5007d]">
-                <Camera className="h-3.5 w-3.5 text-white" aria-hidden />
+              <span className="absolute bottom-0 right-0 flex h-8 w-8 items-center justify-center rounded-full border-2 border-pt-capa bg-pt-magenta">
+                <Camera className="h-3.5 w-3.5 text-pt-texto" aria-hidden />
               </span>
             </button>
             <div className="min-w-0 pb-1">
-              <h1 className="truncate text-xl font-black tracking-tight text-white sm:text-2xl">{cosplayer.artisticName}</h1>
-              <p className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#8a8a96]">
-                <span className="rounded-full border px-2.5 py-0.5 text-[11px] font-black uppercase tracking-wider" style={{ color: tierColor, borderColor: `${tierColor}66`, background: `${tierColor}14` }}>{rango}</span>
+              <h1 className="pt-titulo text-[22px] sm:text-[28px]" style={{ overflowWrap: "anywhere" }}>{cosplayer.artisticName}</h1>
+              <p className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-pt-tenue">
+                <span className="pt-chip uppercase tracking-[0.1em]" style={{ color: tierColor, background: `color-mix(in srgb, ${tierColor} 14%, transparent)`, boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${tierColor} 40%, transparent)` }}>{rango}</span>
                 <span>Tus actividades valen ×{p.multiplier}</span>
                 {cosplayer.username && <span className="truncate">@{cosplayer.username}</span>}
               </p>
             </div>
           </div>
           <div className="flex shrink-0 gap-2">
-            <button type="button" onClick={() => p.ir("profile")} className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-full px-5 text-sm font-bold transition-opacity hover:opacity-90 sm:flex-none"
-              // (Colores en línea: la capa de modo oscuro de la tienda traduce bg-white y text-black)
-              style={{ background: "#ffffff", color: "#0a0a0a" }}>
-              <Pencil className="h-3.5 w-3.5" aria-hidden /> Editar perfil
+            <button type="button" onClick={() => p.ir("profile")} className="pt-boton pt-boton--secundario flex-1 sm:flex-none">
+              <Pencil aria-hidden /> Editar perfil
             </button>
             {p.urlPerfilPublico && (
-              <a href={p.urlPerfilPublico} target="_blank" rel="noopener noreferrer" className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-full border border-white/15 px-5 text-sm font-bold text-white transition-colors hover:border-white/40 sm:flex-none">
-                Ver público <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+              <a href={p.urlPerfilPublico} target="_blank" rel="noopener noreferrer" className="pt-boton pt-boton--secundario flex-1 sm:flex-none">
+                Ver público <ExternalLink aria-hidden />
               </a>
             )}
           </div>
@@ -181,30 +179,30 @@ export default function InicioGuild(p: Props) {
 
       {/* ── Lo que tiene ── */}
       <section aria-label="Tu resumen" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Cifra etiqueta="Tickets" valor={p.tickets.toLocaleString("es-VE")} Icono={Ticket} color={tierColor}
+        <Cifra etiqueta="Tickets" valor={p.tickets.toLocaleString("es-VE")} Icono={Ticket} color="var(--pt-magenta-texto)"
           nota={leFaltan > 0 ? `Faltan ${leFaltan.toLocaleString("es-VE")} para un descuento` : "Ya puedes canjear"}
           onClick={() => p.ir("redeem")} />
-        <Cifra etiqueta="Saldo" valor={`$${p.saldo.toFixed(2)}`} Icono={Wallet} color="#ffd60a"
+        <Cifra etiqueta="Saldo" valor={`$${p.saldo.toFixed(2)}`} Icono={Wallet} color="var(--pt-oro)" hud="oro"
           nota={p.saldo > 0 ? "Disponible para retirar" : "Ganas con tu código"}
           onClick={() => p.ir("wallet")} />
-        <Cifra etiqueta="Actividades" valor={p.misiones.length} Icono={Zap} color="#ff5fb0"
+        <Cifra etiqueta="Actividades" valor={p.misiones.length} Icono={Zap} color="var(--pt-texto)" hud="cian"
           nota={p.misiones.length === 1 ? "abierta para ti" : "abiertas para ti"}
           onClick={() => p.ir("activities")} />
-        <Cifra etiqueta="Ventas" valor={p.ventas} Icono={Tag} color="#7dd3fc"
+        <Cifra etiqueta="Ventas" valor={p.ventas} Icono={Tag} color="var(--pt-texto)"
           nota={p.ventas === 1 ? "pedido con tu código" : "pedidos con tu código"}
           onClick={() => p.ir("wallet")} />
       </section>
 
       {/* ── Su código: lo que más comparte ── */}
       {codigo && (
-        <section className={`${tarjeta} flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5`} aria-label="Tu código de referido">
+        <section className="pt-tarjeta pt-tarjeta--portal flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6" aria-label="Tu código de referido">
           <div className="min-w-0">
-            <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#8a8a96]">Tu código</p>
-            <p className="mt-1 truncate font-mono text-lg font-black tracking-wider text-[#ff5fb0] sm:text-xl">{codigo}</p>
-            <p className="mt-1 text-xs text-[#8a8a96]">Quien compre con él te deja comisión en dólares y tickets.</p>
+            <p className="pt-eyebrow">Tu código</p>
+            <p className="pt-cifra mt-2 truncate text-[22px] tracking-[0.06em] text-pt-magenta-texto sm:text-[26px]">{codigo}</p>
+            <p className="mt-2 text-[13px] text-pt-texto-2">Quien compre con él te deja comisión en dólares y tickets.</p>
           </div>
-          <button type="button" onClick={copiar} className="flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full bg-[#e5007d] px-6 text-sm font-bold text-white transition-colors hover:bg-[#c4006b]">
-            {copiado ? <Check className="h-4 w-4" aria-hidden /> : <Copy className="h-4 w-4" aria-hidden />}
+          <button type="button" onClick={copiar} className="pt-boton pt-boton--primario pt-boton--grande shrink-0">
+            {copiado ? <Check aria-hidden /> : <Copy aria-hidden />}
             {copiado ? "Copiado" : "Copiar código"}
           </button>
         </section>
@@ -212,13 +210,13 @@ export default function InicioGuild(p: Props) {
 
       {/* ── Qué hacer ahora ── */}
       <section className={`${tarjeta} overflow-hidden`} aria-labelledby="guild-pendientes">
-        <h2 id="guild-pendientes" className="border-b border-white/[0.08] px-4 py-3.5 text-sm font-bold text-white">Qué hacer ahora</h2>
+        <h2 id="guild-pendientes" className="pt-titulo border-b border-pt-linea px-4 py-4 text-[17px] sm:px-5">Qué hacer ahora</h2>
         {sinNadaPendiente ? (
-          <p className="px-4 py-8 text-center text-sm text-[#8a8a96]">
+          <p className="px-4 py-8 text-center text-sm text-pt-tenue">
             Estás al día. Cuando haya una actividad nueva aparecerá aquí.
           </p>
         ) : (
-          <ul className="divide-y divide-white/[0.06]">
+          <ul className="divide-y divide-pt-linea">
             {p.misiones.slice(0, 3).map(m => (
               <Pendiente key={m.id} Icono={Zap} titulo={m.title}
                 detalle={`+${Math.round(m.basePoints * p.multiplier).toLocaleString("es-VE")} tickets${m.deadline ? ` · hasta el ${new Date(m.deadline).toLocaleDateString("es-VE", { day: "numeric", month: "short" })}` : ""}`}
