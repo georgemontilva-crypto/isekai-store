@@ -12,6 +12,7 @@ import RecortarImagen from "@/components/RecortarImagen";
 import ActivarNotificaciones from "@/components/admin/ActivarNotificaciones";
 import InicioGuild from "@/components/guild/InicioGuild";
 import BilleteraGuild from "@/components/guild/BilleteraGuild";
+import DescuentosGuild from "@/components/guild/DescuentosGuild";
 type Tab = "home" | "activities" | "wallet" | "redeem" | "kit" | "profile";
 
 const TIER_MULTIPLIERS: Record<string, number> = { bronce: 1, plata: 1.5, oro: 2, diamante: 3, platino: 5 };
@@ -44,18 +45,6 @@ const TABS: { id: Tab; label: string; corto: string; icon: React.ElementType; en
   { id: "profile",    label: "Mi perfil",   corto: "Perfil",      icon: User,            enBarra: true,  ancla: "perfil" },
 ];
 const tabDeAncla = (): Tab => TABS.find(t => `#${t.ancla}` === window.location.hash)?.id ?? "home";
-
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      onClick={() => { navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1500); }}
-      className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-[#333] border border-white/10 transition-colors"
-    >
-      {copied ? <Check size={12} className="text-green-400" /> : <Copy size={12} className="text-[#888]" />}
-    </button>
-  );
-}
 
 export default function CosplayDashboard() {
   const { user, isAuthenticated, loading } = useAuth();
@@ -182,8 +171,7 @@ export default function CosplayDashboard() {
     onError: (e) => toast.error(e.message),
   });
   const redeemDiscount = trpc.cosplay.redeemDiscount.useMutation({
-    onSuccess: (data: any) => { utils.cosplay.getMyTickets.invalidate(); utils.cosplay.getMyDiscountCodes.invalidate(); toast.success(`Código generado: ${data.code}`); },
-    onError: (e) => toast.error(e.message),
+    onSuccess: () => { utils.cosplay.getMyTickets.invalidate(); utils.cosplay.getMyDiscountCodes.invalidate(); utils.cosplay.getMyProfile.invalidate(); },
   });
 
   const requestWithdrawal = trpc.cosplay.requestWithdrawal.useMutation({
@@ -1079,67 +1067,15 @@ export default function CosplayDashboard() {
 
             {/* ── CANJEAR ── */}
             {activeTab === "redeem" && (
-              <div>
-                <div className="flex items-center justify-between mb-6">
-                  <div>
-                    <p className="text-white font-bold mb-0.5">Canjea tus tickets por descuentos</p>
-                    <p className="text-[#888] text-sm">Balance: <strong style={{ color: tierColor }}>{balance.toLocaleString()} tickets</strong></p>
-                  </div>
-                </div>
-                {/* Carril horizontal: se deslizan en vez de apilarse */}
-                <div
-                  className="mb-8 flex gap-3 overflow-x-auto pb-2"
-                  style={{ scrollbarWidth: 'none', msOverflowStyle: 'none', scrollSnapType: 'x mandatory' }}
-                >
-                  {DISCOUNT_OPTIONS.map(opt => {
-                    const canAfford = balance >= opt.cost;
-                    return (
-                      <div
-                        key={opt.pct}
-                        style={{ scrollSnapAlign: 'start' }}
-                        className={`w-[200px] shrink-0 rounded-2xl border bg-[#16191f] p-5 transition-all sm:w-[220px] ${canAfford ? 'border-white/10 hover:border-[#e5007d]/60' : 'border-white/[0.08] opacity-50'}`}>
-                        <div className="flex items-baseline justify-between mb-2">
-                          <span className="text-3xl font-black text-[#e5007d]">{opt.pct}%</span>
-                          <span className="text-xs text-[#888] font-semibold">{opt.cost.toLocaleString()} tickets</span>
-                        </div>
-                        <p className="text-sm font-semibold text-[#ccc] mb-4">{opt.label}</p>
-                        <button
-                          disabled={!canAfford || redeemDiscount.isPending}
-                          onClick={() => redeemDiscount.mutate({ discountPercent: opt.pct as any })}
-                          className={`w-full py-2 rounded-full text-sm font-bold transition-colors ${canAfford ? 'bg-[#e5007d] hover:bg-[#c4006b] text-white' : 'bg-white/[0.06] text-[#555] cursor-not-allowed'}`}
-                        >
-                          {canAfford ? 'Canjear' : `Faltan ${(opt.cost - balance).toLocaleString()}`}
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-                {discountCodes.length > 0 && (
-                  <>
-                    <div className="mb-3 flex items-center justify-between">
-                      <p className="text-xs font-bold uppercase tracking-wider text-[#555]">Mis códigos</p>
-                      <span className="text-xs text-[#555]">{discountCodes.length}</span>
-                    </div>
-                    {/* Scroll propio: el historial no alarga la página */}
-                    <div className="iw-scroll-oculto max-h-[260px] space-y-2 overflow-y-auto pr-1">
-                      {discountCodes.map((c: any) => (
-                        <div key={c.id} className={`flex flex-col gap-2 rounded-xl border bg-[#16191f] px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between ${c.used ? 'border-white/[0.08] opacity-50' : 'border-white/10'}`}>
-                          <div className="flex min-w-0 items-center gap-2">
-                            <span className="truncate text-[15px] font-black tracking-wider text-[#e5007d]">{c.code}</span>
-                            <CopyButton text={c.code} />
-                          </div>
-                          <div className="flex shrink-0 items-center gap-2">
-                            <span className="text-[#888] text-xs">{c.discountPercent}% OFF</span>
-                            <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${c.used ? 'bg-white/[0.06] text-[#555]' : 'bg-green-500/10 text-green-400'}`}>
-                              {c.used ? 'Usado' : 'Disponible'}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </>
-                )}
-              </div>
+              <DescuentosGuild
+                tickets={balance}
+                tierColor={tierColor}
+                opciones={DISCOUNT_OPTIONS}
+                codigos={discountCodes as any[]}
+                canjeando={redeemDiscount.isPending}
+                canjear={pct => redeemDiscount.mutateAsync({ discountPercent: pct as 10 | 20 | 30 | 50 }) as Promise<{ code: string }>}
+                urlTienda={enLaWeb("/tienda")}
+              />
             )}
 
           </motion.div>
