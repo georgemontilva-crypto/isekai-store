@@ -1,16 +1,17 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { trpc } from "@/lib/trpc";
 import { comprimirImagen } from "@/lib/comprimirImagen";
 import { REFERRAL_TIERS } from "@shared/referral";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { toast } from "sonner";
-import { User, Package, Zap, Wallet, Tag, Copy, Check, ExternalLink, X, Plus, Upload, Gift, ClipboardList, Settings, Printer, Sparkles, Truck, CheckCircle, ChevronRight, Camera, ImagePlus } from "lucide-react";
+import { User, Package, Zap, Wallet, Tag, LayoutDashboard, Copy, Check, ExternalLink, X, Plus, Upload, Gift, ClipboardList, Settings, Printer, Sparkles, Truck, CheckCircle, ChevronRight, Camera, ImagePlus } from "lucide-react";
 import { openLoginModal } from "@/const";
 import { APP, enLaWeb } from "@/lib/appActual";
 import RecortarImagen from "@/components/RecortarImagen";
 import ActivarNotificaciones from "@/components/admin/ActivarNotificaciones";
-type Tab = "profile" | "kit" | "activities" | "wallet" | "redeem";
+import InicioGuild from "@/components/guild/InicioGuild";
+type Tab = "home" | "activities" | "wallet" | "redeem" | "kit" | "profile";
 
 const TIER_MULTIPLIERS: Record<string, number> = { bronce: 1, plata: 1.5, oro: 2, diamante: 3, platino: 5 };
 
@@ -28,13 +29,20 @@ const DISCOUNT_OPTIONS = [
   { pct: 50, cost: 5000, label: "Descuento VIP" },
 ];
 
-const TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
-  { id: "profile",    label: "Mi Perfil",   icon: User    },
-  { id: "kit",        label: "Kit",         icon: Package },
-  { id: "activities", label: "Actividades", icon: Zap     },
-  { id: "wallet",     label: "Billetera",   icon: Wallet  },
-  { id: "redeem",     label: "Canjear",     icon: Tag     },
+/**
+ * Secciones del portal. El Inicio es el panel de control; desde ahí (y desde
+ * el menú) se llega a cada una. `corto` es el rótulo de la barra del teléfono;
+ * el kit no va en esa barra (cinco caben bien, seis no): se abre desde Inicio.
+ */
+const TABS: { id: Tab; label: string; corto: string; icon: React.ElementType; enBarra: boolean; ancla: string }[] = [
+  { id: "home",       label: "Inicio",      corto: "Inicio",      icon: LayoutDashboard, enBarra: true,  ancla: "inicio" },
+  { id: "activities", label: "Actividades", corto: "Actividades", icon: Zap,             enBarra: true,  ancla: "actividades" },
+  { id: "wallet",     label: "Billetera",   corto: "Billetera",   icon: Wallet,          enBarra: true,  ancla: "billetera" },
+  { id: "redeem",     label: "Descuentos",  corto: "Descuentos",  icon: Tag,             enBarra: true,  ancla: "descuentos" },
+  { id: "kit",        label: "Mi kit",      corto: "Kit",         icon: Package,         enBarra: false, ancla: "kit" },
+  { id: "profile",    label: "Mi perfil",   corto: "Perfil",      icon: User,            enBarra: true,  ancla: "perfil" },
 ];
+const tabDeAncla = (): Tab => TABS.find(t => `#${t.ancla}` === window.location.hash)?.id ?? "home";
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
@@ -50,7 +58,23 @@ function CopyButton({ text }: { text: string }) {
 
 export default function CosplayDashboard() {
   const { user, isAuthenticated, loading } = useAuth();
-  const [activeTab, setActiveTab] = useState<Tab>("profile");
+  // La sección abierta va en la dirección (#billetera…): así «atrás» vuelve a
+  // la sección anterior y un enlace puede abrir una sección concreta
+  const [activeTab, setActiveTabEstado] = useState<Tab>(tabDeAncla);
+  const setActiveTab = (tab: Tab) => {
+    setActiveTabEstado(tab);
+    const ancla = TABS.find(t => t.id === tab)?.ancla ?? "inicio";
+    if (window.location.hash !== `#${ancla}`) window.history.pushState(null, "", tab === "home" ? window.location.pathname + window.location.search : `#${ancla}`);
+    window.scrollTo({ top: 0 });
+  };
+  useEffect(() => {
+    const alCambiar = () => setActiveTabEstado(tabDeAncla());
+    window.addEventListener("popstate", alCambiar);
+    window.addEventListener("hashchange", alCambiar);
+    return () => { window.removeEventListener("popstate", alCambiar); window.removeEventListener("hashchange", alCambiar); };
+  }, []);
+  const entradaFoto = useRef<HTMLInputElement>(null);
+  const entradaPortada = useRef<HTMLInputElement>(null);
   const [submitModal, setSubmitModal] = useState<any>(null);
   // Enlace que el cosplayer escribe para cada misión, sin abrir modal
   const [linkPorActividad, setLinkPorActividad] = useState<Record<number, string>>({});
@@ -102,12 +126,13 @@ export default function CosplayDashboard() {
   const { data: historialCodigo = [] } = trpc.cosplay.miHistorialCodigo.useQuery(undefined, { enabled: isAuthenticated && !!cosplayer });
 
   /** Misiones que todavía puede completar: alimentan el contador de la pestaña */
-  const actividadesPendientes = (activities as any[]).filter((act: any) => {
+  const misionesAbiertas = (activities as any[]).filter((act: any) => {
     const totalFases = act.phases ?? 1;
     const hechas = (submissions as any[]).filter((sub: any) => sub.activityId === act.id && sub.status !== 'rejected').length;
     const vencida = act.deadline ? new Date(act.deadline).getTime() < Date.now() : false;
     return hechas < totalFases && !vencida;
-  }).length;
+  });
+  const actividadesPendientes = misionesAbiertas.length;
   const [openLinks, setOpenLinks] = useState<Record<number, boolean>>({});
   const [newLinks, setNewLinks] = useState<Record<number, string>>({});
   const addEvidence = trpc.cosplay.addEvidence.useMutation({
@@ -365,41 +390,50 @@ export default function CosplayDashboard() {
   return (
     <div className="min-h-screen bg-[#0a0a0a] pb-24 md:pb-20">
 
-      <div className="container max-w-4xl py-8">
+      <div className="container max-w-5xl py-6 md:py-8">
 
-        {/* Pestañas: en escritorio como pastillas; en teléfono se mueven a la
-            barra inferior fija (ver al final del componente) para ganar espacio */}
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="mb-8 hidden gap-2 md:grid md:grid-cols-5"
-        >
-          {TABS.map(tab => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            const pendientes = tab.id === "activities" ? actividadesPendientes : 0;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`relative flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2 text-sm font-medium transition-all ${
-                  isActive ? "bg-[#e5007d] text-white" : "border border-white/10 bg-[#16191f] text-[#888] hover:border-[#444] hover:text-white"
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {tab.label}
-                {pendientes > 0 && (
-                  <span className={`flex h-5 min-w-[20px] items-center justify-center rounded-full px-1 text-[11px] font-black ${
-                    isActive ? "bg-white text-[#e5007d]" : "bg-[#e5007d] text-white"
-                  }`}>
-                    {pendientes > 9 ? "9+" : pendientes}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </motion.div>
+        {/* Recorte y selección de foto/portada: disponibles desde Inicio y desde Mi perfil */}
+        {encuadre && (
+          <RecortarImagen archivo={encuadre.archivo} forma={encuadre.forma} onListo={guardarEncuadre} onCancelar={() => setEncuadre(null)} />
+        )}
+        <input ref={entradaFoto} type="file" accept="image/*" className="hidden" onChange={handlePhotoUpload} tabIndex={-1} aria-hidden />
+        <input ref={entradaPortada} type="file" accept="image/*" className="hidden" onChange={handleBannerUpload} tabIndex={-1} aria-hidden />
 
+        <div className="md:grid md:grid-cols-[212px_minmax(0,1fr)] md:items-start md:gap-8">
+
+        {/* Menú lateral (escritorio). En teléfono la navegación es la barra
+            inferior fija (al final del componente) */}
+        <nav aria-label="Secciones del portal" className="sticky top-20 hidden md:block">
+          <ul className="flex flex-col gap-1">
+            {TABS.map(tab => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              const pendientes = tab.id === "activities" ? actividadesPendientes : 0;
+              return (
+                <li key={tab.id}>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    aria-current={isActive ? "page" : undefined}
+                    className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 text-left text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#e5007d] ${
+                      isActive ? "bg-[#e5007d]/12 text-white" : "text-[#9a9aa4] hover:bg-white/[0.04] hover:text-white"
+                    }`}
+                  >
+                    <Icon className={`h-4 w-4 shrink-0 ${isActive ? "text-[#ff5fb0]" : ""}`} aria-hidden />
+                    <span className="flex-1">{tab.label}</span>
+                    {pendientes > 0 && (
+                      <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#e5007d] px-1.5 text-[11px] font-black text-white" aria-label={`${pendientes} abiertas`}>
+                        {pendientes > 9 ? "9+" : pendientes}
+                      </span>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
+
+        <div className="min-w-0">
         <AnimatePresence mode="wait">
           <motion.div
             key={activeTab}
@@ -409,14 +443,31 @@ export default function CosplayDashboard() {
             transition={{ duration: 0.18 }}
           >
 
+            {/* ── INICIO: el panel de control ── */}
+            {activeTab === "home" && (
+              <InicioGuild
+                cosplayer={{ ...cosplayer, photo: profileForm.photo || cosplayer.photo, bannerImage: profileForm.bannerImage || cosplayer.bannerImage }}
+                tierColor={tierColor}
+                multiplier={multiplier}
+                tickets={balance}
+                saldo={parseFloat(String(cosplayer.cashBalance ?? "0")) || 0}
+                misiones={misionesAbiertas as any[]}
+                entregasEnRevision={(submissions as any[]).filter((x: any) => x.status === "pending").length}
+                retirosEnRevision={(misRetiros as any[]).filter((r: any) => r.status === "pending").length}
+                ventas={new Set((historialCodigo as any[]).map((h: any) => h.referencia)).size}
+                codigosDisponibles={(discountCodes as any[]).filter((c: any) => !c.used).length}
+                costoMinimoDescuento={Math.min(...DISCOUNT_OPTIONS.map(o => o.cost))}
+                estadoKit={kitOrder && kitOrder.status !== "delivered" ? (kitSteps.find(k => k.key === kitOrder.status)?.label ?? String(kitOrder.status)) : null}
+                urlPerfilPublico={cosplayer.username ? enLaWeb(`/cosplay/guild/${cosplayer.username}`) : null}
+                ir={setActiveTab}
+                onCambiarImagen={cual => (cual === "perfil" ? entradaFoto : entradaPortada).current?.click()}
+                subiendo={subiendo}
+              />
+            )}
+
             {/* ── MI PERFIL ── */}
             {activeTab === "profile" && (
               <div className="max-w-2xl mx-auto">
-
-
-                {encuadre && (
-                  <RecortarImagen archivo={encuadre.archivo} forma={encuadre.forma} onListo={guardarEncuadre} onCancelar={() => setEncuadre(null)} />
-                )}
 
                 {/* Portada: toda la franja se toca para cambiarla */}
                 <label className="group relative block w-full cursor-pointer overflow-hidden rounded-2xl border border-white/10 bg-[#16191f]" style={{ aspectRatio: "3 / 1" }}>
@@ -1103,7 +1154,7 @@ export default function CosplayDashboard() {
               <div>
                 <div className="flex items-center justify-between mb-6">
                   <div>
-                    <p className="text-white font-bold mb-0.5">Canjear tickets</p>
+                    <p className="text-white font-bold mb-0.5">Canjea tus tickets por descuentos</p>
                     <p className="text-[#888] text-sm">Balance: <strong style={{ color: tierColor }}>{balance.toLocaleString()} tickets</strong></p>
                   </div>
                 </div>
@@ -1165,6 +1216,8 @@ export default function CosplayDashboard() {
 
           </motion.div>
         </AnimatePresence>
+        </div>
+        </div>
       </div>
 
       {/* Modal evidencia */}
@@ -1215,14 +1268,15 @@ export default function CosplayDashboard() {
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
         <div className="flex">
-          {TABS.map(tab => {
+          {TABS.filter(tab => tab.enBarra).map(tab => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
             const pendientes = tab.id === "activities" ? actividadesPendientes : 0;
             return (
               <button
                 key={tab.id}
-                onClick={() => { setActiveTab(tab.id); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                aria-current={isActive ? "page" : undefined}
+                onClick={() => setActiveTab(tab.id)}
                 className="relative flex flex-1 flex-col items-center justify-center gap-0.5 transition-transform active:scale-95"
                 style={{ minHeight: 58, WebkitTapHighlightColor: 'transparent' }}
               >
@@ -1236,7 +1290,7 @@ export default function CosplayDashboard() {
                   )}
                 </div>
                 <span className={`text-[10px] font-bold ${isActive ? 'text-[#e5007d]' : 'text-[#777]'}`}>
-                  {tab.label}
+                  {tab.corto}
                 </span>
               </button>
             );

@@ -428,7 +428,7 @@ function LayoutGuild() {
       <WelcomeToastHandler />
       <InstalarApp />
       <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#0a0a0a]/95 backdrop-blur" style={{ paddingTop: "env(safe-area-inset-top)" }}>
-        <div className="container flex h-14 max-w-4xl items-center justify-between gap-3">
+        <div className="container flex h-14 max-w-5xl items-center justify-between gap-3">
           <a href="/" className="flex min-w-0 items-center gap-2.5" aria-label="Inicio del Cosplay Guild">
             {logo ? <img src={logo} alt="" className="h-7 w-auto max-w-[110px] object-contain" /> : null}
             <span className="whitespace-nowrap text-[12px] font-black uppercase tracking-[0.12em] text-white sm:text-[13px] sm:tracking-[0.14em]">Cosplay <span className="text-[#e5007d]">Guild</span></span>
