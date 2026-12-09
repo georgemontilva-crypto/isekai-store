@@ -1186,7 +1186,25 @@ export async function getCosplayerByUserId(userId: number) {
   const db = await getDb();
   if (!db) return null;
   const result = await db.select().from(cosplayers).where(eq(cosplayers.userId, userId)).limit(1);
-  return result[0] ?? null;
+  if (result[0]) return result[0];
+
+  /**
+   * La misma persona puede tener dos cuentas con el mismo correo: una al
+   * entrar con Google y otra al entrar con el enlace del correo. El perfil de
+   * cosplayer queda atado a la primera que usó, así que al entrar por la otra
+   * vía veía «No eres cosplayer aún». Ambas vías comprueban el correo, por lo
+   * que si otra cuenta con ESE MISMO correo tiene el perfil, es el suyo.
+   */
+  const [yo] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
+  const correo = (yo?.email ?? "").trim().toLowerCase();
+  if (!correo) return null;
+  const gemelas = await db.select({ id: users.id }).from(users)
+    .where(and(sql`LOWER(${users.email}) = ${correo}`, sql`${users.id} <> ${userId}`));
+  for (const g of gemelas) {
+    const r = await db.select().from(cosplayers).where(eq(cosplayers.userId, g.id)).limit(1);
+    if (r[0]) return r[0];
+  }
+  return null;
 }
 
 export async function getCosplayerById(id: number) {
@@ -1473,11 +1491,14 @@ export async function submitCosplayActivity(
   const fase = input.phase ?? 1;
   if (fase < 1 || fase > totalFases) throw new Error('Fase inválida');
 
-  const previas = await db.select().from(cosplaySubmissions)
+  // Las entregas rechazadas no cuentan: esa fase se puede volver a entregar.
+  // Antes el panel la ofrecía de nuevo pero aquí se respondía «Ya entregaste
+  // la fase», y la misión quedaba bloqueada para siempre.
+  const previas = (await db.select().from(cosplaySubmissions)
     .where(and(
       eq(cosplaySubmissions.cosplayerId, cosplayer.id),
       eq(cosplaySubmissions.activityId, input.activityId),
-    ));
+    ))).filter(p => p.status !== 'rejected');
 
   if (previas.some(p => (p.phase ?? 1) === fase)) {
     throw new Error(`Ya entregaste la fase ${fase} de esta misión`);
@@ -2022,6 +2043,23 @@ export async function creditCashToReferrer(
   }
 }
 
+/** Los retiros de un cosplayer, para que vea en qué va cada uno */
+export async function getCashWithdrawalsOfCosplayer(cosplayerId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select({
+    id: cosplayCashWithdrawals.id,
+    amount: cosplayCashWithdrawals.amount,
+    status: cosplayCashWithdrawals.status,
+    paymentMethod: cosplayCashWithdrawals.paymentMethod,
+    createdAt: cosplayCashWithdrawals.createdAt,
+    processedAt: cosplayCashWithdrawals.processedAt,
+  }).from(cosplayCashWithdrawals)
+    .where(eq(cosplayCashWithdrawals.cosplayerId, cosplayerId))
+    .orderBy(desc(cosplayCashWithdrawals.id))
+    .limit(50);
+}
+
 export async function getCashWithdrawals(status?: string) {
   const db = await getDb();
   if (!db) return [];
@@ -2452,16 +2490,19 @@ export async function redeemGiftCard(code: string, userId: number | null, orderI
   const card = rows[0];
   if (!card) return false;
 
-  const newUses = (card.currentUses ?? 0) + 1;
-  const isExhausted = newUses >= (card.maxUses ?? 1);
-
-  await db.update(giftCards).set({
-    currentUses: newUses,
-    status: isExhausted ? 'used' : 'active',
+  // El uso se suma en la base, no aquí: con dos pedidos a la vez, antes los
+  // dos leían «lleva 0 usos» y la tarjeta de un solo uso servía dos veces.
+  const [resUso] = await db.update(giftCards).set({
+    currentUses: sql`COALESCE(${giftCards.currentUses}, 0) + 1`,
+    status: sql`IF(COALESCE(${giftCards.currentUses}, 0) + 1 >= COALESCE(${giftCards.maxUses}, 1), 'used', 'active')`,
     usedBy: userId,
     usedAt: new Date(),
     orderId,
-  }).where(eq(giftCards.code, code.toUpperCase()));
+  }).where(and(
+    eq(giftCards.id, card.id),
+    sql`COALESCE(${giftCards.currentUses}, 0) < COALESCE(${giftCards.maxUses}, 1)`,
+  )) as any;
+  if (!filasAfectadas(resUso)) return false;
 
   if (userId) {
     await db.insert(giftCardUsages).values({
@@ -3581,10 +3622,14 @@ export async function historialDeCodigo(cosplayerId: number) {
   const db = await getDb();
   if (!db) return [];
 
+  // Solo lo que viene de una VENTA con su código (lleva el número de orden).
+  // Antes salían aquí también los tickets de misiones y los dados a mano,
+  // todos rotulados como «Uso de código».
   const libro = await db.select().from(cosplayTicketLedger)
     .where(and(
       eq(cosplayTicketLedger.cosplayerId, cosplayerId),
       eq(cosplayTicketLedger.type, "earned"),
+      sql`${cosplayTicketLedger.description} LIKE '%Orden %'`,
     ))
     .orderBy(desc(cosplayTicketLedger.id))
     .limit(100);

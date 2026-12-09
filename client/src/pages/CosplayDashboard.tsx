@@ -5,9 +5,9 @@ import { comprimirImagen } from "@/lib/comprimirImagen";
 import { REFERRAL_TIERS } from "@shared/referral";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { toast } from "sonner";
-import { Link } from "wouter";
 import { User, Package, Zap, Wallet, Tag, Copy, Check, ExternalLink, X, Plus, Upload, Gift, ClipboardList, Settings, Printer, Sparkles, Truck, CheckCircle, ChevronRight, Camera, ImagePlus } from "lucide-react";
-import { getLoginUrl } from "@/const";
+import { openLoginModal } from "@/const";
+import { APP, enLaWeb } from "@/lib/appActual";
 import RecortarImagen from "@/components/RecortarImagen";
 import ActivarNotificaciones from "@/components/admin/ActivarNotificaciones";
 type Tab = "profile" | "kit" | "activities" | "wallet" | "redeem";
@@ -119,6 +119,9 @@ export default function CosplayDashboard() {
   });
   const { data: tickets }           = trpc.cosplay.getMyTickets.useQuery(undefined,       { enabled: isAuthenticated && !!cosplayer });
   const { data: discountCodes = [] } = trpc.cosplay.getMyDiscountCodes.useQuery(undefined, { enabled: isAuthenticated && !!cosplayer });
+  // Retiros pedidos, con su estado: antes el dinero salía del saldo y no
+  // quedaba a la vista ningún rastro de la solicitud
+  const { data: misRetiros = [] } = trpc.cosplay.getMyWithdrawals.useQuery(undefined, { enabled: isAuthenticated && !!cosplayer });
   const kitOrderQuery = trpc.orders.myOrders.useQuery(undefined, {
     enabled: isAuthenticated && !!(cosplayer as any)?.kitOrderId,
   });
@@ -160,6 +163,7 @@ export default function CosplayDashboard() {
   const requestWithdrawal = trpc.cosplay.requestWithdrawal.useMutation({
     onSuccess: () => {
       utils.cosplay.getMyProfile.invalidate();
+      utils.cosplay.getMyWithdrawals.invalidate();
       setShowWithdraw(false);
       setWithdrawForm({ amount: '', paymentMethod: '', paymentDetails: '' });
       toast.success('Solicitud de retiro enviada');
@@ -291,7 +295,7 @@ export default function CosplayDashboard() {
       <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center p-6">
         <div className="text-center">
           <h2 className="text-2xl font-bold text-white mb-3">Inicia sesión para continuar</h2>
-          <button onClick={() => window.location.href = getLoginUrl()} className="bg-[#e5007d] text-white px-8 py-3 rounded-full font-bold text-sm hover:bg-[#c4006b] transition-colors">
+          <button onClick={() => openLoginModal()} className="bg-[#e5007d] text-white px-8 py-3 rounded-full font-bold text-sm hover:bg-[#c4006b] transition-colors">
             Iniciar sesión
           </button>
         </div>
@@ -333,11 +337,9 @@ export default function CosplayDashboard() {
             El Isekai Cosplay Guild es por invitación. Si recibiste una,
             escanea tu código para acceder al formulario.
           </p>
-          <Link href="/">
-            <button className="bg-[#e5007d] text-white px-8 py-3 rounded-full font-bold text-sm hover:bg-[#c4006b] transition-colors">
-              Ir a la tienda
-            </button>
-          </Link>
+          <a href={enLaWeb("/")} className="inline-block bg-[#e5007d] text-white px-8 py-3 rounded-full font-bold text-sm hover:bg-[#c4006b] transition-colors">
+            {APP === "guild" ? "Ir a Isekai World" : "Ir a la tienda"}
+          </a>
         </div>
       </div>
     );
@@ -859,9 +861,8 @@ export default function CosplayDashboard() {
               <div className="max-w-2xl mx-auto">
 
                 {/* Aviso al teléfono cuando alguien compra con su código */}
-                <div className="mb-6">
-                  <p className="mb-2 text-xs text-[#888]">Recibe un aviso en este teléfono cada vez que alguien compre con tu código.</p>
-                  <ActivarNotificaciones />
+                <div className="mb-6 empty:hidden">
+                  <ActivarNotificaciones paraPublico />
                 </div>
 
                 {/* Historial del código: comprueba que se está usando, sin
@@ -979,6 +980,33 @@ export default function CosplayDashboard() {
                     ))}
                   </div>
                 </div>
+
+                {/* Retiros solicitados */}
+                {(misRetiros as any[]).length > 0 && (
+                  <div className="mb-8">
+                    <p className="text-[#888] text-xs uppercase tracking-widest mb-4">Mis retiros</p>
+                    <ul className="flex flex-col gap-2">
+                      {(misRetiros as any[]).map((r: any) => {
+                        const estado = r.status === 'completed'
+                          ? { texto: 'Pagado', cls: 'bg-green-500/10 text-green-400' }
+                          : r.status === 'rejected'
+                            ? { texto: 'Rechazado · saldo devuelto', cls: 'bg-red-500/10 text-red-400' }
+                            : { texto: 'En revisión', cls: 'bg-yellow-500/10 text-yellow-400' };
+                        return (
+                          <li key={r.id} className="flex items-center justify-between gap-3 bg-[#16191f] border border-white/10 rounded-xl px-4 py-3">
+                            <div className="min-w-0">
+                              <p className="text-white text-sm font-bold">${parseFloat(String(r.amount ?? '0')).toFixed(2)} USD</p>
+                              <p className="text-[#555] text-xs truncate">
+                                {r.paymentMethod ? `${r.paymentMethod} · ` : ''}{r.createdAt ? new Date(r.createdAt).toLocaleDateString('es-VE') : ''}
+                              </p>
+                            </div>
+                            <span className={`shrink-0 text-xs font-bold px-2.5 py-1 rounded-full ${estado.cls}`}>{estado.texto}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
 
                 {/* Movement history */}
                 <p className="text-[#888] text-xs uppercase tracking-widest mb-4">Historial de movimientos</p>

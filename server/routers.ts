@@ -88,7 +88,7 @@ import {
   evaluateCosplaySubmission, getAllCosplaySubmissions, addEvidenceToSubmission, getAdminUsers,
   getCosplayerByReferralCode, creditCashToReferrer, getCashWithdrawals, revisarComisiones, historialDeCodigo, marcarPedidoPagado,
   checkReferralEligibility, isCosplayerEmail, getMyActivityProgress,
-  processWithdrawal, getUserById, requestCashWithdrawal, deductCosplayerCash,
+  processWithdrawal, getUserById, requestCashWithdrawal, deductCosplayerCash, getCashWithdrawalsOfCosplayer,
   deleteCosplayer, resumenAntesDeEliminar, grantTicketsManually, findUserByEmail, getDb,
   getBlogPosts, getBlogPostBySlug, createBlogPost, updateBlogPost, deleteBlogPost,
   incrementBlogViews, getBlogCategories, createBlogCategory, deleteBlogCategory,
@@ -3382,6 +3382,12 @@ export const appRouter = router({
         } catch { /* non-critical */ }
         return { success: true };
       }),
+
+    /** Los retiros del propio cosplayer, con su estado */
+    getMyWithdrawals: protectedProcedure.query(async ({ ctx }) => {
+      const cosplayer = await getCosplayerByUserId(ctx.user.id);
+      return cosplayer ? getCashWithdrawalsOfCosplayer(cosplayer.id) : [];
+    }),
 
     getWithdrawals: adminProcedure
       .input(z.object({ status: z.string().optional() }))

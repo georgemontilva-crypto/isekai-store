@@ -97,6 +97,57 @@ describe.skipIf(!URL_PRUEBAS)("billetera del Cosplay Guild (base de datos real)"
     expect((await saldo()).tickets).toBe(100);
   });
 
+  it("una fase rechazada se puede volver a entregar", async () => {
+    const openId = `prueba-fase-${cosplayerId}`;
+    await db.insert(t.users).values({ openId, name: "Prueba", email: `${openId}@test.local`, loginMethod: "magic" });
+    const [u] = await db.select().from(t.users).where(eq(t.users.openId, openId));
+    await db.update(t.cosplayers).set({ userId: u.id }).where(eq(t.cosplayers.id, cosplayerId));
+    await db.delete(t.cosplaySubmissions).where(eq(t.cosplaySubmissions.cosplayerId, cosplayerId));
+    try {
+      await m.submitCosplayActivity(u.id, { activityId, evidenceUrl: "https://ejemplo.test/uno", phase: 1 });
+      const [s] = await db.select().from(t.cosplaySubmissions).where(eq(t.cosplaySubmissions.cosplayerId, cosplayerId));
+      await m.evaluateCosplaySubmission({ submissionId: s.id, pointsAwarded: 0, status: "rejected" });
+      // Antes: «Ya entregaste la fase 1 de esta misión»
+      await expect(m.submitCosplayActivity(u.id, { activityId, evidenceUrl: "https://ejemplo.test/dos", phase: 1 })).resolves.toMatchObject({ fase: 1 });
+      // Y una fase ya entregada (sin rechazar) sigue sin poder repetirse
+      await expect(m.submitCosplayActivity(u.id, { activityId, evidenceUrl: "https://ejemplo.test/tres", phase: 1 })).rejects.toThrow();
+    } finally {
+      await db.update(t.cosplayers).set({ userId: null }).where(eq(t.cosplayers.id, cosplayerId));
+      await db.delete(t.users).where(eq(t.users.id, u.id));
+    }
+  });
+
+  it("el perfil aparece aunque se entre por la otra vía (Google o correo) con el mismo correo", async () => {
+    const correo = `gemela-${cosplayerId}@test.local`;
+    await db.insert(t.users).values({ openId: `google:${cosplayerId}`, name: "G", email: correo, loginMethod: "google" });
+    await db.insert(t.users).values({ openId: `magic:${correo}`, name: "M", email: correo.toUpperCase(), loginMethod: "magic_link" });
+    const [g] = await db.select().from(t.users).where(eq(t.users.openId, `google:${cosplayerId}`));
+    const [mg] = await db.select().from(t.users).where(eq(t.users.openId, `magic:${correo}`));
+    await db.update(t.cosplayers).set({ userId: g.id }).where(eq(t.cosplayers.id, cosplayerId));
+    try {
+      expect((await m.getCosplayerByUserId(g.id))?.id).toBe(cosplayerId);
+      expect((await m.getCosplayerByUserId(mg.id))?.id).toBe(cosplayerId);
+    } finally {
+      await db.update(t.cosplayers).set({ userId: null }).where(eq(t.cosplayers.id, cosplayerId));
+      await db.delete(t.users).where(eq(t.users.id, g.id));
+      await db.delete(t.users).where(eq(t.users.id, mg.id));
+    }
+  });
+
+  it("una tarjeta de regalo de un solo uso no cuenta dos usos a la vez", async () => {
+    const code = `PRUEBA${cosplayerId}${Date.now()}`.slice(0, 40).toUpperCase();
+    await db.insert(t.giftCards).values({ code, amount: "10.00", maxUses: 1 });
+    try {
+      const r = await Promise.all([m.redeemGiftCard(code, null, 1), m.redeemGiftCard(code, null, 2)]);
+      expect(r.filter(x => x === true)).toHaveLength(1);
+      const [c] = await db.select().from(t.giftCards).where(eq(t.giftCards.code, code));
+      expect(c.currentUses).toBe(1);
+      expect(c.status).toBe("used");
+    } finally {
+      await db.delete(t.giftCards).where(eq(t.giftCards.code, code));
+    }
+  });
+
   it("dos canjes a la vez con tickets para uno solo entregan un solo código", async () => {
     await ponerSaldo("0.00", 500);
     // El cosplayer se busca por su cuenta: se le asigna una de prueba

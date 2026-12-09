@@ -29,7 +29,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "sonner";
 import { Link } from "wouter";
 import MediaLibrary from "@/components/admin/MediaLibrary";
-import { getLoginUrl, urlPublica } from "@/const";
+import { openLoginModal, urlPublica } from "@/const";
 
 type AdminTab = "dashboard" | "products" | "categories" | "orders" | "payments" | "finanzas" | "feedback" | "boleteria" | "quotes" | "subscribers" | "media" | "settings" | "faq" | "linkbio" | "users" | "popups" | "cosplay" | "blog" | "giftcards" | "campanas" | "patrocinantes" | "stands";
 
@@ -1223,7 +1223,7 @@ export default function Admin() {
           <h2 className="text-2xl font-bold mb-3">Acceso restringido</h2>
           <p className="text-muted-foreground mb-6">Necesitas permisos de administrador</p>
           {!isAuthenticated && (
-            <Button className="bg-primary text-primary-foreground" onClick={() => (window.location.href = getLoginUrl())}>
+            <Button className="bg-primary text-primary-foreground" onClick={() => openLoginModal()}>
               Iniciar sesión
             </Button>
           )}
