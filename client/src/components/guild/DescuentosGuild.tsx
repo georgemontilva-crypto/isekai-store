@@ -177,7 +177,7 @@ export default function DescuentosGuild(p: Props) {
         <DialogContent className="max-w-sm border-white/10 bg-[#16191f] text-white sm:rounded-2xl" showCloseButton={!p.canjeando}>
           {elegida && !nuevo && (
             <>
-              <DialogTitle className="text-lg font-black">¿Canjear por un {elegida.pct}% de descuento?</DialogTitle>
+              <DialogTitle className="text-lg font-black" style={{ color: "#ffffff" }}>¿Canjear por un {elegida.pct}% de descuento?</DialogTitle>
               <DialogDescription className="text-sm leading-relaxed text-[#b4b4c2]">
                 Se descuentan <strong className="text-white">{elegida.cost.toLocaleString("es-VE")} tickets</strong> y te quedarán {(p.tickets - elegida.cost).toLocaleString("es-VE")}. Un canje no se puede deshacer.
               </DialogDescription>
@@ -195,7 +195,7 @@ export default function DescuentosGuild(p: Props) {
           )}
           {elegida && nuevo && (
             <>
-              <DialogTitle className="text-lg font-black">Tu código del {elegida.pct}%</DialogTitle>
+              <DialogTitle className="text-lg font-black" style={{ color: "#ffffff" }}>Tu código del {elegida.pct}%</DialogTitle>
               <DialogDescription className="text-sm leading-relaxed text-[#b4b4c2]">
                 Úsalo una vez al pagar en la tienda, en <strong className="text-white">Tarjeta de regalo / Cupón</strong>. También queda guardado aquí.
               </DialogDescription>

@@ -13,6 +13,14 @@ export default function AuthDialog() {
   const { data: siteSettings } = trpc.settings.getAll.useQuery();
   const textureEnabled = siteSettings?.["texture_enabled"] === "true";
 
+  // Esc cierra, como cualquier ventana
+  useEffect(() => {
+    if (!open) return;
+    const alTeclear = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    window.addEventListener("keydown", alTeclear);
+    return () => window.removeEventListener("keydown", alTeclear);
+  }, [open]);
+
   useEffect(() => {
     const open = () => setOpen(true);
     window.addEventListener("isekai:open-auth-modal", open);
@@ -59,6 +67,9 @@ export default function AuthDialog() {
 
       <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 pointer-events-none">
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Iniciar sesión"
           className="rounded-2xl shadow-2xl w-full max-w-sm relative pointer-events-auto overflow-hidden"
           style={textureEnabled ? {
             backgroundImage: 'url(/textura-isekai.svg)',

@@ -88,7 +88,7 @@ import {
   evaluateCosplaySubmission, getAllCosplaySubmissions, addEvidenceToSubmission, getAdminUsers,
   getCosplayerByReferralCode, creditCashToReferrer, getCashWithdrawals, revisarComisiones, historialDeCodigo, marcarPedidoPagado,
   checkReferralEligibility, isCosplayerEmail, getMyActivityProgress,
-  processWithdrawal, getUserById, requestCashWithdrawal, deductCosplayerCash, getCashWithdrawalsOfCosplayer,
+  processWithdrawal, getUserById, requestCashWithdrawal, miSolicitudCosplay, deductCosplayerCash, getCashWithdrawalsOfCosplayer,
   deleteCosplayer, resumenAntesDeEliminar, grantTicketsManually, findUserByEmail, getDb,
   getBlogPosts, getBlogPostBySlug, createBlogPost, updateBlogPost, deleteBlogPost,
   incrementBlogViews, getBlogCategories, createBlogCategory, deleteBlogCategory,
@@ -3379,9 +3379,9 @@ export const appRouter = router({
 
     requestWithdrawal: protectedProcedure
       .input(z.object({
-        amount: z.number().min(20),
-        paymentMethod: z.string().min(1).max(100),
-        paymentDetails: z.string().min(1).max(500),
+        amount: z.number().min(20).transform(v => Math.round(v * 100) / 100),
+        paymentMethod: z.enum(['pago_movil', 'zelle', 'binance', 'paypal']),
+        paymentDetails: z.string().trim().min(5).max(500),
       }))
       .mutation(async ({ ctx, input }) => {
         const cosplayer = await getCosplayerByUserId(ctx.user.id);
@@ -3409,6 +3409,9 @@ export const appRouter = router({
       }),
 
     /** Los retiros del propio cosplayer, con su estado */
+    /** Para quien entra sin perfil: con qué correo entró y cómo va su solicitud */
+    miSolicitud: protectedProcedure.query(({ ctx }) => miSolicitudCosplay(ctx.user.id)),
+
     getMyWithdrawals: protectedProcedure.query(async ({ ctx }) => {
       const cosplayer = await getCosplayerByUserId(ctx.user.id);
       return cosplayer ? getCashWithdrawalsOfCosplayer(cosplayer.id) : [];

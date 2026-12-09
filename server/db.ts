@@ -1207,6 +1207,27 @@ export async function getCosplayerByUserId(userId: number) {
   return null;
 }
 
+/**
+ * La última solicitud al Guild de quien entra sin perfil de cosplayer: por
+ * su cuenta o por el correo de su cuenta (pudo postularse con otra). Sirve
+ * para decirle «tu solicitud está en revisión» o por qué se rechazó, en vez
+ * de un «No eres cosplayer» que no explica nada.
+ */
+export async function miSolicitudCosplay(userId: number) {
+  const db = await getDb();
+  if (!db) return null;
+  const [yo] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
+  const correo = (yo?.email ?? "").trim().toLowerCase();
+  const [s] = await db.select({
+    status: cosplayApplications.status,
+    rejectionReason: cosplayApplications.rejectionReason,
+    createdAt: cosplayApplications.createdAt,
+  }).from(cosplayApplications)
+    .where(correo ? or(eq(cosplayApplications.userId, userId), sql`LOWER(${cosplayApplications.email}) = ${correo}`) : eq(cosplayApplications.userId, userId))
+    .orderBy(desc(cosplayApplications.id)).limit(1);
+  return { correo: yo?.email ?? null, solicitud: s ?? null };
+}
+
 export async function getCosplayerById(id: number) {
   const db = await getDb();
   if (!db) return null;
