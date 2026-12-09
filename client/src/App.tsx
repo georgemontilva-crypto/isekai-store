@@ -431,7 +431,12 @@ function LayoutGuild() {
         <div className="container flex h-14 max-w-5xl items-center justify-between gap-3">
           <a href="/" className="flex min-w-0 items-center gap-2.5" aria-label="Inicio del Cosplay Guild">
             {logo ? <img src={logo} alt="" className="h-7 w-auto max-w-[110px] object-contain" /> : null}
-            <span className="whitespace-nowrap text-[12px] font-black uppercase tracking-[0.12em] text-white sm:text-[13px] sm:tracking-[0.14em]">Cosplay <span className="text-[#e5007d]">Guild</span></span>
+            {/* En teléfono el nombre va en dos líneas (Cosplay / Guild) para
+                dejar aire entre la marca y las opciones; desde tablet, en una */}
+            <span className="flex flex-col text-[12px] font-black uppercase leading-[1.05] tracking-[0.14em] text-white sm:flex-row sm:gap-[0.4em] sm:text-[13px] sm:leading-none">
+              <span>Cosplay</span>
+              <span className="text-[#e5007d]">Guild</span>
+            </span>
           </a>
           <nav className="flex shrink-0 items-center gap-1 text-[12.5px] font-semibold">
             <a href="/guild/mejoras" className="rounded-full px-2 py-2 text-[#9a9aa4] transition-colors hover:text-white sm:px-3">Mejoras</a>
