@@ -54,6 +54,11 @@ async function startServer() {
     const { asegurarEsquemaBeneficios } = await import("../beneficios");
     await asegurarEsquemaBeneficios();
   } catch (e) { console.error("[Arranque] Esquema de boletería:", e); }
+  // Columnas nuevas del Cosplay Guild (antes de atender: la lista de entregas las lee)
+  try {
+    const { asegurarColumnasGuild } = await import("../guildAvisos");
+    await asegurarColumnasGuild();
+  } catch (e) { console.error("[Arranque] Esquema del Guild:", e); }
   // Tablas de la venta de stands del Fest (se crean solas)
   void import("../stands").then(m => m.asegurarTablasStands())
     .then(() => import("../facturaStand")).then(m => m.asegurarColumnasFactura())

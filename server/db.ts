@@ -1548,7 +1548,7 @@ export async function getMyActivityProgress(userId: number) {
     .orderBy(desc(cosplaySubmissions.id));
 }
 
-export async function evaluateCosplaySubmission(input: { submissionId: number; pointsAwarded: number; status: string }) {
+export async function evaluateCosplaySubmission(input: { submissionId: number; pointsAwarded: number; status: string; motivo?: string | null }) {
   const db = await getDb();
   if (!db) throw new Error("DB not available");
   const subRows = await db.select().from(cosplaySubmissions)
@@ -1568,6 +1568,9 @@ export async function evaluateCosplaySubmission(input: { submissionId: number; p
     .where(eq(cosplayActivities.id, sub.activityId)).limit(1);
 
   const totalFases = actividad?.phases ?? 1;
+  // Para el aviso al cosplayer
+  let aprobadasMision = input.status === 'approved' ? 1 : 0;
+  let fueraDePlazo = false;
 
   if (totalFases > 1) {
     // Estado del resto de fases (esta aún no está guardada con su nuevo estado)
@@ -1582,6 +1585,7 @@ export async function evaluateCosplaySubmission(input: { submissionId: number; p
     // Contando ESTA evaluación
     const aprobadasTotal = aprobadasOtras + (input.status === 'approved' ? 1 : 0);
     const todasAprobadas = aprobadasTotal >= totalFases;
+    aprobadasMision = aprobadasTotal;
 
     // REGLA: la recompensa se libera SOLO cuando están las N fases y TODAS
     // aprobadas. Aprobar una fase suelta no paga nada; el pago completo se
@@ -1607,6 +1611,7 @@ export async function evaluateCosplaySubmission(input: { submissionId: number; p
         e => e.status !== 'rejected' && new Date(e.createdAt as any).getTime() <= new Date(actividad.deadline as any).getTime()
       ).length;
       if (entregadasATiempo < totalFases) {
+        if (todasAprobadas) fueraDePlazo = true;
         finalPoints = 0;
         console.warn(
           `[Misión] ${cosplayer.artisticName} no completó "${actividad?.title}" dentro del plazo ` +
@@ -1623,6 +1628,7 @@ export async function evaluateCosplaySubmission(input: { submissionId: number; p
     status: input.status,
     pointsAwarded: finalPoints,
     evaluatedAt: new Date(),
+    rejectionReason: input.status === 'rejected' ? (input.motivo?.trim() || null) : null,
   }).where(and(eq(cosplaySubmissions.id, input.submissionId), eq(cosplaySubmissions.status, 'pending'))) as any;
   if (!filasAfectadas(resEval)) throw new Error('Esta entrega ya fue evaluada');
 
@@ -1637,36 +1643,27 @@ export async function evaluateCosplaySubmission(input: { submissionId: number; p
       description: `Actividad completada (x${multiplier} tier ${cosplayer.tier})`,
       submissionId: input.submissionId,
     });
-
-    if (cosplayer.userId) {
-      const user = await getUserById(cosplayer.userId);
-      if (user?.email) {
-        try {
-          await sendEmail(
-            user.email,
-            '🎫 ¡Actividad aprobada! Tickets acreditados',
-            `
-              <h1>¡Tu actividad fue aprobada!</h1>
-              <p>Hola <strong>${cosplayer.artisticName}</strong>, el equipo de Isekai World ha evaluado tu actividad.</p>
-              <div class="order-box">
-                <p><strong>Tickets acreditados:</strong> <span class="highlight">${finalPoints} tickets</span></p>
-                <p><strong>Puntos base:</strong> ${input.pointsAwarded} × ${multiplier} (tier ${cosplayer.tier})</p>
-                <p><strong>Balance actual:</strong> ${(cosplayer.ticketBalance ?? 0) + finalPoints} tickets</p>
-              </div>
-              <p>Canjea tus tickets por códigos de descuento desde tu dashboard.</p>
-              <div style="text-align:center">
-                <a href="https://www.isekaiworld.co/cosplay/dashboard" class="btn">Ver mi billetera →</a>
-              </div>
-            `,
-            `+${finalPoints} tickets acreditados en tu billetera`,
-          );
-        } catch { /* non-critical */ }
-      }
-      try {
-        io.to(`user:${cosplayer.userId}`).emit('notification:new');
-      } catch { /* non-critical */ }
-    }
   }
+
+  // Aviso al cosplayer: correo, push y en vivo. Sale en segundo plano para
+  // que el panel del equipo no espere al correo.
+  const mision = actividad?.title ?? 'tu misión';
+  const avisos = await import('./guildAvisos');
+  const aviso = input.status === 'rejected'
+    ? avisos.avisoEntregaRechazada({ mision, fase: sub.phase ?? 1, fases: totalFases, motivo: input.motivo?.trim() || null })
+    : finalPoints > 0
+      ? avisos.avisoEntregaAprobada({
+          mision, fase: sub.phase ?? 1, fases: totalFases, tickets: finalPoints,
+          base: totalFases > 1 ? (actividad?.basePoints ?? input.pointsAwarded) : input.pointsAwarded,
+          multiplicador: multiplier, nivel: cosplayer.tier ?? 'bronce',
+          balance: (cosplayer.ticketBalance ?? 0) + finalPoints,
+        })
+      : fueraDePlazo
+        ? avisos.avisoFueraDePlazo({ mision })
+        : totalFases > 1
+          ? avisos.avisoFaseAprobada({ mision, fase: sub.phase ?? 1, fases: totalFases, aprobadas: aprobadasMision })
+          : null;
+  if (aviso) void avisos.avisarCosplayer(cosplayer.id, aviso);
 }
 
 export async function redeemCosplayDiscountCode(userId: number, discountPercent: number) {
@@ -1894,6 +1891,7 @@ export async function getMyCosplayerSubmissions(userId: number) {
     pointsAwarded: cosplaySubmissions.pointsAwarded,
     evaluationDeadline: cosplaySubmissions.evaluationDeadline,
     evaluatedAt: cosplaySubmissions.evaluatedAt,
+    rejectionReason: cosplaySubmissions.rejectionReason,
     createdAt: cosplaySubmissions.createdAt,
     activityTitle: cosplayActivities.title,
     activityPhases: cosplayActivities.phases,
@@ -2068,6 +2066,8 @@ export async function getCashWithdrawalsOfCosplayer(cosplayerId: number) {
     amount: cosplayCashWithdrawals.amount,
     status: cosplayCashWithdrawals.status,
     paymentMethod: cosplayCashWithdrawals.paymentMethod,
+    // La nota del equipo al pagar o rechazar: el cosplayer la ve
+    notes: cosplayCashWithdrawals.notes,
     createdAt: cosplayCashWithdrawals.createdAt,
     processedAt: cosplayCashWithdrawals.processedAt,
   }).from(cosplayCashWithdrawals)
@@ -2110,6 +2110,12 @@ export async function processWithdrawal(id: number, status: string, notes?: stri
       .set({ cashBalance: sql`cashBalance + ${withdrawal.amount}` })
       .where(eq(cosplayers.id, withdrawal.cosplayerId));
   }
+
+  const avisos = await import('./guildAvisos');
+  const nota = notes?.trim() || null;
+  void avisos.avisarCosplayer(withdrawal.cosplayerId, status === 'completed'
+    ? avisos.avisoRetiroPagado({ monto: withdrawal.amount, metodo: withdrawal.paymentMethod, nota })
+    : avisos.avisoRetiroRechazado({ monto: withdrawal.amount, nota }));
 }
 
 export async function getUserById(id: number) {

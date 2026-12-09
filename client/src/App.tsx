@@ -451,7 +451,7 @@ function LayoutGuild() {
         <Suspense fallback={<div className="min-h-screen bg-[#0a0a0a]" />}>
           <Switch>
             <Route path="/" component={CosplayDashboard} />
-            <Route path="/cosplay/dashboard"><Redirect to="/" replace /></Route>
+            <Route path="/cosplay/dashboard"><Redirect to={`/${typeof window !== "undefined" ? window.location.hash : ""}`} replace /></Route>
             <Route path="/guild/mejoras" component={GuildFeedback} />
             <Route component={IrALaWeb} />
           </Switch>

@@ -3307,8 +3307,18 @@ export const appRouter = router({
         submissionId: z.number(),
         pointsAwarded: z.number().min(0),
         status: z.enum(['approved', 'rejected']),
+        // Por qué se rechaza: se le envía al cosplayer y lo ve en su portal
+        motivo: z.string().max(500).optional(),
       }))
-      .mutation(({ input }) => evaluateCosplaySubmission(input)),
+      .mutation(async ({ input }) => {
+        try {
+          await evaluateCosplaySubmission(input);
+          return { success: true };
+        } catch (e: any) {
+          if (/ya fue evaluada/.test(e?.message ?? '')) throw new TRPCError({ code: 'CONFLICT', message: e.message });
+          throw e;
+        }
+      }),
 
     grantTickets: adminProcedure
       .input(z.object({
@@ -3412,10 +3422,15 @@ export const appRouter = router({
       .input(z.object({
         withdrawalId: z.number(),
         status: z.enum(['completed', 'rejected']),
-        notes: z.string().optional(),
+        notes: z.string().max(500).optional(),
       }))
       .mutation(async ({ input }) => {
-        await processWithdrawal(input.withdrawalId, input.status, input.notes);
+        try {
+          await processWithdrawal(input.withdrawalId, input.status, input.notes);
+        } catch (e: any) {
+          if (/ya fue procesado/.test(e?.message ?? '')) throw new TRPCError({ code: 'CONFLICT', message: e.message });
+          throw e;
+        }
         return { success: true };
       }),
 

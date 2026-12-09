@@ -738,6 +738,8 @@ export const cosplaySubmissions = mysqlTable('cosplaySubmissions', {
   pointsAwarded: int('pointsAwarded'),
   evaluationDeadline: timestamp('evaluationDeadline'),
   evaluatedAt: timestamp('evaluatedAt'),
+  // Por qué el equipo la rechazó: se le muestra al cosplayer para que corrija
+  rejectionReason: text('rejectionReason'),
   createdAt: timestamp('createdAt').defaultNow(),
 });
 
