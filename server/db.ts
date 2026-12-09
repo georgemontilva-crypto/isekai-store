@@ -1228,6 +1228,17 @@ export async function miSolicitudCosplay(userId: number) {
   return { correo: yo?.email ?? null, solicitud: s ?? null };
 }
 
+/**
+ * Fecha límite de una misión. El panel envía solo el día («2026-12-20») y
+ * antes se guardaba como la medianoche UTC: en Venezuela eso es el 19 a las
+ * 8 de la noche, así que la misión cerraba un día antes de lo anunciado.
+ * Ahora vale hasta el final de ese día en hora de Venezuela (UTC-4, sin
+ * horario de verano).
+ */
+export function finDelDiaCaracas(v: string): Date {
+  return /^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? new Date(`${v.trim()}T23:59:59-04:00`) : new Date(v);
+}
+
 export async function getCosplayerById(id: number) {
   const db = await getDb();
   if (!db) return null;
@@ -1280,28 +1291,47 @@ export async function approveCosplayApplication(input: {
   const app = appRows[0];
   if (!app) throw new Error('Application not found');
 
-  const artisticName = app.artisticName ?? `${app.fullName} ${app.lastName}`;
+  const artisticName = (app.artisticName ?? '').trim() || `${app.fullName} ${app.lastName}`;
 
-  await db.update(cosplayApplications)
+  // Una solicitud se aprueba UNA sola vez: el cambio solo ocurre si sigue
+  // pendiente. Antes, aprobarla dos veces (doble toque, o dos paneles
+  // abiertos) creaba dos perfiles y dos kits; y se podía aprobar una ya
+  // rechazada, cuyas fotos ya se habían borrado.
+  const [resAprobar] = await db.update(cosplayApplications)
     .set({ status: 'approved' })
-    .where(eq(cosplayApplications.id, input.applicationId));
+    .where(and(eq(cosplayApplications.id, input.applicationId), eq(cosplayApplications.status, 'pending'))) as any;
+  if (!filasAfectadas(resAprobar)) throw new Error('Esta solicitud ya fue decidida');
 
-  // Generar username desde el nombre artístico
-  const username = artisticName
+  // Usuario público (/cosplay/guild/usuario) desde el nombre artístico. Debe
+  // ser único: antes dos «Kira» quedaban con el mismo y el perfil del segundo
+  // nunca se podía abrir.
+  const base = artisticName
     .toLowerCase()
     .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]/g, '-')
     .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '');
+    .replace(/^-|-$/g, '')
+    .slice(0, 80) || 'cosplayer';
+  let username = base;
+  for (let n = 2; n < 500; n++) {
+    const [ya] = await db.select({ id: cosplayers.id }).from(cosplayers).where(eq(cosplayers.username, username)).limit(1);
+    if (!ya) break;
+    username = `${base}-${n}`;
+  }
 
-  // Generar código de referido único
+  // Código de referido único
   const nameSlug = artisticName
     .toUpperCase()
+    .normalize('NFD')
     .replace(/[^A-Z0-9]/g, '')
-    .slice(0, 8);
-  const randomPart = Math.floor(1000 + Math.random() * 9000);
-  const referralCode = `ISK-${nameSlug}-${randomPart}`;
+    .slice(0, 8) || 'GUILD';
+  let referralCode = '';
+  for (let intento = 0; intento < 20; intento++) {
+    referralCode = `ISK-${nameSlug}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const [ya] = await db.select({ id: cosplayers.id }).from(cosplayers).where(eq(cosplayers.referralCode, referralCode)).limit(1);
+    if (!ya) break;
+  }
 
   // Crear orden del kit — si falla, continuar igual sin abortar la aprobación
   let kitOrderId: number | null = null;
@@ -1352,7 +1382,17 @@ export async function approveCosplayApplication(input: {
     console.warn('[Kit] Error creando orden del kit — continuando sin kit:', kitErr);
   }
 
-  // Crear perfil de cosplayer independientemente del resultado del kit
+  // Crear perfil de cosplayer independientemente del resultado del kit. Si
+  // falla, la solicitud vuelve a «por decidir»: si no, quedaba aprobada y sin
+  // perfil, y ya no aparecía en ninguna bandeja.
+  let galeria: string[] | null = null;
+  try {
+    let g: unknown = app.gallery;
+    // MariaDB devuelve el JSON como texto; a veces viene codificado dos veces
+    for (let i = 0; i < 2 && typeof g === 'string'; i++) g = JSON.parse(g);
+    galeria = Array.isArray(g) ? g.filter((u: unknown): u is string => typeof u === 'string') : null;
+  } catch { galeria = null; }
+  try {
   await db.insert(cosplayers).values({
     userId: app.userId,
     applicationId: input.applicationId,
@@ -1360,7 +1400,7 @@ export async function approveCosplayApplication(input: {
     bio: app.bio ?? null,
     photo: app.photo ?? null,
     bannerImage: app.bannerImage ?? null,
-    gallery: Array.isArray(app.gallery) ? (app.gallery as string[]) : null,
+    gallery: galeria,
     tier: input.tier,
     totalFollowers: input.totalFollowers,
     instagram: app.instagram,
@@ -1375,6 +1415,10 @@ export async function approveCosplayApplication(input: {
     kitOrderId,
     isActive: true,
   });
+  } catch (e) {
+    await db.update(cosplayApplications).set({ status: 'pending' }).where(eq(cosplayApplications.id, input.applicationId));
+    throw e;
+  }
 
   try {
     await notifyCosplayApproved(app.email, app.fullName, artisticName, input.tier);
@@ -1399,9 +1443,13 @@ export async function rejectCosplayApplication(input: { applicationId: number; r
   const appRows = await db.select().from(cosplayApplications)
     .where(eq(cosplayApplications.id, input.applicationId)).limit(1);
   const app = appRows[0];
-  await db.update(cosplayApplications)
+  if (!app) throw new Error('Application not found');
+  // Solo se rechaza lo que sigue pendiente: rechazar una ya aprobada borraba
+  // las fotos que su perfil de cosplayer sigue usando.
+  const [resRechazo] = await db.update(cosplayApplications)
     .set({ status: 'rejected', rejectionReason: input.reason })
-    .where(eq(cosplayApplications.id, input.applicationId));
+    .where(and(eq(cosplayApplications.id, input.applicationId), eq(cosplayApplications.status, 'pending'))) as any;
+  if (!filasAfectadas(resRechazo)) throw new Error('Esta solicitud ya fue decidida');
 
   // Eliminar imágenes de R2
   if (app) {
@@ -1833,7 +1881,7 @@ export async function createCosplayActivity(data: any) {
   if (!db) throw new Error("DB not available");
   await db.insert(cosplayActivities).values({
     ...data,
-    deadline: data.deadline ? new Date(data.deadline) : null,
+    deadline: data.deadline ? finDelDiaCaracas(data.deadline) : null,
   });
   await notificarMisionACosplayers(data);
 }
@@ -1873,7 +1921,7 @@ export async function updateCosplayActivity(
   if (!db) throw new Error("DB not available");
   const { deadline, ...resto } = data;
   const cambios: Record<string, unknown> = { ...resto };
-  if (deadline !== undefined) cambios.deadline = deadline ? new Date(deadline) : null;
+  if (deadline !== undefined) cambios.deadline = deadline ? finDelDiaCaracas(deadline) : null;
   if (Object.keys(cambios).length > 0) {
     await db.update(cosplayActivities).set(cambios).where(eq(cosplayActivities.id, id));
   }
@@ -1934,6 +1982,7 @@ export async function getAllCosplaySubmissions(status?: string) {
     pointsAwarded: cosplaySubmissions.pointsAwarded,
     evaluationDeadline: cosplaySubmissions.evaluationDeadline,
     evaluatedAt: cosplaySubmissions.evaluatedAt,
+    rejectionReason: cosplaySubmissions.rejectionReason,
     createdAt: cosplaySubmissions.createdAt,
     artisticName: cosplayers.artisticName,
     tier: cosplayers.tier,
