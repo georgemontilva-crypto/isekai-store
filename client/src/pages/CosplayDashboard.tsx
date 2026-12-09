@@ -12,6 +12,8 @@ import RecortarImagen from "@/components/RecortarImagen";
 import ActivarNotificaciones from "@/components/admin/ActivarNotificaciones";
 import InicioGuild from "@/components/guild/InicioGuild";
 import BilleteraGuild from "@/components/guild/BilleteraGuild";
+import RetiroGuild from "@/components/guild/RetiroGuild";
+import { SinPerfilGuild, SinSesionGuild } from "@/components/guild/EntradaGuild";
 import DescuentosGuild from "@/components/guild/DescuentosGuild";
 import ActividadesGuild from "@/components/guild/ActividadesGuild";
 import PerfilGuild from "@/components/guild/PerfilGuild";
@@ -51,7 +53,7 @@ const TABS: { id: Tab; label: string; corto: string; icon: React.ElementType; en
 const tabDeAncla = (): Tab => TABS.find(t => `#${t.ancla}` === window.location.hash)?.id ?? "home";
 
 export default function CosplayDashboard() {
-  const { user, isAuthenticated, loading } = useAuth();
+  const { user, isAuthenticated, loading, logout } = useAuth();
   // La sección abierta va en la dirección (#billetera…): así «atrás» vuelve a
   // la sección anterior y un enlace puede abrir una sección concreta
   const [activeTab, setActiveTabEstado] = useState<Tab>(tabDeAncla);
@@ -70,7 +72,6 @@ export default function CosplayDashboard() {
   const entradaFoto = useRef<HTMLInputElement>(null);
   const entradaPortada = useRef<HTMLInputElement>(null);
   const [showWithdraw, setShowWithdraw] = useState(false);
-  const [withdrawForm, setWithdrawForm] = useState({ amount: '', paymentMethod: '', paymentDetails: '' });
   const [profileForm, setProfileForm] = useState({
     artisticName: "", bio: "", photo: "", bannerImage: "",
     instagram: "", tiktok: "", youtube: "", facebook: "", twitter: "",
@@ -90,6 +91,8 @@ export default function CosplayDashboard() {
   });
   const cosplayer = cosplayerQuery.data as any;
   const cpLoading = cosplayerQuery.isLoading;
+  // Sin perfil: con qué correo entró y cómo va su solicitud
+  const solicitudQuery = trpc.cosplay.miSolicitud.useQuery(undefined, { enabled: isAuthenticated && !cpLoading && !cosplayerQuery.data, retry: false });
 
   useEffect(() => {
     if (cosplayer && !profileInit) {
@@ -173,20 +176,9 @@ export default function CosplayDashboard() {
     onSuccess: () => {
       utils.cosplay.getMyProfile.invalidate();
       utils.cosplay.getMyWithdrawals.invalidate();
-      setShowWithdraw(false);
-      setWithdrawForm({ amount: '', paymentMethod: '', paymentDetails: '' });
-      toast.success('Solicitud de retiro enviada');
     },
     onError: (e) => toast.error(e.message),
   });
-
-  const handleWithdraw = () => {
-    const amount = parseFloat(withdrawForm.amount);
-    if (!amount || amount < 20) { toast.error('Monto mínimo: $20 USD'); return; }
-    if (!withdrawForm.paymentMethod) { toast.error('Selecciona un método de pago'); return; }
-    if (!withdrawForm.paymentDetails) { toast.error('Ingresa los datos de pago'); return; }
-    requestWithdrawal.mutate({ amount, paymentMethod: withdrawForm.paymentMethod, paymentDetails: withdrawForm.paymentDetails });
-  };
 
   const toBase64 = (file: File): Promise<string> =>
     new Promise((res, rej) => {
@@ -300,16 +292,7 @@ export default function CosplayDashboard() {
   }
 
   if (!isAuthenticated) {
-    return (
-      <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center p-6">
-        <div className="text-center">
-          <h2 className="text-2xl font-bold text-white mb-3">Inicia sesión para continuar</h2>
-          <button onClick={() => openLoginModal()} className="bg-[#e5007d] text-white px-8 py-3 rounded-full font-bold text-sm hover:bg-[#c4006b] transition-colors">
-            Iniciar sesión
-          </button>
-        </div>
-      </div>
-    );
+    return <SinSesionGuild entrar={() => openLoginModal()} />;
   }
 
   if (!cosplayer) {
@@ -337,20 +320,14 @@ export default function CosplayDashboard() {
     }
 
     return (
-      <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center p-6">
-        <div className="text-center max-w-md">
-          <h2 className="text-2xl font-bold text-white mb-3">No eres cosplayer aún</h2>
-          {/* El Guild es por invitación: el acceso al formulario llega por QR,
-              así que aquí no se ofrece postularse. */}
-          <p className="text-[#888] mb-6">
-            El Isekai Cosplay Guild es por invitación. Si recibiste una,
-            escanea tu código para acceder al formulario.
-          </p>
-          <a href={enLaWeb("/")} className="inline-block bg-[#e5007d] text-white px-8 py-3 rounded-full font-bold text-sm hover:bg-[#c4006b] transition-colors">
-            {APP === "guild" ? "Ir a Isekai World" : "Ir a la tienda"}
-          </a>
-        </div>
-      </div>
+      <SinPerfilGuild
+        correo={solicitudQuery.data?.correo ?? user?.email ?? null}
+        solicitud={(solicitudQuery.data?.solicitud ?? null) as any}
+        cargando={solicitudQuery.isLoading}
+        salir={() => { void logout(); }}
+        irALaWeb={enLaWeb("/")}
+        textoWeb={APP === "guild" ? "Ir a Isekai World" : "Ir a la tienda"}
+      />
     );
   }
 
@@ -512,6 +489,14 @@ export default function CosplayDashboard() {
                   onCanjear={() => setActiveTab('redeem')}
                   onRetirar={() => setShowWithdraw(true)}
                 />
+                <RetiroGuild
+                  abierto={showWithdraw}
+                  alCerrar={() => setShowWithdraw(false)}
+                  saldo={parseFloat(String(cosplayer?.cashBalance ?? '0')) || 0}
+                  minimo={MIN_WITHDRAWAL_USD}
+                  enviando={requestWithdrawal.isPending}
+                  enviar={d => requestWithdrawal.mutateAsync(d)}
+                />
 
                 {/* Referral code */}
                 <div className="bg-[#16191f] border border-white/10 rounded-2xl p-6 mb-8">
@@ -594,70 +579,6 @@ export default function CosplayDashboard() {
                 )}
 
 
-                {/* Withdrawal modal */}
-                {showWithdraw && (
-                  <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
-                    <div className="bg-[#16191f] border border-white/10 rounded-2xl p-6 w-full max-w-md">
-                      <h3 className="text-white font-black text-lg mb-4">Solicitar retiro</h3>
-                      <p className="text-[#888] text-sm mb-4">
-                        Balance disponible: <strong className="text-[#ffd700]">${parseFloat(String(cosplayer?.cashBalance ?? '0')).toFixed(2)} USD</strong>
-                      </p>
-                      <div className="flex flex-col gap-4">
-                        <div>
-                          <label className="text-[#ccc] text-sm mb-1 block">Monto a retirar en USD (mín. $20.00 USD)</label>
-                          <input
-                            type="number"
-                            min={MIN_WITHDRAWAL_USD}
-                            max={parseFloat(String(cosplayer?.cashBalance ?? '0'))}
-                            value={withdrawForm.amount}
-                            onChange={e => setWithdrawForm({ ...withdrawForm, amount: e.target.value })}
-                            className="w-full bg-white/[0.06] border border-white/10 rounded-xl px-4 py-3 text-white text-sm outline-none focus:border-[#e5007d]"
-                            placeholder="20.00"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-[#ccc] text-sm mb-1 block">Método de pago</label>
-                          <select
-                            value={withdrawForm.paymentMethod}
-                            onChange={e => setWithdrawForm({ ...withdrawForm, paymentMethod: e.target.value })}
-                            className="w-full bg-white/[0.06] border border-white/10 rounded-xl px-4 py-3 text-white text-sm outline-none focus:border-[#e5007d]"
-                          >
-                            <option value="">Selecciona método</option>
-                            <option value="binance">Binance Pay</option>
-                            <option value="zelle">Zelle</option>
-                            <option value="pago_movil">Pago Móvil</option>
-                            <option value="paypal">PayPal</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label className="text-[#ccc] text-sm mb-1 block">Datos de pago</label>
-                          <textarea
-                            value={withdrawForm.paymentDetails}
-                            onChange={e => setWithdrawForm({ ...withdrawForm, paymentDetails: e.target.value })}
-                            placeholder="Email de Binance, número de Zelle, etc."
-                            rows={3}
-                            className="w-full bg-white/[0.06] border border-white/10 rounded-xl px-4 py-3 text-white text-sm outline-none focus:border-[#e5007d] resize-none"
-                          />
-                        </div>
-                      </div>
-                      <div className="flex gap-3 mt-6">
-                        <button
-                          onClick={() => setShowWithdraw(false)}
-                          className="flex-1 border border-white/10 text-[#888] py-3 rounded-xl text-sm"
-                        >
-                          Cancelar
-                        </button>
-                        <button
-                          onClick={handleWithdraw}
-                          disabled={requestWithdrawal.isPending}
-                          className="flex-1 bg-[#ffd700] text-black py-3 rounded-xl text-sm font-bold disabled:opacity-50"
-                        >
-                          {requestWithdrawal.isPending ? 'Enviando...' : 'Solicitar retiro'}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
               </div>
             )}
 

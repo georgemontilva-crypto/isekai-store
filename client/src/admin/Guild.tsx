@@ -14,6 +14,8 @@ const NIVEL: Record<Nivel, { texto: string; por: number }> = {
   bronce: { texto: "Bronce", por: 1 }, plata: { texto: "Plata", por: 1.5 }, oro: { texto: "Oro", por: 2 }, diamante: { texto: "Diamante", por: 3 }, platino: { texto: "Platino", por: 5 },
 };
 const nivelDe = (t: string | null | undefined) => NIVEL[(t ?? "bronce") as Nivel] ?? NIVEL.bronce;
+const METODO: Record<string, string> = { pago_movil: "Pago Móvil", zelle: "Zelle", binance: "Binance Pay", paypal: "PayPal" };
+const nombreMetodo = (m: string | null) => (m ? METODO[m] ?? m : null);
 const TIPO: Record<string, string> = { post: "Publicación", reel: "Reel", tiktok: "TikTok", story: "Historia", event: "Evento" };
 const lista = <T,>(v: unknown): T[] => { if (Array.isArray(v)) return v as T[]; if (typeof v === "string") { try { const j = JSON.parse(v); return Array.isArray(j) ? j : []; } catch { return []; } } return []; };
 const enlaceRed = (red: string, v: string) => /^https?:\/\//.test(v) ? v : `https://${red}.com/${red === "tiktok" || red === "youtube" ? "@" : ""}${v.replace(/^@/, "")}`;
@@ -160,14 +162,16 @@ function Retiros({ nombres }: { nombres: Map<number, string> }) {
               <li key={r.id} className={esta ? "is-open" : undefined}>
                 <button type="button" className="ped__fila" aria-expanded={esta} onClick={() => { setAbierto(esta ? null : r.id); setNota(""); }}>
                   <span className="ped__quien"><strong>{nombres.get(r.cosplayerId) ?? `Cosplayer ${r.cosplayerId}`}</strong><span className="rows__side">{dinero(r.amount)}</span></span>
-                  <span className="ped__pie-fila"><small>{r.paymentMethod ?? "Sin método"} · pedido el {fecha(r.createdAt)}</small><span className="ped__insignias"><Badge tone="hot">Por pagar</Badge></span></span>
+                  <span className="ped__pie-fila"><small>{nombreMetodo(r.paymentMethod) ?? "Sin método"} · pedido el {fecha(r.createdAt)}</small><span className="ped__insignias"><Badge tone="hot">Por pagar</Badge></span></span>
                 </button>
                 {esta && (
                   <div className="ped__ficha">
                     <div className="ped__paso">
                       <h3>Paga {dinero(r.amount)}</h3>
-                      <p>Por {r.paymentMethod ?? "un método sin indicar"}, a estos datos:</p>
-                      <p className="cot__enlace gui__datos">{r.paymentDetails || "No dejó datos de pago."}</p>
+                      <p>Por {nombreMetodo(r.paymentMethod) ?? "un método sin indicar"}, a estos datos:</p>
+                      {r.paymentDetails
+                        ? <dl className="ped__datos">{r.paymentDetails.split(" · ").map((linea, i) => { const [k, ...v] = linea.split(": "); return v.length ? <div key={i}><dt>{k}</dt><dd>{v.join(": ")}</dd></div> : <div key={i} className="cot__largo"><dt>Datos</dt><dd>{linea}</dd></div>; })}</dl>
+                        : <p className="cot__enlace gui__datos">No dejó datos de pago.</p>}
                       <label className="field"><span className="field__label">Nota para el cosplayer</span><input value={nota} onChange={e => setNota(e.target.value)} placeholder="Referencia del pago, o por qué se rechaza" maxLength={500} /><span className="field__hint">Se le envía por correo junto con el aviso. Para rechazar, es obligatoria.</span></label>
                       <div className="eq-acciones">
                         <button className="btn btn--small" type="button" disabled={procesar.isPending} onClick={() => procesar.mutate({ withdrawalId: r.id, status: "completed", notes: nota.trim() || undefined })}>Ya le pagué</button>
