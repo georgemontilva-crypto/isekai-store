@@ -4,6 +4,8 @@ import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { descargarCarnet } from "@/lib/carnet";
 import { Panel, Badge, Confirmar, num, dinero, fecha, paraWhatsApp } from "./ui";
+import { ComisionesGuild } from "./Finanzas";
+import { AjustesGuild } from "./Ajustes";
 
 /**
  * Cosplay Guild: el programa de embajadores.
@@ -426,29 +428,22 @@ export function usePendientesGuild(activo: boolean) {
   return { solicitudes: n(sol.data), entregas: n(ent.data), retiros: n(ret.data), total: n(sol.data) + n(ent.data) + n(ret.data) };
 }
 
-export default function Guild() {
-  const pend = usePendientesGuild(true);
-  type Vista = "solicitudes" | "entregas" | "retiros" | "cosplayers" | "misiones";
-  const [elegida, setVista] = useState<Vista | null>(null);
-  // Sin elegir, abre la primera bandeja con algo por decidir
-  const vista: Vista = elegida ?? (pend.solicitudes ? "solicitudes" : pend.entregas ? "entregas" : pend.retiros ? "retiros" : "solicitudes");
-  const cosplayers = trpc.cosplay.getAllCosplayers.useQuery();
+export type VistaGuild = "solicitudes" | "entregas" | "retiros" | "cosplayers" | "misiones" | "comisiones" | "ajustes";
+
+/** Cada parte del Cosplay Guild; la elige el menú del panel del Guild */
+export default function Guild({ vista }: { vista: VistaGuild }) {
+  const cosplayers = trpc.cosplay.getAllCosplayers.useQuery(undefined, { enabled: vista === "cosplayers" || vista === "retiros" });
   const todos = (cosplayers.data ?? []) as unknown as Cosplayer[];
   const nombres = useMemo(() => new Map(todos.map(c => [c.id, c.artisticName])), [todos]);
-  const PESTANAS = [
-    { id: "solicitudes" as const, texto: "Solicitudes", n: pend.solicitudes }, { id: "entregas" as const, texto: "Entregas", n: pend.entregas }, { id: "retiros" as const, texto: "Retiros", n: pend.retiros },
-    { id: "cosplayers" as const, texto: "Cosplayers", n: 0 }, { id: "misiones" as const, texto: "Misiones", n: 0 },
-  ];
   return (
     <>
-      <div className="tabs" role="tablist" aria-label="Cosplay Guild">
-        {PESTANAS.map(p => <button key={p.id} type="button" role="tab" aria-selected={vista === p.id} className={vista === p.id ? "is-active" : undefined} onClick={() => setVista(p.id)}>{p.texto}{p.n ? <span className="tabs__n tabs__n--hot">{p.n}</span> : null}</button>)}
-      </div>
       {vista === "solicitudes" && <Solicitudes />}
       {vista === "entregas" && <Entregas />}
       {vista === "retiros" && <Retiros nombres={nombres} />}
       {vista === "cosplayers" && <Cosplayers todos={todos} cargando={cosplayers.isLoading} />}
       {vista === "misiones" && <Misiones />}
+      {vista === "comisiones" && <ComisionesGuild />}
+      {vista === "ajustes" && <AjustesGuild />}
     </>
   );
 }

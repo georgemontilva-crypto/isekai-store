@@ -12,6 +12,7 @@ import { useLang } from "@/i18n/LangContext";
 import { trpc } from "@/lib/trpc";
 import { useSocket } from "@/hooks/useSocket";
 import { useApps } from "@/lib/appsAparte";
+import { esGestor } from "@/admin/permisos";
 
 const collectionImgs = [
   "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=400&q=80",
@@ -422,7 +423,7 @@ export default function Navbar() {
               {lang === "es" ? "EN" : "ES"}
             </button>
 
-            {isAuthenticated && user?.role === "admin" && !apps.admin && !apps.cargando && (
+            {isAuthenticated && esGestor(user as any) && !apps.admin && !apps.cargando && (
               <Link href="/admin" className="iw-icon-btn" aria-label="Panel Admin">
                 <LayoutDashboard size={17} strokeWidth={1.8} />
               </Link>

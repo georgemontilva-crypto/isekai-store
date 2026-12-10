@@ -4,7 +4,7 @@ import { trpc } from "@/lib/trpc";
 import { Panel, dinero } from "./ui";
 
 /**
- * Ajustes → Pagos y finanzas: cuánto dinero entró y cuánto falta por cobrar.
+ * Tienda → Finanzas: cuánto dinero entró y cuánto falta por cobrar.
  * Verificar comprobantes y abonos se hace en Pedidos → «Por atender»: aquí
  * solo se mira el dinero, mes a mes, y se descarga para la contabilidad.
  */
@@ -57,16 +57,12 @@ export function Finanzas({ verPedidos }: { verPedidos: () => void }) {
   const utils = trpc.useUtils();
   const resumen = trpc.finance.summary.useQuery(undefined, { refetchOnMount: "always", refetchInterval: 60_000 });
   const meses = trpc.finance.porMes.useQuery({ meses: 12 }, { refetchOnMount: "always", refetchInterval: 60_000 });
-  const comisiones = trpc.comisiones.revisar.useQuery(undefined, { refetchOnMount: "always", refetchInterval: 60_000 });
-  const pagar = trpc.comisiones.pagar.useMutation({
-    onSuccess: (r: any) => { void utils.comisiones.revisar.invalidate(); void utils.cosplay.invalidate(); toast.success(r.pagadas === 1 ? "1 comisión acreditada" : `${r.pagadas} comisiones acreditadas a los cosplayers`); },
-    onError: e => toast.error(e.message),
-  });
+  const top = trpc.admin.metrics.useQuery();
   const [abierto, setAbierto] = useState<Mes | null>(null);
   const r = resumen.data;
   const lista = (meses.data ?? []) as Mes[];
   const max = Math.max(1, ...lista.map(m => m.ingresos));
-  const pend = (comisiones.data?.pendientes ?? []) as { orderNumber: string; cliente: string; comision: number }[];
+  const masVendidos = ((top.data?.topProducts ?? []) as { productName: string; totalSold: number }[]).slice(0, 5);
 
   return (
     <>
@@ -81,19 +77,6 @@ export function Finanzas({ verPedidos }: { verPedidos: () => void }) {
         )}
       </Panel>
 
-      {pend.length > 0 && (
-        <Panel title={`Comisiones de referido sin acreditar (${pend.length})`} lead={`Pedidos aprobados con código de un cosplayer cuya comisión no se le sumó al saldo. En total ${dinero(comisiones.data?.total)}.`}>
-          <ul className="rows">
-            {pend.slice(0, 8).map(c => (
-              <li key={c.orderNumber} className="fin-mov"><span className="rows__main"><strong>{c.orderNumber}</strong><small>{c.cliente}</small></span><strong className="fin-mov__monto">{dinero(c.comision)}</strong></li>
-            ))}
-          </ul>
-          {pend.length > 8 && <p className="pa-tenue">Y {pend.length - 8} más.</p>}
-          <button type="button" className="btn" disabled={pagar.isPending} onClick={() => { if (window.confirm(`¿Acreditar ${pend.length} comisiones por ${dinero(comisiones.data?.total)} a los cosplayers?`)) pagar.mutate(); }}>
-            {pagar.isPending ? "Acreditando…" : "Acreditar las comisiones"}
-          </button>
-        </Panel>
-      )}
 
       <Panel title="Ventas por mes" lead="Los últimos 12 meses, sin kits de cosplayer ni cancelados. Toca un mes para ver sus movimientos.">
         {meses.isLoading ? <p className="empty">Cargando…</p> : lista.length === 0 ? <p className="empty">Todavía no hay ventas.</p> : (
@@ -113,8 +96,39 @@ export function Finanzas({ verPedidos }: { verPedidos: () => void }) {
           </ul>
         )}
       </Panel>
+      {masVendidos.length > 0 && (
+        <Panel title="Lo más vendido" lead="Los productos con más unidades vendidas.">
+          <ol className="pa-top">{masVendidos.map(p => <li key={p.productName}><span>{p.productName}</span><strong>{Number(p.totalSold)}</strong></li>)}</ol>
+        </Panel>
+      )}
       {abierto && <DetalleMes key={abierto.mes} mes={abierto.mes} etiqueta={abierto.etiqueta} alCerrar={() => setAbierto(null)} />}
     </>
   );
 }
 
+
+/** Comisiones de referido sin acreditar: del Guild, aunque salgan de ventas de la tienda */
+export function ComisionesGuild() {
+  const utils = trpc.useUtils();
+  const comisiones = trpc.comisiones.revisar.useQuery(undefined, { refetchOnMount: "always", refetchInterval: 60_000 });
+  const pagar = trpc.comisiones.pagar.useMutation({
+    onSuccess: (r: any) => { void utils.comisiones.revisar.invalidate(); void utils.cosplay.invalidate(); toast.success(r.pagadas === 1 ? "1 comisión acreditada" : `${r.pagadas} comisiones acreditadas a los cosplayers`); },
+    onError: e => toast.error(e.message),
+  });
+  const pend = (comisiones.data?.pendientes ?? []) as { orderNumber: string; cliente: string; comision: number }[];
+  if (comisiones.isLoading) return <Panel title="Comisiones"><p className="empty">Cargando…</p></Panel>;
+  if (pend.length === 0) return <Panel title="Comisiones" lead="Las comisiones de referido se acreditan solas cuando un pedido con código de cosplayer queda pagado."><p className="empty">Todas las comisiones están acreditadas.</p></Panel>;
+  return (
+        <Panel title={`Comisiones de referido sin acreditar (${pend.length})`} lead={`Pedidos aprobados con código de un cosplayer cuya comisión no se le sumó al saldo. En total ${dinero(comisiones.data?.total)}.`}>
+          <ul className="rows">
+            {pend.slice(0, 8).map(c => (
+              <li key={c.orderNumber} className="fin-mov"><span className="rows__main"><strong>{c.orderNumber}</strong><small>{c.cliente}</small></span><strong className="fin-mov__monto">{dinero(c.comision)}</strong></li>
+            ))}
+          </ul>
+          {pend.length > 8 && <p className="pa-tenue">Y {pend.length - 8} más.</p>}
+          <button type="button" className="btn" disabled={pagar.isPending} onClick={() => { if (window.confirm(`¿Acreditar ${pend.length} comisiones por ${dinero(comisiones.data?.total)} a los cosplayers?`)) pagar.mutate(); }}>
+            {pagar.isPending ? "Acreditando…" : "Acreditar las comisiones"}
+          </button>
+        </Panel>
+  );
+}

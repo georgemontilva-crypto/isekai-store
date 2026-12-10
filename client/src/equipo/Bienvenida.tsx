@@ -7,6 +7,7 @@ import LetreroNeon from "./LetreroNeon";
 import "@fontsource-variable/saira/wdth.css";
 import "@/styles/equipo.css";
 import "@/styles/bienvenida.css";
+import { esGestor } from "@/admin/permisos";
 
 /**
  * La puerta de las apps del Equipo y de Admin.
@@ -330,13 +331,13 @@ export default function PuertaApp({ app, children }: { app: App; children: React
 
   if (!isAuthenticated) return <Marco app={app}><Entrar app={app} alEntrar={refrescar} /></Marco>;
 
-  // La app de Admin es solo para administradores
-  if (app === "admin" && user?.role !== "admin") {
+  // La app de Admin es para administradores y gestores de alguna app
+  if (app === "admin" && !esGestor(user as any)) {
     return (
       <Marco app={app}>
         <div className="form">
           <h2>Sin acceso</h2>
-          <p className="bv__texto">Entraste como <strong>{user?.email}</strong>, que no es una cuenta de administrador.</p>
+          <p className="bv__texto">Entraste como <strong>{user?.email}</strong>, que no tiene acceso al panel de administración.</p>
           <button className="btn btn--wide" type="button" onClick={() => logout()}>Salir y usar otro correo</button>
         </div>
       </Marco>

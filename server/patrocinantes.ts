@@ -1,6 +1,6 @@
-import { asc, eq, inArray, sql } from "drizzle-orm";
-import { getDb } from "./db";
-import { patrocinantes } from "../drizzle/schema";
+import { asc, eq, inArray, like, or, sql } from "drizzle-orm";
+import { getDb, upsertSetting } from "./db";
+import { patrocinantes, siteSettings } from "../drizzle/schema";
 
 /**
  * Patrocinantes del Isekai World Fest: banners que rotan en un carrusel
@@ -16,6 +16,7 @@ const COLUMNAS_PERFIL: [string, string][] = [
   ["beneficio", "varchar(200) NULL"], ["ubicacion", "varchar(120) NULL"],
   ["instagram", "varchar(300) NULL"], ["tiktok", "varchar(300) NULL"], ["facebook", "varchar(300) NULL"],
   ["youtube", "varchar(300) NULL"], ["x", "varchar(300) NULL"], ["whatsapp", "varchar(300) NULL"],
+  ["enTienda", "tinyint(1) NOT NULL DEFAULT 0"],
 ];
 export async function asegurarColumnasPatrocinantes() {
   const db = await getDb();
@@ -30,9 +31,51 @@ export async function asegurarColumnasPatrocinantes() {
         console.log(`[Patrocinantes] columna creada: ${c}`);
       }
     }
+    await importarAliadosTienda();
   } catch (e) {
     console.error("[Patrocinantes] No se pudieron preparar las columnas del perfil:", e);
   }
+}
+
+/**
+ * Los aliados de la tienda eran una lista aparte (ajustes aliado_N_*). Ahora
+ * son patrocinantes con «Mostrar en la tienda»: se pasan una sola vez. Los
+ * que no estaban en el Fest entran ocultos en el Fest.
+ */
+export async function importarAliadosTienda() {
+  const db = await getDb();
+  if (!db) return;
+  const filas = await db.select({ k: siteSettings.key, v: siteSettings.value }).from(siteSettings).where(or(like(siteSettings.key, "aliado\\_%"), eq(siteSettings.key, "aliados_migrados")));
+  const a = new Map((filas ?? []).map(f => [f.k, (f.v ?? "").trim()]));
+  if (a.get("aliados_migrados") === "true") return;
+  const existentes = await db.select({ id: patrocinantes.id, nombre: patrocinantes.nombre }).from(patrocinantes);
+  let pasados = 0;
+  for (let n = 1; n <= 8; n++) {
+    const logo = a.get(`aliado_${n}_logo`);
+    if (!logo || !/^https:\/\//i.test(logo)) continue;
+    const nombre = (a.get(`aliado_${n}_nombre`) || `Aliado ${n}`).slice(0, 120);
+    const url = a.get(`aliado_${n}_url`) ?? "";
+    const igual = existentes.find(e => e.nombre.trim().toLowerCase() === nombre.toLowerCase());
+    if (igual) await db.update(patrocinantes).set({ enTienda: true } as any).where(eq(patrocinantes.id, igual.id));
+    else {
+      const [{ max }] = await db.select({ max: sql<number>`COALESCE(MAX(${patrocinantes.orden}), 0)` }).from(patrocinantes);
+      await db.insert(patrocinantes).values({ nombre, imagenUrl: logo, logoUrl: logo, enlace: /^https:\/\//i.test(url) ? url.slice(0, 500) : null, activo: false, enTienda: true, orden: Number(max) + 1 } as any);
+    }
+    pasados++;
+  }
+  await upsertSetting("aliados_migrados", "true");
+  if (pasados) console.log(`[Patrocinantes] ${pasados} aliados de la tienda pasados a patrocinantes`);
+}
+
+/** El carrusel de aliados de la tienda */
+export async function aliadosTienda() {
+  try {
+    const db = await getDb();
+    if (!db) return [];
+    const lista = await db.select({ id: patrocinantes.id, nombre: patrocinantes.nombre, logoUrl: patrocinantes.logoUrl, imagenUrl: patrocinantes.imagenUrl, enlace: patrocinantes.enlace, instagram: patrocinantes.instagram })
+      .from(patrocinantes).where(eq(patrocinantes.enTienda, true)).orderBy(asc(patrocinantes.orden));
+    return lista.map(p => ({ id: p.id, nombre: p.nombre, logo: p.logoUrl || p.imagenUrl, enlace: p.enlace || p.instagram || null }));
+  } catch { return []; }
 }
 
 /** Redes: se aceptan @usuario, usuario o el enlace, y se guardan como enlace completo */
@@ -92,7 +135,7 @@ export async function listarTodos() {
 }
 
 export type DatosPatrocinante = {
-  id?: number; nombre: string; imagenUrl: string; enlace?: string | null; activo?: boolean;
+  id?: number; nombre: string; imagenUrl: string; enlace?: string | null; activo?: boolean; enTienda?: boolean;
   logoUrl?: string | null; descripcion?: string | null; categoria?: string | null; beneficio?: string | null; ubicacion?: string | null;
   instagram?: string | null; tiktok?: string | null; facebook?: string | null; youtube?: string | null; x?: string | null; whatsapp?: string | null;
   /** Con este correo entra la marca a su portal */
@@ -108,6 +151,7 @@ export async function guardar(d: DatosPatrocinante) {
   if (!db) throw new Error("Base de datos no disponible");
   const valores: Record<string, unknown> = { nombre: d.nombre, imagenUrl: d.imagenUrl, enlace: d.enlace || null, activo: d.activo ?? true };
   const texto = (v: string | null | undefined) => (v ?? "").trim() || null;
+  if (d.enTienda !== undefined) valores.enTienda = d.enTienda;
   if (d.logoUrl !== undefined) valores.logoUrl = texto(d.logoUrl);
   if (d.descripcion !== undefined) valores.descripcion = texto(d.descripcion);
   if (d.categoria !== undefined) valores.categoria = texto(d.categoria);

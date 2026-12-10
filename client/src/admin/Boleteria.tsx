@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
+import TarjetaDemoLevelPass from "@/components/admin/TarjetaDemoLevelPass";
 import { urlPublica } from "@/const";
 import { useStandsSocket } from "@/hooks/useStandsSocket";
 import { Panel, Badge, Confirmar, num, dinero, fecha, paraWhatsApp } from "./ui";
@@ -547,7 +548,7 @@ function LevelPass({ evento }: { evento: Evento }) {
               <span className="tie__acciones"><span className="rows__side">+{x.xp} EXP</span><Confirmar texto="Eliminar" pregunta={`¿Eliminar «${x.name}»?`} si="Sí, eliminar" disabled={borrar.isPending} onSi={() => borrar.mutate({ id: x.id })} /></span></li>))}</ul>
         )}
       </Panel>
-      <Panel title="Entorno de prueba" lead="Para ensayar sin tocar los boletos reales: crea un evento con fechas de hoy, cinco actividades y boletos listos (IW-TEST01 a 03 vendidos; IW-LIBRE1 y 2 sin vender).">
+      <Panel title="Ensayos y demo" lead="Para ensayar sin tocar los boletos reales: crea un evento con fechas de hoy, cinco actividades y boletos listos (IW-TEST01 a 03 vendidos; IW-LIBRE1 y 2 sin vender). Abajo, la demo del Level Pass para presentaciones.">
         <div className="eq-acciones">
           <button className="btn btn--ghost btn--small" type="button" disabled={crearPrueba.isPending} onClick={() => crearPrueba.mutate()}>{crearPrueba.isPending ? "Creando…" : "Crear entorno de prueba"}</button>
           <Confirmar texto="Borrar los datos de prueba" pregunta="¿Borrar participantes y EXP de prueba? Los boletos reales no se tocan." si="Sí, borrar" disabled={borrarPrueba.isPending} onSi={() => borrarPrueba.mutate()} />
@@ -556,6 +557,7 @@ function LevelPass({ evento }: { evento: Evento }) {
           <label className="field"><span className="field__label">Dar EXP a un boleto de prueba</span><input value={codigo} onChange={e => setCodigo(e.target.value.toUpperCase())} placeholder="IW-TEST01" maxLength={64} /></label>
           <span className="tie__acciones">{[40, 80, 200].map(x => <button key={x} type="button" className="pa-accion" disabled={codigo.trim().length < 3 || darXp.isPending} onClick={() => darXp.mutate({ codigo: codigo.trim(), xp: x })}>+{x} EXP</button>)}</span>
         </form>
+        <div className="pa-viejo lp__demo"><TarjetaDemoLevelPass /></div>
       </Panel>
     </>
   );

@@ -19,6 +19,8 @@ export const users = mysqlTable("users", {
   email: varchar("email", { length: 320 }),
   loginMethod: varchar("loginMethod", { length: 64 }),
   role: mysqlEnum("role", ["user", "admin", "store", "gate", "staff"]).default("user").notNull(),
+  /** Gestor del panel: apps que puede administrar sin ser administrador («tienda,fest»). Vacío: ninguna */
+  adminApps: varchar("adminApps", { length: 100 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
   lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),
@@ -923,7 +925,10 @@ export const patrocinantes = mysqlTable("patrocinantes", {
   /** A dónde lleva el banner al tocarlo (opcional) */
   enlace: varchar("enlace", { length: 500 }),
   orden: int("orden").default(0).notNull(),
+  /** Se muestra en el Fest (Level Pass y portada del Fest) */
   activo: boolean("activo").default(true).notNull(),
+  /** Se muestra en el carrusel de aliados de la tienda */
+  enTienda: boolean("enTienda").default(false).notNull(),
   /** Perfil de la marca en el Level Pass (todo opcional) */
   logoUrl: varchar("logoUrl", { length: 500 }),
   descripcion: text("descripcion"),
