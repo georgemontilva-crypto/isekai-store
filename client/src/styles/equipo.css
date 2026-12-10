@@ -29,12 +29,14 @@
   -webkit-font-smoothing: antialiased;
 }
 .eq *, .eq *::before, .eq *::after { box-sizing: border-box; }
-.eq h1, .eq h2, .eq h3, .eq p, .eq ul, .eq ol { margin: 0; }
-.eq ul, .eq ol { padding: 0; list-style: none; }
-.eq h1, .eq h2, .eq h3 { font-family: var(--font); font-stretch: 62.5%; font-weight: 800; line-height: 0.98; text-transform: uppercase; letter-spacing: 0; color: var(--bone) !important; }
+.eq :is(h1, h2, h3, p, ul, ol):where(:not(.pa-viejo *)) { margin: 0; }
+.eq :is(ul, ol):where(:not(.pa-viejo *)) { padding: 0; list-style: none; }
+.eq :is(h1, h2, h3):where(:not(.pa-viejo *)) { font-family: var(--font); font-stretch: 62.5%; font-weight: 800; line-height: 0.98; text-transform: uppercase; letter-spacing: 0; color: var(--bone) !important; }
 .eq button, .eq a, .eq label { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
-.eq button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
-.eq a { color: inherit; }
+/* Las tarjetas traídas del panel anterior (.pa-viejo) conservan sus estilos */
+.eq button:where(:not(.pa-viejo *)) { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+.eq .pa-viejo button { cursor: pointer; }
+.eq a:where(:not(.pa-viejo *)) { color: inherit; }
 .eq :focus-visible { outline: 2px solid var(--mg-hot); outline-offset: 3px; }
 
 /* ── Barra de arriba ── */

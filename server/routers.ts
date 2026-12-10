@@ -3831,7 +3831,8 @@ export const appRouter = router({
 
     create: adminProcedure
       .input(z.object({
-        amount: z.number().min(0.01),
+        // De monto fijo: el monto. De porcentaje: el porcentaje (el monto va en 0)
+        amount: z.number().min(0),
         discountType: z.enum(['fixed', 'percent']).default('fixed'),
         discountPercent: z.number().min(0).max(100).optional(),
         maxUses: z.number().min(1).default(1),
@@ -3841,7 +3842,7 @@ export const appRouter = router({
         oncePerUser: z.boolean().default(false),
         notes: z.string().optional(),
         quantity: z.number().min(1).max(500).default(1),
-      }))
+      }).refine(d => d.discountType === 'percent' ? (d.discountPercent ?? 0) > 0 : d.amount >= 0.01, { message: 'Indica el monto (fijo) o el porcentaje de la tarjeta' }))
       .mutation(async ({ input }) => {
         const codes: string[] = [];
         for (let i = 0; i < input.quantity; i++) {

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Plus, Download, Copy, Trash2, Gift, Loader2 } from 'lucide-react';
+import { Plus, Download, Copy, Trash2, Gift, Loader2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { trpc } from '@/lib/trpc';
 import { useAuth } from '@/_core/hooks/useAuth';
@@ -29,16 +29,21 @@ export default function GiftCardsSection() {
     maxUses: 1,
     expiresInDays: 90,
     quantity: 1,
+    minOrderAmount: '',
+    onlyNewUsers: false,
+    oncePerUser: false,
+    notes: '',
   });
 
   const crear = trpc.giftCards.create.useMutation({
     onSuccess: () => {
       utils.giftCards.list.invalidate();
       setAbierto(false);
-      setForm({ amount: '', discountType: 'fixed', discountPercent: '', maxUses: 1, expiresInDays: 90, quantity: 1 });
+      setForm({ amount: '', discountType: 'fixed', discountPercent: '', maxUses: 1, expiresInDays: 90, quantity: 1, minOrderAmount: '', onlyNewUsers: false, oncePerUser: false, notes: '' });
       toast.success('Tarjeta creada');
     },
-    onError: (e) => toast.error(e.message),
+    // Los errores de validación llegan como JSON: se muestra el motivo en texto
+    onError: (e) => { let m = e.message; try { m = JSON.parse(m)[0]?.message ?? m; } catch { /* texto normal */ } toast.error(m); },
   });
 
   const borrar = trpc.giftCards.delete.useMutation({
@@ -77,7 +82,7 @@ export default function GiftCardsSection() {
         className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#e5007d] text-sm font-bold text-white transition-transform active:scale-[0.98]"
         style={{ minHeight: 52, WebkitTapHighlightColor: 'transparent' }}
       >
-        <Plus size={16} /> {abierto ? 'Cerrar' : 'Nueva tarjeta'}
+        {abierto ? <><X size={16} /> Cerrar</> : <><Plus size={16} /> Nueva tarjeta</>}
       </button>
 
       {abierto && (
@@ -102,10 +107,10 @@ export default function GiftCardsSection() {
 
           {esPorcentaje ? (
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[var(--iw-text-muted)]">
+              <label htmlFor="gc-porcentaje" className="mb-1 block text-xs font-semibold text-[var(--iw-text-muted)]">
                 Porcentaje de descuento
               </label>
-              <input
+              <input id="gc-porcentaje"
                 inputMode="decimal"
                 value={form.discountPercent}
                 onChange={e => setForm(f => ({ ...f, discountPercent: e.target.value.replace(/[^0-9.]/g, '') }))}
@@ -116,10 +121,10 @@ export default function GiftCardsSection() {
             </div>
           ) : (
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[var(--iw-text-muted)]">
+              <label htmlFor="gc-monto" className="mb-1 block text-xs font-semibold text-[var(--iw-text-muted)]">
                 Monto en dólares
               </label>
-              <input
+              <input id="gc-monto"
                 inputMode="decimal"
                 value={form.amount}
                 onChange={e => setForm(f => ({ ...f, amount: e.target.value.replace(/[^0-9.]/g, '') }))}
@@ -132,8 +137,8 @@ export default function GiftCardsSection() {
 
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[var(--iw-text-muted)]">Usos</label>
-              <input
+              <label htmlFor="gc-usos" className="mb-1 block text-xs font-semibold text-[var(--iw-text-muted)]">Usos</label>
+              <input id="gc-usos"
                 type="number" inputMode="numeric" min={1}
                 value={form.maxUses}
                 onChange={e => setForm(f => ({ ...f, maxUses: parseInt(e.target.value) || 1 }))}
@@ -141,8 +146,8 @@ export default function GiftCardsSection() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[var(--iw-text-muted)]">Vence (días)</label>
-              <input
+              <label htmlFor="gc-vence" className="mb-1 block text-xs font-semibold text-[var(--iw-text-muted)]">Vence (días)</label>
+              <input id="gc-vence"
                 type="number" inputMode="numeric" min={1}
                 value={form.expiresInDays}
                 onChange={e => setForm(f => ({ ...f, expiresInDays: parseInt(e.target.value) || 90 }))}
@@ -152,10 +157,10 @@ export default function GiftCardsSection() {
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[var(--iw-text-muted)]">
+            <label htmlFor="gc-cantidad" className="mb-1 block text-xs font-semibold text-[var(--iw-text-muted)]">
               Cuántas tarjetas crear
             </label>
-            <input
+            <input id="gc-cantidad"
               type="number" inputMode="numeric" min={1} max={50}
               value={form.quantity}
               onChange={e => setForm(f => ({ ...f, quantity: Math.min(50, Math.max(1, parseInt(e.target.value) || 1)) }))}
@@ -163,15 +168,41 @@ export default function GiftCardsSection() {
             />
           </div>
 
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label htmlFor="gc-minimo" className="mb-1 block text-xs font-semibold text-[var(--iw-text-muted)]">Compra mínima ($)</label>
+              <input id="gc-minimo" inputMode="decimal" value={form.minOrderAmount} placeholder="0"
+                onChange={e => setForm(f => ({ ...f, minOrderAmount: e.target.value.replace(/[^0-9.]/g, '') }))} className={campo} style={alto} />
+            </div>
+            <div>
+              <label htmlFor="gc-nota" className="mb-1 block text-xs font-semibold text-[var(--iw-text-muted)]">Nota interna</label>
+              <input id="gc-nota" value={form.notes} maxLength={200} placeholder="Ej: compensación pedido IW-123"
+                onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} className={campo} style={alto} />
+            </div>
+          </div>
+          <label className="flex items-center gap-2 text-sm text-[var(--iw-text)]">
+            <input type="checkbox" checked={form.onlyNewUsers} onChange={e => setForm(f => ({ ...f, onlyNewUsers: e.target.checked }))} className="h-4 w-4 accent-[#e5007d]" />
+            Solo para clientes que nunca han comprado
+          </label>
+          <label className="flex items-center gap-2 text-sm text-[var(--iw-text)]">
+            <input type="checkbox" checked={form.oncePerUser} onChange={e => setForm(f => ({ ...f, oncePerUser: e.target.checked }))} className="h-4 w-4 accent-[#e5007d]" />
+            Cada cliente puede usarla una sola vez
+          </label>
+
           <button
             onClick={() => crear.mutate({
-              amount: esPorcentaje ? '0' : form.amount,
+              // Números de verdad: antes se mandaban como texto y el servidor rechazaba la tarjeta
+              amount: esPorcentaje ? 0 : parseFloat(form.amount) || 0,
               discountType: form.discountType,
-              discountPercent: esPorcentaje ? form.discountPercent : undefined,
+              discountPercent: esPorcentaje ? parseFloat(form.discountPercent) || 0 : undefined,
               maxUses: form.maxUses,
+              minOrderAmount: parseFloat(form.minOrderAmount) || 0,
               expiresAt: new Date(Date.now() + form.expiresInDays * 86400000).toISOString(),
+              onlyNewUsers: form.onlyNewUsers,
+              oncePerUser: form.oncePerUser,
+              notes: form.notes.trim() || undefined,
               quantity: form.quantity,
-            } as any)}
+            })}
             disabled={!valido || crear.isPending}
             className="w-full rounded-xl bg-[#e5007d] text-sm font-bold text-white disabled:bg-[var(--iw-border)] disabled:text-[var(--iw-text-muted)]"
             style={{ minHeight: 52 }}

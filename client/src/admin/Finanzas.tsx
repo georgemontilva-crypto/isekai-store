@@ -1,0 +1,120 @@
+import { useState } from "react";
+import { toast } from "sonner";
+import { trpc } from "@/lib/trpc";
+import { Panel, dinero } from "./ui";
+
+/**
+ * Ajustes → Pagos y finanzas: cuánto dinero entró y cuánto falta por cobrar.
+ * Verificar comprobantes y abonos se hace en Pedidos → «Por atender»: aquí
+ * solo se mira el dinero, mes a mes, y se descarga para la contabilidad.
+ */
+
+type Mes = { mes: string; etiqueta: string; pedidos: number; ingresos: number; pendiente: number; kits: number; cancelados: number; promedio: number };
+type Movimiento = { fecha: string | Date; concepto: string; referencia: string; cliente: string; metodo: string; importe: number; tipo: string };
+
+const METODO: Record<string, string> = { pago_movil: "Pago Móvil", zelle: "Zelle", binance: "Binance", paypal: "PayPal", efectivo: "Efectivo", transferencia: "Transferencia", tarjeta: "Tarjeta", cashea: "Cashea" };
+const metodo = (m: string) => METODO[m] ?? m;
+
+/** CSV para la contabilidad (se abre en Excel con acentos bien) */
+function descargarCsv(nombre: string, filas: Movimiento[]) {
+  const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const cuerpo = filas.map(m => [new Date(m.fecha).toLocaleDateString("es-VE"), m.concepto, m.referencia, m.cliente, metodo(m.metodo), m.importe.toFixed(2)].map(esc).join(","));
+  const csv = "﻿" + ["fecha,concepto,referencia,cliente,metodo,importe_usd", ...cuerpo].join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  a.download = nombre;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+function DetalleMes({ mes, etiqueta, alCerrar }: { mes: string; etiqueta: string; alCerrar: () => void }) {
+  const q = trpc.finance.movimientosMes.useQuery({ mes });
+  const lista = ((q.data?.movimientos ?? []) as Movimiento[]);
+  return (
+    <Panel title={`Movimientos de ${etiqueta}`} lead="Cada venta pagada y cada abono verificado, con su fecha." action={<button type="button" className="pa-accion" onClick={alCerrar}>Cerrar</button>}>
+      {q.isLoading ? <p className="empty">Cargando…</p> : lista.length === 0 ? <p className="empty">No entró dinero este mes.</p> : (
+        <>
+          <dl className="stats stats--wide">
+            <div><dt>Entró</dt><dd>{dinero(q.data?.total)}</dd></div>
+            <div><dt>Movimientos</dt><dd>{q.data?.cantidad}</dd></div>
+          </dl>
+          <button type="button" className="btn btn--ghost btn--small" onClick={() => descargarCsv(`movimientos-${mes}.csv`, lista)}>Descargar CSV</button>
+          <ul className="rows fin-movs">
+            {lista.map((m, i) => (
+              <li key={`${m.referencia}-${i}`} className="fin-mov">
+                <span className="rows__main"><strong>{m.cliente || "—"}</strong><small>{new Date(m.fecha).toLocaleDateString("es-VE", { day: "numeric", month: "short" })} · {m.concepto} · {metodo(m.metodo)}{m.referencia ? ` · ${m.referencia}` : ""}</small></span>
+                <strong className="fin-mov__monto">{dinero(m.importe)}</strong>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Panel>
+  );
+}
+
+export function Finanzas({ verPedidos }: { verPedidos: () => void }) {
+  const utils = trpc.useUtils();
+  const resumen = trpc.finance.summary.useQuery();
+  const meses = trpc.finance.porMes.useQuery({ meses: 12 });
+  const comisiones = trpc.comisiones.revisar.useQuery();
+  const pagar = trpc.comisiones.pagar.useMutation({
+    onSuccess: (r: any) => { void utils.comisiones.revisar.invalidate(); void utils.cosplay.invalidate(); toast.success(r.pagadas === 1 ? "1 comisión acreditada" : `${r.pagadas} comisiones acreditadas a los cosplayers`); },
+    onError: e => toast.error(e.message),
+  });
+  const [abierto, setAbierto] = useState<Mes | null>(null);
+  const r = resumen.data;
+  const lista = (meses.data ?? []) as Mes[];
+  const max = Math.max(1, ...lista.map(m => m.ingresos));
+  const pend = (comisiones.data?.pendientes ?? []) as { orderNumber: string; cliente: string; comision: number }[];
+
+  return (
+    <>
+      <Panel title="Pagos y finanzas" lead="El dinero de la tienda: lo cobrado y lo que falta. Un pago cuenta como cobrado cuando lo apruebas en Pedidos.">
+        {resumen.isLoading ? <p className="empty">Cargando…</p> : (
+          <dl className="stats stats--wide fin-resumen">
+            <div><dt>Cobrado</dt><dd className="fin-verde">{dinero(r?.cobrado)}</dd><small>Pagos confirmados, abonos incluidos</small></div>
+            <div><dt>Por verificar</dt><dd className="fin-oro">{dinero(r?.porVerificar)}</dd><small>{r?.cantidadPorVerificar ?? 0} con comprobante · <button type="button" className="pa-accion" onClick={verPedidos}>Revisar en Pedidos</button></small></div>
+            <div><dt>Por cobrar</dt><dd>{dinero(r?.pendiente)}</dd><small>Pedidos sin pagar y saldos de abonos</small></div>
+            <div><dt>En abonos parciales</dt><dd>{dinero(r?.parcial)}</dd><small>Ya incluido en cobrado</small></div>
+          </dl>
+        )}
+      </Panel>
+
+      {pend.length > 0 && (
+        <Panel title={`Comisiones de referido sin acreditar (${pend.length})`} lead={`Pedidos aprobados con código de un cosplayer cuya comisión no se le sumó al saldo. En total ${dinero(comisiones.data?.total)}.`}>
+          <ul className="rows">
+            {pend.slice(0, 8).map(c => (
+              <li key={c.orderNumber} className="fin-mov"><span className="rows__main"><strong>{c.orderNumber}</strong><small>{c.cliente}</small></span><strong className="fin-mov__monto">{dinero(c.comision)}</strong></li>
+            ))}
+          </ul>
+          {pend.length > 8 && <p className="pa-tenue">Y {pend.length - 8} más.</p>}
+          <button type="button" className="btn" disabled={pagar.isPending} onClick={() => { if (window.confirm(`¿Acreditar ${pend.length} comisiones por ${dinero(comisiones.data?.total)} a los cosplayers?`)) pagar.mutate(); }}>
+            {pagar.isPending ? "Acreditando…" : "Acreditar las comisiones"}
+          </button>
+        </Panel>
+      )}
+
+      <Panel title="Ventas por mes" lead="Los últimos 12 meses, sin kits de cosplayer ni cancelados. Toca un mes para ver sus movimientos.">
+        {meses.isLoading ? <p className="empty">Cargando…</p> : lista.length === 0 ? <p className="empty">Todavía no hay ventas.</p> : (
+          <ul className="rows fin-meses">
+            {lista.map(m => (
+              <li key={m.mes}>
+                <button type="button" className="rows__open" aria-expanded={abierto?.mes === m.mes} onClick={() => setAbierto(abierto?.mes === m.mes ? null : m)}>
+                  <span className="rows__main">
+                    <strong className="fin-mes">{m.etiqueta}</strong>
+                    <small>{m.pedidos} {m.pedidos === 1 ? "pedido" : "pedidos"}{m.pendiente > 0 ? ` · ${dinero(m.pendiente)} por cobrar` : ""}{m.kits ? ` · ${m.kits} kits` : ""}</small>
+                    <span className="fin-barra" aria-hidden><span style={{ width: `${Math.max(2, (m.ingresos / max) * 100)}%` }} /></span>
+                  </span>
+                  <strong className="fin-mov__monto">{dinero(m.ingresos)}</strong>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+      {abierto && <DetalleMes key={abierto.mes} mes={abierto.mes} etiqueta={abierto.etiqueta} alCerrar={() => setAbierto(null)} />}
+    </>
+  );
+}
+
