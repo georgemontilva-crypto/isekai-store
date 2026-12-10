@@ -89,7 +89,7 @@ import {
   evaluateCosplaySubmission, getAllCosplaySubmissions, addEvidenceToSubmission, getAdminUsers,
   getCosplayerByReferralCode, creditCashToReferrer, getCashWithdrawals, revisarComisiones, historialDeCodigo, marcarPedidoPagado,
   checkReferralEligibility, isCosplayerEmail, getMyActivityProgress,
-  processWithdrawal, getUserById, requestCashWithdrawal, miSolicitudCosplay, deductCosplayerCash, getCashWithdrawalsOfCosplayer,
+  processWithdrawal, getUserById, requestCashWithdrawal, miSolicitudCosplay, getCashWithdrawalsOfCosplayer,
   deleteCosplayer, resumenAntesDeEliminar, grantTicketsManually, findUserByEmail, getDb,
   getBlogPosts, getBlogPostBySlug, createBlogPost, updateBlogPost, deleteBlogPost,
   incrementBlogViews, getBlogCategories, createBlogCategory, deleteBlogCategory,
@@ -199,6 +199,25 @@ async function exigirMarca(user: { role?: string | null; email?: string | null }
   if (user.role === "admin") return;
   const mias = await (await import("./marcas")).marcasDeCorreo(user.email ?? "");
   if (!mias.some(m => m.id === marcaId)) throw new TRPCError({ code: "FORBIDDEN", message: "Esta marca no está a tu nombre" });
+}
+
+/** Lo que cualquiera puede ver de un cosplayer */
+type FilaCosplayer = NonNullable<Awaited<ReturnType<typeof getCosplayerById>>>;
+function perfilPublicoCosplayer(c: FilaCosplayer) {
+  return {
+    id: c.id, artisticName: c.artisticName, bio: c.bio, photo: c.photo, bannerImage: c.bannerImage,
+    gallery: c.gallery, tier: c.tier, totalFollowers: c.totalFollowers, username: c.username,
+    instagram: c.instagram, tiktok: c.tiktok, youtube: c.youtube, facebook: c.facebook, twitter: c.twitter,
+    approvedAt: c.approvedAt,
+  };
+}
+
+/** Cosplayer vigente. El perfil interno del admin (oculto) puede seguir probando el panel */
+async function exigirCosplayerActivo(user: { id: number; role?: string | null }) {
+  const c = await getCosplayerByUserId(user.id);
+  if (!c) throw new TRPCError({ code: 'FORBIDDEN', message: 'No eres cosplayer del Guild' });
+  if (c.isActive === false && user.role !== 'admin') throw new TRPCError({ code: 'FORBIDDEN', message: 'Tu cuenta del Guild está suspendida. Escríbenos si crees que es un error.' });
+  return c;
 }
 
 export const appRouter = router({
@@ -3166,15 +3185,23 @@ export const appRouter = router({
 
   // ─── Cosplay Guild ───────────────────────────────────────────────────────────
   cosplay: router({
-    getApprovedCosplayers: publicProcedure.query(() => getApprovedCosplayers()),
+    // Lo público del cosplayer: nunca su saldo, sus tickets, su código de
+    // referido ni ids internos. Antes el directorio devolvía la fila entera.
+    getApprovedCosplayers: publicProcedure.query(async () => (await getApprovedCosplayers()).map(perfilPublicoCosplayer)),
 
     getCosplayerProfile: publicProcedure
-      .input(z.object({ id: z.number() }))
-      .query(({ input }) => getCosplayerById(input.id)),
+      .input(z.object({ id: z.number().int().positive() }))
+      .query(async ({ input }) => {
+        const c = await getCosplayerById(input.id);
+        return c && c.isActive !== false ? perfilPublicoCosplayer(c) : null;
+      }),
 
     getCosplayerByUsername: publicProcedure
-      .input(z.object({ username: z.string() }))
-      .query(({ input }) => getCosplayerByUsername(input.username)),
+      .input(z.object({ username: z.string().max(100) }))
+      .query(async ({ input }) => {
+        const c = await getCosplayerByUsername(input.username);
+        return c ? perfilPublicoCosplayer(c) : null;
+      }),
 
     getActivities: publicProcedure.query(() => getActiveActivities()),
 
@@ -3235,9 +3262,7 @@ export const appRouter = router({
       .mutation(({ ctx, input }) => setOwnCosplayerVisibility(ctx.user.id, input.visible)),
 
     getMyProfile: protectedProcedure.query(async ({ ctx }) => {
-      const result = await getCosplayerByUserId(ctx.user.id);
-      console.log('[getMyProfile] userId:', ctx.user.id, 'cashBalance:', result?.cashBalance);
-      return result;
+      return getCosplayerByUserId(ctx.user.id);
     }),
 
     /** Historial de usos del código, sin datos de los compradores */
@@ -3270,6 +3295,7 @@ export const appRouter = router({
         phase: z.number().int().min(1).max(20).optional(),
       }))
       .mutation(async ({ ctx, input }) => {
+        await exigirCosplayerActivo(ctx.user);
         const r = await submitCosplayActivity(ctx.user.id, input);
 
         const etiquetaFase = r.totalFases > 1
@@ -3287,15 +3313,19 @@ export const appRouter = router({
           });
         } catch (e) { console.error('[Misión] No se pudo crear la notificación:', e); }
 
-        // Correo al dueño, con el enlace de la publicación pinchable
+        // Correo al dueño, con el enlace de la publicación pinchable.
+        // Nombre y enlace los escribe el cosplayer: se escapan, y solo se enlaza http(s)
         try {
+          const { escaparHtml } = await import('./guildAvisos');
+          const enlace = /^https?:\/\//i.test(r.evidenceUrl) ? escaparHtml(r.evidenceUrl) : '';
+          const nombre = escaparHtml(r.artisticName), mision = escaparHtml(r.tituloMision);
           await notifyOwner({
             title: `${r.artisticName} entregó ${etiquetaFase} — ${r.tituloMision}`,
             content: `
-              <p><strong>Cosplayer:</strong> ${r.artisticName}</p>
-              <p><strong>Misión:</strong> ${r.tituloMision}</p>
+              <p><strong>Cosplayer:</strong> ${nombre}</p>
+              <p><strong>Misión:</strong> ${mision}</p>
               <p><strong>Progreso:</strong> ${r.fase} de ${r.totalFases}${r.completada ? ' — COMPLETADA' : ''}</p>
-              <p><strong>Publicación:</strong> <a href="${r.evidenceUrl}">${r.evidenceUrl}</a></p>
+              <p><strong>Publicación:</strong> ${enlace ? `<a href="${enlace}">${enlace}</a>` : escaparHtml(r.evidenceUrl)}</p>
               <p style="margin-top:16px">
                 <a href="https://www.isekaiworld.co/admin?tab=cosplay&sub=evaluations">Revisar en el panel</a>
               </p>
@@ -3320,7 +3350,10 @@ export const appRouter = router({
 
     redeemDiscount: protectedProcedure
       .input(z.object({ discountPercent: z.union([z.literal(10), z.literal(20), z.literal(30), z.literal(50)]) }))
-      .mutation(({ ctx, input }) => redeemCosplayDiscountCode(ctx.user.id, input.discountPercent)),
+      .mutation(async ({ ctx, input }) => {
+        await exigirCosplayerActivo(ctx.user);
+        return redeemCosplayDiscountCode(ctx.user.id, input.discountPercent);
+      }),
 
     getMyDiscountCodes: protectedProcedure.query(({ ctx }) => getMyCosplayerDiscountCodes(ctx.user.id)),
 
@@ -3359,7 +3392,8 @@ export const appRouter = router({
 
     uploadImage: protectedProcedure
       .input(z.object({ fileName: z.string().max(256), contentType: z.string().max(100), base64Data: z.string() }))
-      .mutation(async ({ input }) => {
+      .mutation(async ({ ctx, input }) => {
+        if (!limitarPorUsuario(`cosplay-subir:${ctx.user.id}`, 60, 60 * 60 * 1000)) throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: 'Subiste muchas imágenes seguidas. Espera unos minutos.' });
         const buffer = Buffer.from(input.base64Data, 'base64');
         validateUpload(input.contentType, buffer);
         const key = `cosplay/${Date.now()}-${input.fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
@@ -3522,8 +3556,7 @@ export const appRouter = router({
     addEvidence: protectedProcedure
       .input(z.object({ submissionId: z.number(), url: z.string().min(1).max(500) }))
       .mutation(async ({ ctx, input }) => {
-        const cosplayer = await getCosplayerByUserId(ctx.user.id);
-        if (!cosplayer) throw new TRPCError({ code: 'FORBIDDEN' });
+        const cosplayer = await exigirCosplayerActivo(ctx.user);
         const result = await addEvidenceToSubmission(input.submissionId, input.url, cosplayer.id);
         if (!result) throw new TRPCError({ code: 'FORBIDDEN' });
         return result;
@@ -3565,9 +3598,10 @@ export const appRouter = router({
           throw e;
         }
         try {
+          const { escaparHtml } = await import('./guildAvisos');
           await notifyOwner({
             title: `Solicitud de retiro — ${cosplayer.artisticName}`,
-            content: `Monto: $${input.amount} USD\nMétodo: ${input.paymentMethod}\nDetalles: ${input.paymentDetails}`,
+            content: `Monto: $${input.amount} USD\nMétodo: ${input.paymentMethod}\nDetalles: ${escaparHtml(input.paymentDetails)}`,
           });
         } catch { /* non-critical */ }
         return { success: true };
@@ -3602,18 +3636,6 @@ export const appRouter = router({
         return { success: true };
       }),
 
-    applyCashToOrder: protectedProcedure
-      .input(z.object({ amount: z.number().min(0.01) }))
-      .mutation(async ({ ctx, input }) => {
-        const cosplayer = await getCosplayerByUserId(ctx.user.id);
-        if (!cosplayer) throw new TRPCError({ code: 'FORBIDDEN' });
-        if (parseFloat(cosplayer.cashBalance ?? '0') < input.amount) {
-          throw new TRPCError({ code: 'BAD_REQUEST', message: 'Saldo insuficiente' });
-        }
-        try { await deductCosplayerCash(cosplayer.id, input.amount); }
-        catch { throw new TRPCError({ code: 'BAD_REQUEST', message: 'Saldo insuficiente' }); }
-        return { success: true, newBalance: parseFloat(cosplayer.cashBalance ?? '0') - input.amount };
-      }),
   }),
 
   // ─── Admin Dashboard ────────────────────────────────────────────────────────────────────────────────
