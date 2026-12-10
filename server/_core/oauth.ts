@@ -35,7 +35,7 @@ function callbackUrl() {
  * pasar a las apps abiertas de esta lista (las de Equipo y Admin tienen su
  * propia puerta y no aceptan pases).
  */
-const APPS_CON_PASE: AppAparte[] = ["guild", "pass", "marcas"];
+const APPS_CON_PASE: AppAparte[] = ["guild", "pass", "marcas", "tienda"];
 const PASE_MS = 60_000;
 const pasesUsados = new Map<string, number>();
 const secretoPase = () => new TextEncoder().encode(ENV.cookieSecret);
@@ -63,8 +63,9 @@ async function leerPase(pase: string, app: AppAparte): Promise<string | null> {
 }
 
 /** Ruta interna segura para volver tras entrar (nunca otra web) */
+/** Solo rutas propias y simples; se aceptan parámetros sencillos (?pedido=IW-123&x=1) */
 function rutaInterna(valor: unknown): string {
-  return typeof valor === "string" && /^\/[A-Za-z0-9\-_/]{0,120}$/.test(valor) && !valor.startsWith("//") ? valor : "/";
+  return typeof valor === "string" && /^\/[A-Za-z0-9\-_/]{0,120}(\?[A-Za-z0-9\-_=&.%]{0,200})?$/.test(valor) && !valor.startsWith("//") ? valor : "/";
 }
 
 function isOwner(email: string | null | undefined): boolean {

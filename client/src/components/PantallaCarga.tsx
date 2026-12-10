@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { useLang } from "@/i18n/LangContext";
 import { introPendiente } from "@/components/fest/IntroSistema";
+import { ES_TIENDA } from "@/lib/appActual";
 
 /**
  * Pantalla de carga inicial.
@@ -12,7 +13,7 @@ import { introPendiente } from "@/components/fest/IntroSistema";
  */
 const CLAVE_VISTA = "iw_carga_vista";
 /** La portada del Fest tiene su propia intro con el logo */
-const esPortada = () => typeof window !== "undefined" && ["/", "/evento", "/mapa"].includes(window.location.pathname);
+const esPortada = () => typeof window !== "undefined" && !ES_TIENDA && ["/", "/evento", "/mapa"].includes(window.location.pathname);
 
 /**
  * En la portada, mientras llega el código del home, se muestra lo mismo que

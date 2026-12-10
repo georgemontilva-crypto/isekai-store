@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { appDeHost, vigilarApps } from "./apps";
+import { appDeHost, appActiva, direccionDeApp, vigilarApps, RUTAS_TIENDA, RUTAS_TIENDA_CON_SESION, rutaEnTienda } from "./apps";
 import { validateEnv } from "./env";
 validateEnv();
 console.log('[DB] DATABASE_URL configured:', !!process.env.DATABASE_URL);
@@ -96,6 +96,24 @@ async function startServer() {
     }
     next();
   });
+  /**
+   * La tienda vive en tienda.isekaiworld.co. En cuanto esa dirección
+   * responde, las rutas de la tienda en la web llevan allá: con 301 las que
+   * se indexan (portada, catálogo, productos, colecciones) para no perder lo
+   * ganado en buscadores, y con un pase las que usan la sesión (cuenta,
+   * pago, cotización) para no tener que volver a entrar.
+   */
+  app.use((req, res, next) => {
+    if ((req.method !== 'GET' && req.method !== 'HEAD') || appDeHost(req) !== 'web' || !appActiva('tienda')) return next();
+    const ruta = req.path;
+    if (!RUTAS_TIENDA.test(ruta)) return next();
+    const consulta = req.originalUrl.slice(req.path.length);
+    if (RUTAS_TIENDA_CON_SESION.test(ruta)) {
+      res.setHeader('Cache-Control', 'no-store');
+      return res.redirect(302, `/api/auth/pasar?a=tienda&ir=${encodeURIComponent(rutaEnTienda(ruta) + consulta)}`);
+    }
+    return res.redirect(301, `${direccionDeApp('tienda')}${rutaEnTienda(ruta)}${consulta}`);
+  });
   const server = createServer(app);
 
 
@@ -112,8 +130,9 @@ async function startServer() {
     // lectores de QR (vender, puerta, dar EXP). Con «camera=()» Chrome en
     // Android la bloqueaba del todo.
     res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
-    // Las apps aparte (equipo.… y admin.…) no se indexan en buscadores
-    if (appDeHost(req) !== 'web') res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    // Las apps aparte (equipo.… y admin.…) no se indexan en buscadores; la tienda sí
+    const deApp = appDeHost(req);
+    if (deApp !== 'web' && deApp !== 'tienda') res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     next();
   });
   app.use((req, res, next) => {
@@ -270,6 +289,35 @@ async function startServer() {
       const ajustes = await db.getAllSettings();
       // Cada app aparte se instala con su propio nombre y abre en su inicio
       const deApp = appDeHost(req);
+      if (deApp === 'tienda') {
+        const icono = ajustes['pwa_icon_url'];
+        res.setHeader('Content-Type', 'application/manifest+json');
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.setHeader('Vary', 'Host');
+        return res.json({
+          id: '/',
+          name: 'Isekai World Tienda',
+          short_name: 'Tienda',
+          description: 'Figuras, coleccionables y piezas a medida de Isekai World.',
+          start_url: '/?origen=app',
+          scope: '/',
+          display: 'standalone',
+          display_override: ['standalone', 'minimal-ui'],
+          background_color: '#ffffff',
+          theme_color: '#ffffff',
+          orientation: 'portrait-primary',
+          icons: icono
+            ? [{ src: icono, sizes: '192x192', type: 'image/png', purpose: 'any' }, { src: icono, sizes: '512x512', type: 'image/png', purpose: 'any' }]
+            : [{ src: '/icons/isekai-192.png', sizes: '192x192', type: 'image/png', purpose: 'any maskable' }, { src: '/icons/isekai-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }],
+          lang: 'es',
+          dir: 'ltr',
+          categories: ['shopping'],
+          shortcuts: [
+            { name: 'Catálogo', short_name: 'Catálogo', url: '/catalog', icons: [{ src: '/icons/isekai-192.png', sizes: '192x192' }] },
+            { name: 'Mis pedidos', short_name: 'Pedidos', url: '/account', icons: [{ src: '/icons/isekai-192.png', sizes: '192x192' }] },
+          ],
+        });
+      }
       if (deApp === 'guild') {
         const icono = ajustes['pwa_icon_url'];
         res.setHeader('Content-Type', 'application/manifest+json');
@@ -416,28 +464,49 @@ async function startServer() {
     }
   });
 
-  // Dynamic sitemap
-  app.get('/sitemap.xml', async (_req, res) => {
+  /**
+   * robots.txt de la tienda: se indexa, sin pago ni cuenta, con su sitemap.
+   * La web y las demás apps usan el archivo de siempre.
+   */
+  app.get('/robots.txt', (req, res, next) => {
+    if (appDeHost(req) !== 'tienda') return next();
+    res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /api\nDisallow: /checkout\nDisallow: /account\nDisallow: /cotizacion\n\nSitemap: ${direccionDeApp('tienda')}/sitemap.xml\n`);
+  });
+
+  // Sitemap: cada dirección lista lo suyo. Con la tienda en su dirección, sus páginas salen de su sitemap
+  app.get('/sitemap.xml', async (req, res) => {
     try {
+      const enTienda = appDeHost(req) === 'tienda';
+      const tiendaAparte = enTienda || appActiva('tienda');
       const [products, categories, blogPostsData] = await Promise.all([
-        db.getProducts({ limit: 1000 }).catch(() => ({ items: [] })),
-        db.getAllCategories().catch(() => []),
-        db.getBlogPosts({ status: 'published', limit: 500 }).catch(() => []),
+        tiendaAparte && !enTienda ? { items: [] } : db.getProducts({ limit: 1000 }).catch(() => ({ items: [] })),
+        tiendaAparte && !enTienda ? [] : db.getAllCategories().catch(() => []),
+        enTienda ? [] : db.getBlogPosts({ status: 'published', limit: 500 }).catch(() => []),
       ]);
       const items = (products as any)?.items ?? products ?? [];
       const cats = Array.isArray(categories) ? categories : [];
-      const urls = [
-        { loc: 'https://www.isekaiworld.co/', priority: '1.0' },
-        { loc: 'https://www.isekaiworld.co/catalog', priority: '0.9' },
-        { loc: 'https://www.isekaiworld.co/blog', priority: '0.8' },
-        { loc: 'https://www.isekaiworld.co/nosotros', priority: '0.7' },
-        { loc: 'https://www.isekaiworld.co/faq', priority: '0.6' },
-        ...items.map((p: any) => ({ loc: `https://www.isekaiworld.co/product/${p.slug}`, priority: '0.8' })),
-        ...cats.map((c: any) => ({ loc: `https://www.isekaiworld.co/catalog?category=${c.slug}`, priority: '0.7' })),
-        ...(blogPostsData as any[]).map((p: any) => ({ loc: `https://www.isekaiworld.co/blog/${p.slug}`, priority: '0.7' })),
+      const www = 'https://www.isekaiworld.co';
+      const tienda = enTienda ? direccionDeApp('tienda') : www;
+      const urls = enTienda ? [
+        { loc: `${tienda}/`, priority: '1.0' },
+        { loc: `${tienda}/catalog`, priority: '0.9' },
+        { loc: `${tienda}/collections`, priority: '0.8' },
+        ...items.map((p: any) => ({ loc: `${tienda}/product/${p.slug}`, priority: '0.8' })),
+        ...cats.map((c: any) => ({ loc: `${tienda}/catalog?category=${c.slug}`, priority: '0.7' })),
+      ] : [
+        { loc: `${www}/`, priority: '1.0' },
+        ...(tiendaAparte ? [] : [{ loc: `${www}/tienda`, priority: '0.9' }, { loc: `${www}/catalog`, priority: '0.9' }]),
+        { loc: `${www}/blog`, priority: '0.8' },
+        { loc: `${www}/nosotros`, priority: '0.7' },
+        { loc: `${www}/faq`, priority: '0.6' },
+        ...items.map((p: any) => ({ loc: `${www}/product/${p.slug}`, priority: '0.8' })),
+        ...cats.map((c: any) => ({ loc: `${www}/catalog?category=${c.slug}`, priority: '0.7' })),
+        ...(blogPostsData as any[]).map((p: any) => ({ loc: `${www}/blog/${p.slug}`, priority: '0.7' })),
       ];
-      const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(u => `  <url>\n    <loc>${u.loc}</loc>\n    <priority>${u.priority}</priority>\n    <changefreq>weekly</changefreq>\n  </url>`).join('\n')}\n</urlset>`;
+      const esc = (u: string) => u.replace(/&/g, '&amp;');
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(u => `  <url>\n    <loc>${esc(u.loc)}</loc>\n    <priority>${u.priority}</priority>\n    <changefreq>weekly</changefreq>\n  </url>`).join('\n')}\n</urlset>`;
       res.header('Content-Type', 'application/xml');
+      res.setHeader('Vary', 'Host');
       res.send(xml);
     } catch {
       res.status(500).send('<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"/>');

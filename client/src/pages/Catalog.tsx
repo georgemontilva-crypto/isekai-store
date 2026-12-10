@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { useLang } from "@/i18n/LangContext";
 import { Button } from "@/components/ui/button";
 import { useSEO } from "@/hooks/useSEO";
+import { urlDeTienda } from "@/lib/appActual";
 
 export default function Catalog() {
   const carrilCats = useRef<HTMLDivElement>(null);
@@ -17,7 +18,7 @@ export default function Catalog() {
   useSEO({
     title: 'Tienda — Figuras 3D Anime y Gaming',
     description: 'Explora nuestra colección de figuras impresas en 3D. Pokémon, Star Wars, Stranger Things y más.',
-    url: 'https://www.isekaiworld.co/catalog',
+    url: urlDeTienda('/catalog'),
   });
 
   const sortOptions = [

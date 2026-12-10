@@ -8,6 +8,7 @@ import { useLang } from "@/i18n/LangContext";
 import { trpc } from "@/lib/trpc";
 import { useApps } from "@/lib/appsAparte";
 import { esGestor } from "@/admin/permisos";
+import { ES_TIENDA } from "@/lib/appActual";
 
 /**
  * El menú de toda la web: el mismo en la portada del Fest y en el resto de
@@ -40,9 +41,10 @@ export default function MenuSitio({ abierto, onCerrar, pie }: { abierto: boolean
     return () => window.removeEventListener("keydown", tecla);
   }, [abierto, onCerrar]);
 
+  // En la tienda aparte, «Inicio» es su portada y el Fest se abre en la web
   const principales = [
     { href: "/", texto: en ? "Home" : "Inicio" },
-    { href: "/tienda", texto: en ? "Store" : "Tienda" },
+    ES_TIENDA ? { href: "/evento", texto: "World Fest" } : { href: "/tienda", texto: en ? "Store" : "Tienda" },
     { href: "/catalog", texto: en ? "Catalog" : "Catálogo" },
     { href: "/collections", texto: en ? "Universes" : "Universos" },
   ];
