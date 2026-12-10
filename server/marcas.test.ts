@@ -19,6 +19,16 @@ describe("QR de beneficios del Guild", () => {
     expect(m.leerQrBeneficios(codigo.replace("IWG-42-", "IWG-43-"), t0)).toMatchObject({ error: expect.stringMatching(/no es válido/) });
     expect(m.leerQrBeneficios("IW-ABC123", t0)).toBeNull();
   });
+
+  it("del carnet se saca el código secreto, con el enlace o solo el código", async () => {
+    const m = await import("./marcas");
+    const s = "AbCdEfGhIjKlMnOpQrStUv_-";
+    expect(m.secretoDeCarnet(`https://www.isekaiworld.co/carnet/${s}`)).toBe(s);
+    expect(m.secretoDeCarnet(`http://localhost:3000/carnet/${s}?x=1`)).toBe(s);
+    expect(m.secretoDeCarnet(s)).toBe(s);
+    expect(m.secretoDeCarnet("IW-FAN001")).toBeNull();
+    expect(m.secretoDeCarnet("https://www.isekaiworld.co/carnet/corto")).toBeNull();
+  });
 });
 
 const URL_PRUEBAS = process.env.TEST_DATABASE_URL;
@@ -27,7 +37,7 @@ describe.skipIf(!URL_PRUEBAS)("portal de marcas (base de datos real)", () => {
   let db: any; let m: typeof import("./marcas"); let p: typeof import("./patrocinantes");
   const marca = `mk${Date.now()}`;
   const correo = `${marca}@marca.test`;
-  let marcaId = 0, cosplayerId = 0, eventId = 0, ticketCode = "";
+  let marcaId = 0, cosplayerId = 0, otroId = 0, eventId = 0, ticketCode = "";
   const sel = async (q: any) => ((await db.execute(q)) as any)[0];
 
   beforeAll(async () => {
@@ -39,6 +49,8 @@ describe.skipIf(!URL_PRUEBAS)("portal de marcas (base de datos real)", () => {
     ({ id: marcaId } = await p.guardar({ nombre: `Marca ${marca}`, imagenUrl: "https://x.test/b.png", correoContacto: correo.toUpperCase(), beneficio: "Del panel" }));
     await db.execute(sql`INSERT INTO cosplayers (applicationId, artisticName, tier, username, referralCode, isActive) VALUES (0, ${`Kira ${marca}`}, 'bronce', ${marca}, ${marca.toUpperCase()}, 1)`);
     cosplayerId = (await sel(sql`SELECT id FROM cosplayers WHERE username = ${marca}`))[0].id;
+    await db.execute(sql`INSERT INTO cosplayers (applicationId, artisticName, tier, username, referralCode, isActive) VALUES (0, ${`Otro ${marca}`}, 'bronce', ${`o${marca}`}, ${`O${marca.toUpperCase()}`}, 1)`);
+    otroId = (await sel(sql`SELECT id FROM cosplayers WHERE username = ${`o${marca}`}`))[0].id;
     await db.execute(sql`INSERT INTO events (name, startDate, endDate, active, createdAt) VALUES (${marca}, UTC_DATE(), UTC_DATE(), 0, NOW())`);
     eventId = (await sel(sql`SELECT id FROM events WHERE name = ${marca}`))[0].id;
     ticketCode = `T${marca.slice(-7)}`;
@@ -50,7 +62,7 @@ describe.skipIf(!URL_PRUEBAS)("portal de marcas (base de datos real)", () => {
     await db.execute(sql`DELETE FROM marcaCanjes WHERE patrocinanteId = ${marcaId}`);
     await db.execute(sql`DELETE FROM marcaBeneficios WHERE patrocinanteId = ${marcaId}`);
     await db.execute(sql`DELETE FROM patrocinantes WHERE id = ${marcaId}`);
-    await db.execute(sql`DELETE FROM cosplayers WHERE id = ${cosplayerId}`);
+    await db.execute(sql`DELETE FROM cosplayers WHERE id IN (${cosplayerId}, ${otroId})`);
     await db.execute(sql`DELETE FROM eventTickets WHERE eventId = ${eventId}`);
     await db.execute(sql`DELETE FROM events WHERE id = ${eventId}`);
   });
@@ -59,10 +71,13 @@ describe.skipIf(!URL_PRUEBAS)("portal de marcas (base de datos real)", () => {
     expect((await m.marcasDeCorreo(` ${correo.toUpperCase()} `)).map(x => x.id)).toEqual([marcaId]);
   });
 
-  it("un beneficio propuesto no se publica hasta aprobarlo, y se valida escaneando el QR del cosplayer", async () => {
+  it("un beneficio propuesto no se publica hasta aprobarlo, y se valida con el carnet y el QR del teléfono", async () => {
+    const { url: carnet } = await m.carnetDe(cosplayerId);
+    expect((await m.carnetDe(cosplayerId)).url).toBe(carnet); // siempre el mismo carnet
+    const { url: carnetOtro } = await m.carnetDe(otroId);
     await m.proponerBeneficio(marcaId, "guild", "  20%   en   todo  ");
     expect(await m.beneficiosParaGuild()).not.toContainEqual(expect.objectContaining({ id: marcaId }));
-    await expect(m.validarCanje(marcaId, m.qrBeneficios(cosplayerId).codigo, null)).rejects.toThrow(/no está activo/);
+    await expect(m.validarCanje(marcaId, m.qrBeneficios(cosplayerId).codigo, null, carnet)).rejects.toThrow(/no está activo/);
     await expect(m.activarBeneficio(marcaId, "guild", true)).rejects.toThrow(/no está aprobado/);
 
     const [pend] = (await m.beneficiosPendientes()).filter(b => b.patrocinanteId === marcaId);
@@ -72,9 +87,26 @@ describe.skipIf(!URL_PRUEBAS)("portal de marcas (base de datos real)", () => {
     expect(r.filter(x => x.status === "fulfilled")).toHaveLength(1);
     expect(await m.beneficiosParaGuild()).toContainEqual(expect.objectContaining({ id: marcaId, beneficio: "20% en todo" }));
 
-    const canje = await m.validarCanje(marcaId, m.qrBeneficios(cosplayerId).codigo, null);
+    // Doble verificación: sin carnet, con el carnet de otro o con el carnet solo, no
+    await expect(m.validarCanje(marcaId, m.qrBeneficios(cosplayerId).codigo, null)).rejects.toThrow(/Primero escanea el carnet/);
+    await expect(m.validarCanje(marcaId, m.qrBeneficios(cosplayerId).codigo, null, carnetOtro)).rejects.toThrow(/cosplayers distintos/);
+    await expect(m.validarCanje(marcaId, carnet, null)).rejects.toThrow(/Ahora escanea el QR/);
+    await expect(m.leerCarnetEnStand(marcaId, carnet)).resolves.toMatchObject({ nombre: `Kira ${marca}` });
+
+    const canje = await m.validarCanje(marcaId, m.qrBeneficios(cosplayerId).codigo, null, carnet);
     expect(canje).toMatchObject({ publico: "guild", nombre: `Kira ${marca}`, beneficio: "20% en todo" });
-    await expect(m.validarCanje(marcaId, m.qrBeneficios(cosplayerId).codigo, null)).rejects.toThrow(/ya usó este beneficio hoy/);
+    await expect(m.validarCanje(marcaId, m.qrBeneficios(cosplayerId).codigo, null, carnet)).rejects.toThrow(/ya usó este beneficio hoy/);
+    await expect(m.leerCarnetEnStand(marcaId, carnet)).rejects.toThrow(/ya usó este beneficio hoy/);
+
+    // De baja: su carnet deja de servir. Regenerado: el impreso viejo tampoco
+    await db.execute(sql`UPDATE cosplayers SET isActive = 0 WHERE id = ${otroId}`);
+    await expect(m.leerCarnetEnStand(marcaId, carnetOtro)).rejects.toThrow(/dado de baja/);
+    expect(await m.buscarCarnet(carnetOtro)).toMatchObject({ activo: false });
+    await db.execute(sql`UPDATE cosplayers SET isActive = 1 WHERE id = ${otroId}`);
+    const { url: nuevo } = await m.regenerarCarnet(otroId);
+    expect(nuevo).not.toBe(carnetOtro);
+    await expect(m.leerCarnetEnStand(marcaId, carnetOtro)).rejects.toThrow(/no es válido/);
+    await expect(m.leerCarnetEnStand(marcaId, nuevo)).resolves.toMatchObject({ nombre: `Otro ${marca}` });
 
     // Pausado: no se ve ni se valida
     await m.activarBeneficio(marcaId, "guild", false);

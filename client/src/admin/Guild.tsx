@@ -1,6 +1,8 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import QRCode from "qrcode";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
+import { descargarCarnet } from "@/lib/carnet";
 import { Panel, Badge, Confirmar, num, dinero, fecha, paraWhatsApp } from "./ui";
 
 /**
@@ -242,6 +244,34 @@ function CorreosCosplayer({ c }: { c: Cosplayer }) {
   );
 }
 
+/** El carnet: QR fijo con código secreto. Se imprime; si se pierde, se regenera y el viejo deja de servir */
+function CarnetCosplayer({ c }: { c: Cosplayer }) {
+  const utils = trpc.useUtils();
+  const carnet = trpc.cosplay.carnetAdmin.useQuery({ cosplayerId: c.id });
+  const regenerar = trpc.cosplay.regenerarCarnet.useMutation({
+    onSuccess: () => { toast.success("Carnet nuevo: el anterior ya no sirve. Imprime este."); void utils.cosplay.carnetAdmin.invalidate({ cosplayerId: c.id }); },
+    onError: e => toast.error(e.message),
+  });
+  const [img, setImg] = useState("");
+  useEffect(() => { if (carnet.data?.url) void QRCode.toDataURL(carnet.data.url, { width: 320, margin: 1 }).then(setImg).catch(() => {}); }, [carnet.data?.url]);
+  return (
+    <>
+      <h3 className="ped__sub">Carnet</h3>
+      <div className="gui__carnet">
+        {img ? <img src={img} alt={`QR del carnet de ${c.artisticName}`} width={120} height={120} style={{ background: "#fff", padding: 6, borderRadius: 10 }} /> : <span className="pa-tenue">Cargando…</span>}
+        <div>
+          <p className="field__hint">Las marcas lo escanean primero y luego el QR del teléfono del cosplayer. {c.isActive === false ? "Ahora no sirve porque está suspendido." : "Si se suspende o se elimina, deja de servir."}</p>
+          <span className="tie__acciones">
+            <button type="button" className="btn btn--ghost btn--small" disabled={!carnet.data} onClick={() => carnet.data && void descargarCarnet(carnet.data.url, c.artisticName)}>Descargar para imprimir</button>
+            {carnet.data && <a className="pa-accion" href={carnet.data.url} target="_blank" rel="noreferrer">Abrir</a>}
+            <Confirmar texto="Regenerar (carnet perdido)" pregunta="¿Hacer un carnet nuevo? El impreso actual deja de servir." si="Sí, regenerar" disabled={regenerar.isPending} onSi={() => regenerar.mutate({ cosplayerId: c.id })} />
+          </span>
+        </div>
+      </div>
+    </>
+  );
+}
+
 function FichaCosplayer({ c, alCerrar }: { c: Cosplayer; alCerrar: () => void }) {
   const utils = trpc.useUtils();
   const refrescar = () => { void utils.cosplay.invalidate(); };
@@ -266,6 +296,7 @@ function FichaCosplayer({ c, alCerrar }: { c: Cosplayer; alCerrar: () => void })
         <label className="field"><span className="field__label">Seguidores en total</span><input value={f.seguidores} onChange={e => setF({ ...f, seguidores: e.target.value.replace(/\D/g, "") })} inputMode="numeric" /></label>
         <button className="btn btn--ghost btn--small" type="submit" disabled={nivel.isPending}>Guardar nivel</button>
       </form>
+      <CarnetCosplayer c={c} />
       <h3 className="ped__sub">Darle tickets</h3>
       <form className="form form--inline" onSubmit={(e: FormEvent) => { e.preventDefault(); if (base < 1 || !t.motivo.trim()) { toast.error("Escribe los puntos y el motivo"); return; } dar.mutate({ cosplayerId: c.id, basePoints: base, reason: t.motivo.trim() }); }}>
         <label className="field"><span className="field__label">Puntos</span><input value={t.puntos} onChange={e => setT({ ...t, puntos: e.target.value.replace(/\D/g, "") })} inputMode="numeric" placeholder="50" /><span className="field__hint">Con su nivel (×{por}) son {Math.round(base * por)} tickets.</span></label>

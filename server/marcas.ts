@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "crypto";
 import { sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { ENV } from "./_core/env";
@@ -13,8 +13,11 @@ import { fechaVE } from "@shared/diaEvento";
  *   · PROPONE sus beneficios, uno para los asistentes del Level Pass y otro
  *     para los cosplayers del Guild. No salen hasta que el equipo los
  *     aprueba; una vez aprobados, la marca los activa o los pausa;
- *   · valida el beneficio en su stand escaneando el QR del cosplayer (o el
- *     boleto del asistente). Cada canje queda contado.
+ *   · valida el beneficio en su stand. Al cosplayer le hace doble
+ *     verificación: primero escanea su CARNET (QR fijo con un código secreto
+ *     que deja de servir si se le da de baja) y luego el QR que cambia cada
+ *     30 s en su Guild; los dos tienen que ser de la misma persona. Al
+ *     asistente le escanea el boleto. Cada canje queda contado.
  *
  * Tablas:
  *   marcaBeneficios  una fila por marca y público ('pass' | 'guild'):
@@ -36,6 +39,11 @@ export async function asegurarTablasMarcas() {
     if (hay.size > 0 && !hay.has("correoContacto")) {
       await db.execute(sql`ALTER TABLE patrocinantes ADD COLUMN correoContacto varchar(320) NULL, ADD INDEX idx_patro_correo (correoContacto)`);
       console.log("[Marcas] columna creada: patrocinantes.correoContacto");
+    }
+    const [fc] = await db.execute(sql`SELECT COLUMN_NAME AS c FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'cosplayers' AND COLUMN_NAME = 'carnetSecreto'`) as unknown as [{ c: string }[]];
+    if ((fc ?? []).length === 0) {
+      await db.execute(sql`ALTER TABLE cosplayers ADD COLUMN carnetSecreto varchar(40) NULL, ADD UNIQUE INDEX uniq_carnet (carnetSecreto)`);
+      console.log("[Marcas] columna creada: cosplayers.carnetSecreto");
     }
     await db.execute(sql`CREATE TABLE IF NOT EXISTS marcaBeneficios (
       id int AUTO_INCREMENT PRIMARY KEY,
@@ -267,11 +275,90 @@ export function leerQrBeneficios(codigo: string, ahora = Date.now()): { cosplaye
   return { cosplayerId: id };
 }
 
+// ── Carnet del cosplayer ──────────────────────────────────────────────────
+
+/**
+ * El carnet lleva un QR fijo: https://www.isekaiworld.co/carnet/SECRETO.
+ * Con la cámara del teléfono abre una página que dice si el carnet está
+ * vigente; la marca lo escanea como primer paso del canje. El secreto es
+ * aleatorio (no se deduce del id) y deja de servir si el cosplayer se
+ * suspende o se elimina, o si el equipo lo regenera (carnet perdido).
+ */
+const WEB_PUBLICA = (process.env.URL_WEB_PUBLICA || "https://www.isekaiworld.co").replace(/\/+$/, "");
+const nuevoSecreto = () => randomBytes(18).toString("base64url"); // 24 caracteres
+export const enlaceCarnet = (secreto: string) => `${WEB_PUBLICA}/carnet/${secreto}`;
+
+/** El carnet de un cosplayer; lo crea la primera vez que se pide */
+export async function carnetDe(cosplayerId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Base de datos no disponible");
+  const [c] = filas<any>(await db.execute(sql`SELECT id, carnetSecreto FROM cosplayers WHERE id = ${cosplayerId}`));
+  if (!c) throw new Error("Cosplayer no encontrado");
+  let secreto = c.carnetSecreto as string | null;
+  if (!secreto) {
+    secreto = nuevoSecreto();
+    // Solo si sigue vacío: dos pedidos a la vez no generan dos carnets distintos
+    await db.execute(sql`UPDATE cosplayers SET carnetSecreto = ${secreto} WHERE id = ${cosplayerId} AND carnetSecreto IS NULL`);
+    const [r] = filas<any>(await db.execute(sql`SELECT carnetSecreto FROM cosplayers WHERE id = ${cosplayerId}`));
+    secreto = r.carnetSecreto as string;
+  }
+  return { url: enlaceCarnet(secreto!) };
+}
+
+/** Equipo: carnet perdido o robado. El impreso deja de servir al momento */
+export async function regenerarCarnet(cosplayerId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Base de datos no disponible");
+  const secreto = nuevoSecreto();
+  const [res] = await db.execute(sql`UPDATE cosplayers SET carnetSecreto = ${secreto} WHERE id = ${cosplayerId}`) as any;
+  if (!res?.affectedRows) throw new Error("Cosplayer no encontrado");
+  return { url: enlaceCarnet(secreto) };
+}
+
+/** Saca el secreto de lo que leyó el escáner (el enlace completo o solo el código) */
+export function secretoDeCarnet(codigo: string): string | null {
+  const t = codigo.trim();
+  const m = /\/carnet\/([A-Za-z0-9_-]{20,40})(?:[/?#]|$)/.exec(t) ?? /^([A-Za-z0-9_-]{24})$/.exec(t);
+  return m?.[1] ?? null;
+}
+
+export type Carnet = { id: number; nombre: string; foto: string | null; nivel: string | null; usuario: string | null; activo: boolean };
+
+/** El cosplayer dueño de un carnet, o null si el código no existe (eliminado o regenerado) */
+export async function buscarCarnet(codigo: string): Promise<Carnet | null> {
+  const secreto = secretoDeCarnet(codigo);
+  if (!secreto) return null;
+  const db = await getDb();
+  if (!db) return null;
+  const [c] = filas<any>(await db.execute(sql`SELECT id, artisticName, photo, tier, username, isActive FROM cosplayers WHERE carnetSecreto = ${secreto} LIMIT 1`));
+  if (!c) return null;
+  return { id: Number(c.id), nombre: c.artisticName, foto: c.photo ?? null, nivel: c.tier ?? null, usuario: c.username ?? null, activo: !(c.isActive === 0 || c.isActive === false) };
+}
+
+/** Paso 1 en el stand: el carnet tiene que existir y estar vigente */
+export async function carnetVigente(codigo: string): Promise<Carnet> {
+  const c = await buscarCarnet(codigo);
+  if (!c) throw new Error("Este carnet no es válido. Puede ser uno viejo que ya se reemplazó.");
+  if (!c.activo) throw new Error(`El carnet de ${c.nombre} está dado de baja`);
+  return c;
+}
+
+/** Paso 1 en el stand: muestra quién es y avisa ya si no puede canjear hoy */
+export async function leerCarnetEnStand(patrocinanteId: number, codigo: string) {
+  const b = (await beneficiosDe(patrocinanteId)).guild;
+  if (!b?.texto || !b.activo) throw new Error("Tu beneficio para cosplayers no está activo");
+  const c = await carnetVigente(codigo);
+  const db = await getDb();
+  const [ya] = db ? filas<any>(await db.execute(sql`SELECT id FROM marcaCanjes WHERE patrocinanteId = ${patrocinanteId} AND publico = 'guild' AND quien = ${`c:${c.id}`} AND dia = ${fechaVE(new Date())} LIMIT 1`)) : [];
+  if (ya) throw new Error(`${c.nombre} ya usó este beneficio hoy`);
+  return { nombre: c.nombre, foto: c.foto, nivel: c.nivel };
+}
+
 // ── Validar un beneficio en el stand ──────────────────────────────────────
 
 export type ResultadoCanje = { publico: Publico; nombre: string; foto: string | null; beneficio: string; detalle: string };
 
-export async function validarCanje(patrocinanteId: number, codigoCrudo: string, porUserId: number | null): Promise<ResultadoCanje> {
+export async function validarCanje(patrocinanteId: number, codigoCrudo: string, porUserId: number | null, carnetCrudo?: string | null): Promise<ResultadoCanje> {
   const db = await getDb();
   if (!db) throw new Error("Base de datos no disponible");
   const codigo = codigoCrudo.trim();
@@ -284,16 +371,20 @@ export async function validarCanje(patrocinanteId: number, codigoCrudo: string, 
     if (!res?.affectedRows) throw new Error(`${nombre} ya usó este beneficio hoy`);
   };
 
-  // 1. QR del Guild
+  // 1. Cosplayer del Guild: carnet + QR del teléfono, de la misma persona
+  if (/\/carnet\//.test(codigo)) {
+    throw new Error("Ese es el carnet. Ahora escanea el QR de beneficios en su teléfono.");
+  }
   const qr = leerQrBeneficios(codigo);
   if (qr) {
     if ("error" in qr) throw new Error(qr.error);
     const b = ben.guild;
     if (!b?.texto || !b.activo) throw new Error("Tu beneficio para cosplayers no está activo");
-    const [c] = filas<any>(await db.execute(sql`SELECT id, artisticName, photo, isActive FROM cosplayers WHERE id = ${qr.cosplayerId}`));
-    if (!c || c.isActive === 0 || c.isActive === false) throw new Error("Este cosplayer no está activo en el Guild");
-    await registrar("guild", `c:${c.id}`, c.artisticName);
-    return { publico: "guild", nombre: c.artisticName, foto: c.photo ?? null, beneficio: b.texto, detalle: "Cosplayer del Isekai Cosplay Guild" };
+    if (!carnetCrudo) throw new Error("Primero escanea el carnet del cosplayer");
+    const c = await carnetVigente(carnetCrudo);
+    if (c.id !== qr.cosplayerId) throw new Error("El carnet y el QR del teléfono son de cosplayers distintos");
+    await registrar("guild", `c:${c.id}`, c.nombre);
+    return { publico: "guild", nombre: c.nombre, foto: c.foto, beneficio: b.texto, detalle: "Cosplayer del Isekai Cosplay Guild · carnet y teléfono verificados" };
   }
 
   // 2. Boleto del Level Pass (el QR lleva …/vender/TOKEN; también vale el código impreso)

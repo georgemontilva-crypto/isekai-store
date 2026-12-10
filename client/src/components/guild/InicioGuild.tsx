@@ -241,7 +241,7 @@ export default function InicioGuild(p: Props) {
             )}
             {(p.beneficiosMarcas ?? 0) > 0 && (
               <Pendiente Icono={Gift} titulo={p.beneficiosMarcas === 1 ? "1 marca aliada tiene un beneficio para ti" : `${p.beneficiosMarcas} marcas aliadas tienen beneficios para ti`}
-                detalle="Muestra tu QR en su stand para usarlo" accion="Ver" onClick={() => p.ir("benefits")} />
+                detalle="Muestra tu carnet y tu QR en su stand" accion="Ver" onClick={() => p.ir("benefits")} />
             )}
             {p.estadoKit && (
               <Pendiente Icono={Package} titulo="Tu kit" detalle={p.estadoKit} accion="Seguir" onClick={() => p.ir("kit")} />
