@@ -77,7 +77,7 @@ import {
   verifyInstallmentPayment, getAllInstallmentPlans, updateProductPaymentSettings,
   getPublicLinkBioItems, getAllLinkBioItems, createLinkBioItem, updateLinkBioItem,
   deleteLinkBioItem, reorderLinkBioItems, getPendingOrdersCount, getPendingPaymentsCount,
-  getUsers, updateUserRole, deleteUser,
+  getUsers, updateUserRole, deleteUser, resumenPendientesPedidos,
   getActivePopups, getAllPopups, createPopup, updatePopup, deletePopup,
   getApprovedCosplayers, getCosplayerById, getCosplayerByUserId, getCosplayerByUsername, misionesCumplidas, getActiveActivities,
   createCosplayApplication, updateCosplayerProfile, submitCosplayActivity,
@@ -810,6 +810,8 @@ export const appRouter = router({
 
     pendingCount: adminProcedure.query(() => getPendingOrdersCount()),
     pendingPaymentsCount: adminProcedure.query(() => getPendingPaymentsCount()),
+    /** Lo que espera al equipo, con las reglas de la bandeja «Por atender» */
+    resumenPendientes: adminProcedure.query(() => resumenPendientesPedidos()),
 
     adminPayments: adminProcedure
       .input(z.object({ paymentStatus: z.string().optional() }).optional())
@@ -3061,14 +3063,16 @@ export const appRouter = router({
         userId: z.number(),
         role: z.enum(['user', 'admin']),
       }))
-      .mutation(async ({ input }) => {
-        return await updateUserRole(input.userId, input.role);
+      .mutation(async ({ ctx, input }) => {
+        try { return await updateUserRole(input.userId, input.role, ctx.user.id); }
+        catch (e: any) { throw new TRPCError({ code: 'BAD_REQUEST', message: e.message }); }
       }),
 
     delete: adminProcedure
       .input(z.object({ userId: z.number() }))
-      .mutation(async ({ input }) => {
-        return await deleteUser(input.userId);
+      .mutation(async ({ ctx, input }) => {
+        try { return await deleteUser(input.userId, ctx.user.id); }
+        catch (e: any) { throw new TRPCError({ code: 'BAD_REQUEST', message: e.message }); }
       }),
 
     findByEmail: adminProcedure

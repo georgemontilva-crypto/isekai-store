@@ -1016,6 +1016,32 @@ export async function getPendingOrdersCount(): Promise<number> {
   return result[0]?.count ?? 0;
 }
 
+/**
+ * Lo que de verdad espera al equipo, con las MISMAS reglas que la bandeja
+ * «Por atender» de Pedidos (sin archivados, cancelados ni kits):
+ *   · pagos: pedidos con un comprobante o un abono por revisar
+ *   · empezar: pedidos ya pagados que nadie ha empezado a preparar
+ * Antes el Inicio contaba como «pago por revisar» a clientes que aún no
+ * habían pagado, y avisaba de trabajo que no existía.
+ */
+export async function resumenPendientesPedidos(): Promise<{ pagos: number; empezar: number }> {
+  const db = await getDb();
+  if (!db) return { pagos: 0, empezar: 0 };
+  const [filas] = await db.execute(sql`
+    SELECT
+      SUM(CASE WHEN o.paymentStatus = 'verifying'
+                 OR EXISTS (SELECT 1 FROM orderPayments op WHERE op.orderId = o.id AND op.status = 'pending')
+               THEN 1 ELSE 0 END) AS pagos,
+      SUM(CASE WHEN o.status = 'pending' AND o.paymentStatus IN ('approved', 'partial')
+                AND o.paymentStatus <> 'verifying'
+                AND NOT EXISTS (SELECT 1 FROM orderPayments op WHERE op.orderId = o.id AND op.status = 'pending')
+               THEN 1 ELSE 0 END) AS empezar
+    FROM orders o
+    WHERE o.archived = 0 AND o.status <> 'cancelled' AND o.orderNumber NOT LIKE 'IW-KIT-%'`) as any;
+  const f = filas?.[0] ?? {};
+  return { pagos: Number(f.pagos ?? 0), empezar: Number(f.empezar ?? 0) };
+}
+
 export async function getPendingPaymentsCount(): Promise<number> {
   const db = await getDb();
   if (!db) return 0;
@@ -1057,15 +1083,34 @@ export async function getUsers({ search, role }: { search?: string; role?: strin
   return query.orderBy(desc(users.createdAt));
 }
 
-export async function updateUserRole(userId: number, role: 'user' | 'admin') {
+/** Cuántos administradores hay: nunca se puede quedar en cero */
+async function contarAdmins(db: NonNullable<Awaited<ReturnType<typeof getDb>>>) {
+  const [r] = await db.select({ n: count() }).from(users).where(eq(users.role, 'admin'));
+  return Number(r?.n ?? 0);
+}
+
+/**
+ * Cambiar el rol de una cuenta. Nadie se quita a sí mismo el acceso (se
+ * quedaría fuera del panel a mitad de lo que hacía) y siempre queda al menos
+ * un administrador.
+ */
+export async function updateUserRole(userId: number, role: 'user' | 'admin', porUserId?: number) {
   const db = await getDb();
   if (!db) throw new Error("DB not available");
+  if (porUserId === userId && role !== 'admin') throw new Error("No puedes quitarte tu propio acceso de administrador. Pídeselo a otro admin.");
+  const [u] = await db.select({ role: users.role }).from(users).where(eq(users.id, userId)).limit(1);
+  if (!u) throw new Error("Esa cuenta ya no existe");
+  if (u.role === 'admin' && role !== 'admin' && (await contarAdmins(db)) <= 1) throw new Error("Es el único administrador: da acceso a otra cuenta antes de quitárselo.");
   await db.update(users).set({ role }).where(eq(users.id, userId));
 }
 
-export async function deleteUser(userId: number) {
+export async function deleteUser(userId: number, porUserId?: number) {
   const db = await getDb();
   if (!db) throw new Error("DB not available");
+  if (porUserId === userId) throw new Error("No puedes borrar tu propia cuenta desde el panel.");
+  const [u] = await db.select({ role: users.role }).from(users).where(eq(users.id, userId)).limit(1);
+  if (!u) return;
+  if (u.role === 'admin' && (await contarAdmins(db)) <= 1) throw new Error("Es el único administrador: no se puede borrar.");
   await db.delete(users).where(eq(users.id, userId));
 }
 

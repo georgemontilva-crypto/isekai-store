@@ -1956,6 +1956,7 @@ function FAQSection() {
 
 // ============ SECCIÓN: USUARIOS ============
 function UsersSection() {
+  const utils = trpc.useUtils();
   const { data: users = [] } = trpc.users.list.useQuery({});
   const updateRole = trpc.users.updateRole.useMutation();
 
@@ -1972,7 +1973,15 @@ function UsersSection() {
               <p className="text-xs text-[#999] truncate">{user.email}</p>
             </div>
             <select value={user.role}
-              onChange={e => updateRole.mutate({ userId: user.id, role: e.target.value as 'user' | 'admin' })}
+              onChange={e => {
+                const rol = e.target.value as 'user' | 'admin';
+                const quien = user.name ?? user.email;
+                const pregunta = rol === 'admin'
+                  ? `¿Hacer administrador a ${quien}? Tendrá acceso completo al panel: pedidos, pagos, usuarios y configuración.`
+                  : `¿Quitarle el acceso de administrador a ${quien}?`;
+                if (window.confirm(pregunta)) updateRole.mutate({ userId: user.id, role: rol }, { onError: err => alert(err.message), onSuccess: () => utils.users.list.invalidate() });
+                else e.target.value = user.role;
+              }}
               className="text-xs border border-[#e5e5e5] rounded-lg px-2 py-1 outline-none bg-white">
               <option value="user">Cliente</option>
               <option value="admin">Admin</option>
