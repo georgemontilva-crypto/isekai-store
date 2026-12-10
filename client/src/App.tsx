@@ -70,10 +70,11 @@ const BlogPost = lazy(() => import("./pages/BlogPost"));
 const Collections = lazy(() => import("./pages/Collections"));
 import { trpc } from "@/lib/trpc";
 import { useSocket } from "./hooks/useSocket";
-import { APP, ES_APP, ES_GUILD, ES_MARCAS, ES_PASS, enLaWeb } from "@/lib/appActual";
+import { APP, ES_APP, ES_GUILD, ES_MARCAS, ES_PASS, ES_TIENDA, enLaWeb } from "@/lib/appActual";
 import { useApps } from "@/lib/appsAparte";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { esGestor } from "@/admin/permisos";
+import { carritoActual } from "@/contexts/CartContext";
 
 function WelcomeToastHandler() {
   const search = useSearch();
@@ -123,9 +124,9 @@ function ScrollToTop() {
  *   de="admin"   → app de Admin
  *   de="gestion" → pantallas del administrador que también están en la del Equipo
  */
-function SoloEnSuApp({ de, publico, children }: { de: "equipo" | "admin" | "gestion" | "guild" | "pass"; publico?: boolean; children: ReactNode }) {
+function SoloEnSuApp({ de, publico, children }: { de: "equipo" | "admin" | "gestion" | "guild" | "pass" | "tienda"; publico?: boolean; children: ReactNode }) {
   const apps = useApps();
-  const destino = de === "guild" ? apps.guild : de === "pass" ? apps.pass : de === "admin" ? apps.admin : de === "gestion" ? apps.admin ?? apps.equipo : apps.equipo;
+  const destino = de === "tienda" ? apps.tienda : de === "guild" ? apps.guild : de === "pass" ? apps.pass : de === "admin" ? apps.admin : de === "gestion" ? apps.admin ?? apps.equipo : apps.equipo;
 
   /* El QR impreso en cada boleto apunta a la web (/vender/CÓDIGO). Si lo abre
      el comprador con su cámara, sigue a su Level Pass aquí mismo; solo quien
@@ -145,6 +146,18 @@ function SoloEnSuApp({ de, publico, children }: { de: "equipo" | "admin" | "gest
       window.location.replace(`/api/auth/pasar?a=guild&ir=${encodeURIComponent(ir)}`);
       return;
     }
+    // A la tienda, con su pase (quien ya entró sigue con su sesión) y a la
+    // misma página: /tienda es la portada de la tienda
+    if (de === "tienda") {
+      const ruta = window.location.pathname.replace(/^\/tienda(?=\/|$)/, "") || "/";
+      // El carrito de quien no ha entrado se lleva también
+      const q = new URLSearchParams(window.location.search);
+      const carrito = carritoActual();
+      if (!isAuthenticated && carrito) q.set("carrito", carrito);
+      const consulta = q.toString() ? `?${q}` : "";
+      window.location.replace(`/api/auth/pasar?a=tienda&ir=${encodeURIComponent(ruta + consulta)}`);
+      return;
+    }
     // Al Level Pass también, con el boleto del enlace (?boleto=) en la ruta:
     // el pase solo acepta rutas simples
     if (de === "pass") {
@@ -154,9 +167,9 @@ function SoloEnSuApp({ de, publico, children }: { de: "equipo" | "admin" | "gest
       return;
     }
     window.location.replace(`${destino}${window.location.pathname}${window.location.search}`);
-  }, [mudar, destino, de]);
+  }, [mudar, destino, de, isAuthenticated]);
 
-  if (decidiendo || mudar) return <div className="min-h-screen bg-black" />;
+  if (decidiendo || mudar) return <div className={`min-h-screen ${de === "tienda" ? "bg-white" : "bg-black"}`} />;
   return <>{children}</>;
 }
 /** La Boletería en la web: la gestión (?v=) es del administrador, el resto del Equipo */
@@ -185,19 +198,19 @@ function Router() {
         <Route path="/fest-preview">{() => { window.location.replace("/"); return null; }}</Route>
         <Route path="/jefe-3d" component={Jefe3DPrueba} />
         <Route path="/koi-live" component={KoiEnVivo} />
-        <Route path="/tienda" component={Home} />
+        <Route path="/tienda">{() => <SoloEnSuApp de="tienda"><Home /></SoloEnSuApp>}</Route>
         <Route path="/world-fest">{() => { window.location.replace("/"); return null; }}</Route>
-        <Route path="/catalog" component={Catalog} />
-        <Route path="/product/:slug" component={ProductDetail} />
-        <Route path="/checkout" component={Checkout} />
-        <Route path="/checkout/success" component={CheckoutSuccess} />
-        <Route path="/account" component={Account} />
+        <Route path="/catalog">{() => <SoloEnSuApp de="tienda"><Catalog /></SoloEnSuApp>}</Route>
+        <Route path="/product/:slug">{() => <SoloEnSuApp de="tienda"><ProductDetail /></SoloEnSuApp>}</Route>
+        <Route path="/checkout">{() => <SoloEnSuApp de="tienda"><Checkout /></SoloEnSuApp>}</Route>
+        <Route path="/checkout/success">{() => <SoloEnSuApp de="tienda"><CheckoutSuccess /></SoloEnSuApp>}</Route>
+        <Route path="/account">{() => <SoloEnSuApp de="tienda"><Account /></SoloEnSuApp>}</Route>
         {/* El panel vive en admin.isekaiworld.co */}
         <Route path="/admin">{() => <SoloEnSuApp de="admin"><AdminRoute /></SoloEnSuApp>}</Route>
         <Route path="/nosotros" component={Nosotros} />
         <Route path="/faq" component={FAQ} />
         <Route path="/politicas" component={Politicas} />
-        <Route path="/cotizacion/:token" component={QuoteView} />
+        <Route path="/cotizacion/:token">{() => <SoloEnSuApp de="tienda"><QuoteView /></SoloEnSuApp>}</Route>
         {/* Invitación por QR: intencionalmente fuera del menú y del sitemap */}
         <Route path="/invitacion" component={Invitacion} />
         {/* Portal de tiendas: el QR del boleto apunta a /vender/TOKEN */}
@@ -239,9 +252,38 @@ function Router() {
         <Route path="/cosplay/dashboard">{() => <SoloEnSuApp de="guild"><CosplayDashboard /></SoloEnSuApp>}</Route>
         <Route path="/blog" component={Blog} />
         <Route path="/blog/:slug" component={BlogPost} />
-        <Route path="/collections" component={Collections} />
+        <Route path="/collections">{() => <SoloEnSuApp de="tienda"><Collections /></SoloEnSuApp>}</Route>
         <Route path="/404" component={NotFound} />
         <Route component={NotFound} />
+      </Switch>
+    </Suspense>
+  );
+}
+
+/**
+ * La tienda en su propia dirección (tienda.isekaiworld.co): su portada en
+ * «/», el catálogo, los productos, el pago, la cuenta y las cotizaciones,
+ * más las páginas de ayuda. Cualquier otra ruta (el evento, el Guild, el
+ * blog) es de la web y se abre allá.
+ */
+function RouterTienda() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-white" />}>
+      <Switch>
+        <Route path="/" component={Home} />
+        <Route path="/tienda"><Redirect to="/" replace /></Route>
+        <Route path="/catalog" component={Catalog} />
+        <Route path="/product/:slug" component={ProductDetail} />
+        <Route path="/checkout" component={Checkout} />
+        <Route path="/checkout/success" component={CheckoutSuccess} />
+        <Route path="/account" component={Account} />
+        <Route path="/collections" component={Collections} />
+        <Route path="/cotizacion/:token" component={QuoteView} />
+        <Route path="/nosotros" component={Nosotros} />
+        <Route path="/faq" component={FAQ} />
+        <Route path="/politicas" component={Politicas} />
+        <Route path="/sistema" component={SistemaPortal} />
+        <Route component={IrALaWeb} />
       </Switch>
     </Suspense>
   );
@@ -275,7 +317,8 @@ function Layout() {
     location.startsWith("/boleteria") ||
     location.startsWith("/acceso");
 
-  const esPortadaFest = location === "/" || location === "/evento" || location === "/mapa";
+  // En la tienda aparte, «/» es la portada de la tienda, no la del Fest
+  const esPortadaFest = !ES_TIENDA && (location === "/" || location === "/evento" || location === "/mapa");
 
   /**
    * Pantallas que funcionan como app (paneles con su propia barra inferior):
@@ -312,7 +355,7 @@ function Layout() {
       {/* La portada del Fest trae su propia cabecera */}
       {!esPaginaSola && !esPortadaFest && <Navbar />}
       <main className="min-h-screen">
-        <Router />
+        {ES_TIENDA ? <RouterTienda /> : <Router />}
       </main>
       {!esPanelApp && <Footer />}
       {!isAdmin && !esPaginaSola && location !== '/links' && <PopupManager />}

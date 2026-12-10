@@ -6,7 +6,8 @@
  *   guild.isekaiworld.co  → la app del Cosplay Guild (portal de los cosplayers)
  *   pass.isekaiworld.co   → la app del Level Pass (boletos, rango y misiones)
  *   marcas.isekaiworld.co → el portal de las marcas patrocinantes
- *   cualquier otra        → la web pública
+ *   tienda.isekaiworld.co → la tienda (catálogo, productos, carrito y pedidos)
+ *   cualquier otra        → la web pública (el evento y lo demás)
  *
  * Todas salen del mismo servidor; solo cambia lo que se muestra. Quien
  * entra por una app no ve la web ni tiene enlaces hacia ella.
@@ -15,15 +16,24 @@
  * el correo que tiene el rol. El Guild es una app ABIERTA: se entra con la
  * cuenta de siempre (correo o Google).
  */
-export type AppActual = "web" | "equipo" | "admin" | "guild" | "pass" | "marcas";
+export type AppActual = "web" | "equipo" | "admin" | "guild" | "pass" | "marcas" | "tienda";
 
 const anfitrion = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
 
-export const APP: AppActual = anfitrion.startsWith("equipo.") ? "equipo" : anfitrion.startsWith("admin.") ? "admin" : anfitrion.startsWith("guild.") ? "guild" : anfitrion.startsWith("pass.") ? "pass" : anfitrion.startsWith("marcas.") ? "marcas" : "web";
+export const APP: AppActual = anfitrion.startsWith("equipo.") ? "equipo" : anfitrion.startsWith("admin.") ? "admin" : anfitrion.startsWith("guild.") ? "guild" : anfitrion.startsWith("pass.") ? "pass" : anfitrion.startsWith("marcas.") ? "marcas" : anfitrion.startsWith("tienda.") ? "tienda" : "web";
 export const ES_APP = APP === "equipo" || APP === "admin";
 export const ES_GUILD = APP === "guild";
 export const ES_PASS = APP === "pass";
 export const ES_MARCAS = APP === "marcas";
+export const ES_TIENDA = APP === "tienda";
+
+/**
+ * Dirección pública de una página de la tienda, para enlaces y buscadores:
+ * en la tienda aparte, su propia dirección (/tienda es su portada); en la web,
+ * la de siempre.
+ */
+export const urlDeTienda = (ruta: string): string =>
+  ES_TIENDA ? `${window.location.origin}${ruta.replace(/^\/tienda(?=\/|\?|$)/, "") || "/"}` : `https://www.isekaiworld.co${ruta}`;
 
 /** Enlace a una página de la web pública desde cualquier app */
 export const enLaWeb = (ruta: string): string => (APP === "web" ? ruta : `https://www.isekaiworld.co${ruta}`);

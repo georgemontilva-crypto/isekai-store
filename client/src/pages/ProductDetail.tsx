@@ -16,6 +16,7 @@ import { toast } from "sonner";
 import { openLoginModal, urlPublica } from "@/const";
 import { useSEO } from "@/hooks/useSEO";
 import { PopupManager } from "@/components/PopupManager";
+import { urlDeTienda } from "@/lib/appActual";
 
 export default function ProductDetail() {
   const params = useParams<{ slug: string }>();
@@ -39,7 +40,7 @@ export default function ProductDetail() {
     title: product?.name ?? 'Producto',
     description: product?.description?.slice(0, 160),
     image: product?.images?.[0]?.url,
-    url: `https://www.isekaiworld.co/product/${product?.slug}`,
+    url: urlDeTienda(`/product/${product?.slug}`),
     type: 'product',
   });
 
@@ -61,7 +62,7 @@ export default function ProductDetail() {
         availability: (product.stock ?? 0) > 0
           ? 'https://schema.org/InStock'
           : 'https://schema.org/OutOfStock',
-        url: `https://www.isekaiworld.co/product/${product.slug}`,
+        url: urlDeTienda(`/product/${product.slug}`),
       },
     });
     document.head.appendChild(script);

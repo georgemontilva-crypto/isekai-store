@@ -38,6 +38,7 @@ import { reprocesarTanda, pendientesDeReprocesar } from "./reprocesarImagenes";
 import { estadoRaid, atacarRaid, iniciarRonda, resumenAdminRaid, reiniciarRaid } from "./raid";
 import * as patro from "./patrocinantes";
 import { permisosDe, esDelEquipo, limpiarPermisos } from "./permisos";
+import { enlaceTienda } from "./_core/apps";
 import { puedeUsarRuta, appsDeUsuario, APPS_GESTOR } from "./permisosAdmin";
 import { listarEquipo, asignarRol, quitarDelEquipo, pausarRol } from "./equipo";
 import { cargarPlantilla2027, vendidosPorTipo, beneficiosDe, canjearBono, entregarKit, participantesSorteo } from "./beneficios";
@@ -938,7 +939,7 @@ export const appRouter = router({
         </div>
         <p>Puedes seguir el estado de tu pedido en tiempo real desde tu cuenta.</p>
         <div style="text-align:center">
-          <a href="https://www.isekaiworld.co/account" class="btn">Ver mi pedido →</a>
+          <a href="${enlaceTienda("/account")}" class="btn">Ver mi pedido →</a>
         </div>
       `,
           `Tu pedido ${orderNumber} fue confirmado`

@@ -13,6 +13,7 @@ import { trpc } from "@/lib/trpc";
 import { useSocket } from "@/hooks/useSocket";
 import { useApps } from "@/lib/appsAparte";
 import { esGestor } from "@/admin/permisos";
+import { ES_TIENDA, enLaWeb } from "@/lib/appActual";
 
 const collectionImgs = [
   "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=400&q=80",
@@ -380,7 +381,10 @@ export default function Navbar() {
               </AnimatePresence>
             </div>
 
-            <Link href="/tienda" className="px-3.5 py-2 text-[13.5px] font-medium text-[#1a1a1a] hover:opacity-50 transition-opacity">Tienda</Link>
+            {/* En la tienda aparte, este enlace lleva de vuelta al evento (en la web) */}
+            {ES_TIENDA
+              ? <a href={enLaWeb("/")} className="px-3.5 py-2 text-[13.5px] font-medium text-[#1a1a1a] hover:opacity-50 transition-opacity">World Fest</a>
+              : <Link href="/tienda" className="px-3.5 py-2 text-[13.5px] font-medium text-[#1a1a1a] hover:opacity-50 transition-opacity">Tienda</Link>}
 
             {/* Cosplay Guild: en contorno, con el mismo latido y destello que
                 en el menú del teléfono para que atraiga la vista. */}

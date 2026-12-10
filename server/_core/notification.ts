@@ -1,3 +1,4 @@
+import { enlaceTienda } from "./apps";
 /**
  * Notificaciones via Resend — al owner y al cliente.
  *
@@ -138,7 +139,7 @@ export function emailTemplate(content: string, previewText: string = ''): string
             <span style="color:#3a3052">◆</span>
             <a href="${INSTAGRAM_DM}" style="color:#d8d0ea;text-decoration:none;margin:0 8px">Escríbenos</a>
             <span style="color:#3a3052">◆</span>
-            <a href="${APP_URL}" style="color:#d8d0ea;text-decoration:none;margin:0 8px">Tienda</a>
+            <a href="${enlaceTienda("/tienda")}" style="color:#d8d0ea;text-decoration:none;margin:0 8px">Tienda</a>
           </p>
           <p style="margin:0 0 6px;color:#7c6fa0;font-size:12px">© ${new Date().getFullYear()} Isekai World. Todos los derechos reservados.</p>
           <p style="margin:0;font-size:12px">
@@ -199,7 +200,7 @@ export async function notifyWelcome(userEmail: string, userName: string): Promis
     ⭐ Guardar tus favoritos<br/>
     💬 Contactarnos por Instagram</p>
     <div style="text-align:center">
-      <a href="${APP_URL}/catalog" class="btn">Explorar la tienda →</a>
+      <a href="${enlaceTienda("/catalog")}" class="btn">Explorar la tienda →</a>
     </div>
     <hr class="divider"/>
     <p style="font-size:13px;color:#999">Si no creaste esta cuenta, ignora este mensaje.</p>
@@ -225,7 +226,7 @@ export async function notifyCustomerOrderStatus(
     </div>
     <p>Puedes ver el detalle completo y el seguimiento en tiempo real desde tu cuenta.</p>
     <div style="text-align:center">
-      <a href="${APP_URL}/account" class="btn">Ver mi pedido →</a>
+      <a href="${enlaceTienda("/account")}" class="btn">Ver mi pedido →</a>
     </div>
     <hr class="divider"/>
     <p style="font-size:13px;color:#999">¿Tienes alguna duda? Escríbenos por Instagram y te ayudamos enseguida.</p>
@@ -518,7 +519,7 @@ export async function notifyQuoteReady(
     expiresAt?: Date | string | null;
   },
 ): Promise<boolean> {
-  const url = `https://www.isekaiworld.co/cotizacion/${datos.token}`;
+  const url = enlaceTienda(`/cotizacion/${datos.token}`);
   const total = parseFloat(datos.total) || 0;
   const pct = datos.depositPercent ?? 100;
   const abono = pct < 100 ? Math.round(total * (pct / 100) * 100) / 100 : null;

@@ -18,6 +18,7 @@ export function useApps() {
     guild: enWeb ? data?.guild ?? null : null,
     pass: enWeb ? data?.pass ?? null : null,
     marcas: enWeb ? data?.marcas ?? null : null,
+    tienda: enWeb ? data?.tienda ?? null : null,
     cargando: enWeb && isLoading,
   };
 }

@@ -41,7 +41,27 @@ const CartContext = createContext<CartContextType | undefined>(undefined);
 
 const SESSION_KEY = "isekai-session-id";
 
+/**
+ * Al pasar de la web a la tienda aparte, el carrito de quien no ha entrado
+ * viaja en la dirección (?carrito=…): se adopta si aquí todavía no hay uno.
+ */
+function adoptarCarritoDeLaWeb() {
+  try {
+    const url = new URL(window.location.href);
+    const traido = url.searchParams.get("carrito");
+    if (!traido) return;
+    if (/^[A-Za-z0-9_-]{10,64}$/.test(traido) && !localStorage.getItem(SESSION_KEY)) localStorage.setItem(SESSION_KEY, traido);
+    url.searchParams.delete("carrito");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+  } catch { /* modo privado */ }
+}
+/** El carrito sin cuenta, para llevarlo a la tienda aparte */
+export function carritoActual(): string | null {
+  try { return localStorage.getItem(SESSION_KEY); } catch { return null; }
+}
+
 function getSessionId(): string {
+  adoptarCarritoDeLaWeb();
   let id = localStorage.getItem(SESSION_KEY);
   if (!id) {
     id = nanoid();

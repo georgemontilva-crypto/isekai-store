@@ -10,4 +10,4 @@ Disallow: /guild/mejoras
 Disallow: /worldfest/pass
 Disallow: /stands/saldo
 
-Sitemap: https://isekaiworld.co/sitemap.xml
+Sitemap: https://www.isekaiworld.co/sitemap.xml

@@ -23,6 +23,7 @@ import { motion } from "framer-motion";
 import FeaturedProductCard from "@/components/FeaturedProductCard";
 import { useLang } from "@/i18n/LangContext";
 import { useSEO } from "@/hooks/useSEO";
+import { urlDeTienda } from "@/lib/appActual";
 
 /* ─── Collections ─── */
 /* ─── Tab categories ─── */
@@ -189,7 +190,7 @@ export default function Home() {
   useSEO({
     title: 'Tienda — Figuras y props de cosplay a medida',
     description: 'Figuras, props y piezas de cosplay impresas en 3D, hechas a medida para que tu personaje se vea como lo imaginaste.',
-    url: 'https://www.isekaiworld.co/tienda',
+    url: urlDeTienda('/tienda'),
   });
 
   const { t } = useLang();
