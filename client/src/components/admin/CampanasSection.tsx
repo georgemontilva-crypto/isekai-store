@@ -336,10 +336,11 @@ export default function CampanasSection() {
                     <button onClick={() => enviar.mutate({ id: c.id })} disabled={enviar.isPending} title="Continúa solo con quienes no lo recibieron"
                       className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold text-amber-300 hover:text-white"><RotateCcw size={12} /> Reanudar</button>
                   )}
-                  <button onClick={() => setEditando(aBorrador(c, true))} title="Duplicar como borrador" className="p-2 text-[#8a8494] hover:text-white"><Copy size={14} /></button>
+                  <button onClick={() => setEditando(aBorrador(c, true))} title="Duplicar como borrador" aria-label={`Duplicar «${c.asunto}» como borrador`} className="p-2 text-[#8a8494] hover:text-white"><Copy size={14} /></button>
                   {c.estado === "borrador" && (
                     <button
                       title="Eliminar borrador"
+                      aria-label={`Eliminar el borrador «${c.asunto}»`}
                       onClick={() => confirmar({ titulo: "Eliminar este borrador", mensaje: `«${c.asunto}» se borra para siempre.`, confirmar: "Eliminar", peligro: true })
                         .then(ok => { if (ok) borrar.mutate({ id: c.id }); })}
                       className="p-2 text-[#8a8494] hover:text-[#f87171]"

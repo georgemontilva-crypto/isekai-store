@@ -231,3 +231,34 @@ html .eq.eq.eq .ped__sub { color: var(--ash) !important; }
 .eq.pa .pa-top strong { font-variant-numeric: tabular-nums; }
 /* Tarjetas que vienen del panel anterior: se les deja su propio estilo */
 .eq.pa .pa-viejo { font-family: Inter, system-ui, sans-serif; font-size: 0.9375rem; line-height: 1.5; }
+
+/* Ajustes */
+.eq .aj-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 14px 18px; }
+.eq .aj-ancho { grid-column: 1 / -1; }
+.eq .aj-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.eq .aj-interruptor { display: flex; align-items: flex-start; gap: 12px; min-height: 44px; cursor: pointer; }
+.eq .aj-interruptor input { appearance: none; flex: none; position: relative; width: 46px; height: 26px; margin-top: 2px; border: 1px solid var(--line-soft); border-radius: 999px; background: rgba(246, 238, 243, 0.12); transition: background-color 0.18s; cursor: pointer; }
+.eq .aj-interruptor input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--bone); transition: transform 0.18s; }
+.eq .aj-interruptor input:checked { background: var(--mg); border-color: var(--mg); }
+.eq .aj-interruptor input:checked::after { transform: translateX(20px); }
+.eq .aj-interruptor input:focus-visible { outline: 2px solid var(--mg-hot); outline-offset: 2px; }
+.eq .aj-interruptor span { display: grid; gap: 2px; }
+.eq .aj-interruptor small { color: var(--ash); font-size: 0.875rem; }
+@media (prefers-reduced-motion: reduce) { .eq .aj-interruptor input, .eq .aj-interruptor input::after { transition: none; } }
+
+/* Finanzas */
+.eq .fin-verde { color: #4ade80; }
+.eq .fin-oro { color: var(--gold); }
+.eq .fin-resumen > div small { display: block; color: var(--ash); font-size: 0.8125rem; }
+.eq .fin-mov { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
+.eq .fin-mov__monto { flex: none; font-variant-numeric: tabular-nums; }
+.eq .fin-mes { text-transform: capitalize; }
+.eq .fin-barra { display: block; height: 6px; margin-top: 6px; background: rgba(246, 238, 243, 0.08); }
+.eq .fin-barra span { display: block; height: 100%; background: var(--mg); }
+.eq .fin-movs { margin-top: 12px; }
+
+/* Comunidad */
+.eq .com-fila { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
+.eq .com-fila .rows__main { min-width: 0; flex: 1 1 260px; }
+.eq .com-fila .rows__main small { overflow-wrap: anywhere; }
+.eq .com-acciones { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }

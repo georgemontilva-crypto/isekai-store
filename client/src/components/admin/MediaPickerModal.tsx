@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { X, Upload, Loader2, Check, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
@@ -29,6 +29,12 @@ export default function MediaPickerModal({ onPick, onClose }: Props) {
   const [uploading, setUploading] = useState(false);
 
   const borrarAsset = trpc.media.delete.useMutation();
+  // Esc cierra la biblioteca
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [onClose]);
 
   /** Borra un archivo de la biblioteca, avisando si está en uso */
   const borrar = async (m: any) => {
@@ -84,6 +90,9 @@ export default function MediaPickerModal({ onPick, onClose }: Props) {
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Elegir de la biblioteca"
         onClick={e => e.stopPropagation()}
         className="rounded-2xl flex w-full max-w-4xl flex-col bg-white shadow-2xl"
         style={{

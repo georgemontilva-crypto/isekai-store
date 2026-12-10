@@ -124,10 +124,10 @@ export default function MediaLibrary({ onGoToTab }: Props) {
       </div>
 
       {error && (
-        <div className="mb-6 rounded-xl border border-[#e5007d]/40 bg-[#e5007d]/5 p-4">
-          <p className="text-xs font-bold uppercase tracking-widest text-[#e5007d]">No se pudo completar</p>
-          <p className="mt-1 text-[13px] text-[#111]">{error}</p>
-          <button onClick={() => setError("")} className="mt-2 text-[11px] font-bold text-[#666] underline">
+        <div role="alert" className="mb-6 rounded-xl border border-[#e5007d]/40 bg-[#e5007d]/5 p-4">
+          <p className="text-xs font-bold uppercase tracking-widest text-[#ff4fa8]">No se pudo completar</p>
+          <p className="mt-1 text-[13px] text-[#f6eef3]">{error}</p>
+          <button onClick={() => setError("")} className="mt-2 text-[11px] font-bold text-[#b5a4ae] underline">
             Entendido
           </button>
         </div>

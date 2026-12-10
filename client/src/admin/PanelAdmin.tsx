@@ -16,6 +16,14 @@ import Sugerencias, { useSugerenciasNuevas } from "./Sugerencias";
 import TarjetaRuedaPrensa from "@/components/admin/TarjetaRuedaPrensa";
 import TarjetaDemoLevelPass from "@/components/admin/TarjetaDemoLevelPass";
 import ActivarNotificaciones from "@/components/admin/ActivarNotificaciones";
+import TasaDelDia from "./TasaDelDia";
+import { Configuracion } from "./Ajustes";
+import { Finanzas } from "./Finanzas";
+import { Usuarios, Suscriptores } from "./Comunidad";
+import CampanasSection from "@/components/admin/CampanasSection";
+import { ModalConfirmar } from "@/components/admin/ui";
+import MediaLibrary from "@/components/admin/MediaLibrary";
+import GiftCardsSection from "@/components/admin/GiftCardsSection";
 import "@fontsource-variable/saira/wdth.css";
 import "@/styles/equipo.css";
 import "@/styles/panel.css";
@@ -58,14 +66,7 @@ function areaDeUrl(q: URLSearchParams): Area {
 type Vieja = { texto: string; detalle: string; pc: string; tel?: string; href?: string };
 const POR_REHACER: Partial<Record<Area, Vieja[]>> = {
   pedidos: [{ texto: "Crear un pedido a mano", detalle: "Para ventas por WhatsApp o en persona", pc: "orders", tel: "newOrder" }],
-  tienda: [
-    { texto: "Imágenes y video", detalle: "Lo que se ve en la portada y las vitrinas", pc: "media", tel: "media" },
-    { texto: "Tarjetas de regalo", detalle: "Crear y consultar tarjetas", pc: "giftcards", tel: "giftcards" },
-  ],
   comunidad: [
-    { texto: "Usuarios", detalle: "Las cuentas registradas", pc: "users", tel: "users" },
-    { texto: "Suscriptores", detalle: "Quienes dejaron su correo", pc: "subscribers", tel: "subscribers" },
-    { texto: "Campañas", detalle: "Correos a clientes y suscriptores", pc: "campanas", tel: "campanas" },
   ],
   web: [
     { texto: "Blog", detalle: "Artículos y comentarios", pc: "blog", tel: "blog" },
@@ -73,10 +74,7 @@ const POR_REHACER: Partial<Record<Area, Vieja[]>> = {
     { texto: "Popups", detalle: "Avisos emergentes de la tienda", pc: "popups" },
     { texto: "LinkBio", detalle: "Los enlaces de la bio de Instagram", pc: "linkbio" },
   ],
-  ajustes: [
-    { texto: "Configuración", detalle: "Tasa del día, datos de la tienda, portada y redes", pc: "settings" },
-    { texto: "Pagos y finanzas", detalle: "Movimientos y resumen de lo cobrado", pc: "payments", tel: "finanzas" },
-  ],
+
 };
 
 function enlaceViejo(v: Vieja, telefono: boolean) {
@@ -103,43 +101,26 @@ function PorRehacer({ area, telefono }: { area: Area; telefono: boolean }) {
   );
 }
 
-/** Hoy en Caracas, AAAA-MM-DD */
 const hoyCaracas = () => new Date(Date.now() - 4 * 3600_000).toISOString().slice(0, 10);
 const dinero = (n: number) => "$" + (Number(n) || 0).toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-/** La tasa en bolívares con la que se cobran Pago Móvil y transferencias: se cambia aquí todos los días */
-function TasaDelDia() {
-  const utils = trpc.useUtils();
-  const { data: ajustes } = trpc.settings.getAll.useQuery();
-  const actual = parseFloat(ajustes?.["bs_rate"] ?? "");
-  const cuando = ajustes?.["bs_rate_updated"] ? new Date(ajustes["bs_rate_updated"]) : null;
-  const deHoy = cuando ? new Date(cuando.getTime() - 4 * 3600_000).toISOString().slice(0, 10) === hoyCaracas() : false;
-  const [valor, setValor] = useState("");
-  const guardar = trpc.settings.upsert.useMutation();
-  const enviar = async (e: FormEvent) => {
-    e.preventDefault();
-    const n = parseFloat(valor.replace(",", "."));
-    if (!Number.isFinite(n) || n <= 0) { toast.error("Escribe la tasa: por ejemplo 245,80"); return; }
-    if (Number.isFinite(actual) && actual > 0 && (n > actual * 1.5 || n < actual * 0.5) && !window.confirm(`La tasa cambia mucho: de Bs ${actual.toLocaleString("es-VE")} a Bs ${n.toLocaleString("es-VE")}. ¿Es correcta?`)) return;
-    try {
-      await guardar.mutateAsync({ key: "bs_rate", value: String(n) });
-      await guardar.mutateAsync({ key: "bs_rate_updated", value: new Date().toISOString() });
-      void utils.settings.getAll.invalidate(); setValor("");
-      toast.success(`Tasa del día: Bs ${n.toLocaleString("es-VE", { minimumFractionDigits: 2 })} por dólar`);
-    } catch (err: any) { toast.error(err?.message ?? "No se pudo guardar"); }
+/** Pestañas dentro de un área, recordadas en la dirección (?parte=…) */
+function SubAreas({ id, partes }: { id: string; partes: [string, string, React.ReactNode][] }) {
+  const leer = () => { const v = new URLSearchParams(window.location.search).get("parte"); return partes.some(p => p[0] === v) ? v! : partes[0][0]; };
+  const [parte, setParte] = useState(leer);
+  useEffect(() => { const f = () => setParte(leer()); window.addEventListener("popstate", f); return () => window.removeEventListener("popstate", f); }); // eslint-disable-line react-hooks/exhaustive-deps
+  const elegir = (v: string) => {
+    setParte(v);
+    const q = new URLSearchParams(window.location.search); q.set("parte", v);
+    window.history.replaceState(null, "", `/admin?${q}`);
   };
   return (
-    <Panel title="Tasa del día" lead="Con esta tasa se calculan los precios en bolívares de Pago Móvil y transferencias.">
-      <div className="pa-tasa">
-        <p className="pa-tasa__valor">{Number.isFinite(actual) && actual > 0 ? <>Bs {actual.toLocaleString("es-VE", { minimumFractionDigits: 2 })} <small>por dólar</small></> : <small>Sin tasa</small>}</p>
-        <p className={deHoy ? "pa-tenue" : "pa-aviso-oro"}>{cuando ? `${deHoy ? "Actualizada hoy" : "No se ha actualizado hoy"} · ${cuando.toLocaleString("es-VE", { dateStyle: "short", timeStyle: "short" })}` : "Nunca se ha guardado"}</p>
+    <>
+      <div className="tabs" role="tablist" aria-label={`Partes de ${id}`}>
+        {partes.map(([v, t]) => <button key={v} type="button" role="tab" aria-selected={parte === v} className={parte === v ? "is-active" : undefined} onClick={() => elegir(v)}>{t}</button>)}
       </div>
-      <form className="form form--inline" onSubmit={enviar}>
-        <label className="field"><span className="field__label">Nueva tasa (Bs por dólar)</span>
-          <input value={valor} onChange={e => setValor(e.target.value)} inputMode="decimal" placeholder={Number.isFinite(actual) ? String(actual).replace(".", ",") : "245,80"} /></label>
-        <button className="btn" type="submit" disabled={guardar.isPending || !valor.trim()}>{guardar.isPending ? "Guardando…" : "Guardar tasa"}</button>
-      </form>
-    </Panel>
+      {partes.find(p => p[0] === parte)?.[2]}
+    </>
   );
 }
 
@@ -255,7 +236,7 @@ export default function PanelAdmin() {
   const ir = useCallback((a: Area) => {
     setArea(a); setMas(false);
     const q = new URLSearchParams(window.location.search);
-    q.delete("tab"); q.delete("orden");
+    q.delete("tab"); q.delete("orden"); q.delete("parte");
     if (a === "inicio") q.delete("area"); else q.set("area", a);
     const url = `/admin${q.toString() ? `?${q}` : ""}`;
     if (url !== window.location.pathname + window.location.search) window.history.pushState(null, "", url);
@@ -273,6 +254,7 @@ export default function PanelAdmin() {
 
   return (
     <div className="eq pa">
+      <div className="pa-viejo"><ModalConfirmar /></div>
       <header className="eq__bar">
         <button type="button" className="eq__brand" onClick={() => ir("inicio")} aria-label="Inicio del panel">
           <img src="/icons/isekai-admin-192.png" alt="" className="pa__marca" />
@@ -304,11 +286,15 @@ export default function PanelAdmin() {
             <div className="pa__cuerpo" ref={cuerpo}>
               {area === "inicio" && <Inicio ir={ir} />}
               {area === "pedidos" && <Pedidos buscar={busqueda.get("orden") ?? ""} />}
-              {area === "tienda" && <Tienda />}
+              {area === "tienda" && <Tienda extras={[
+                { id: "imagenes", texto: "Imágenes y video", nodo: <Panel title="Imágenes y video" lead="Las imágenes y videos de la portada, las vitrinas, el Guild, la invitación y demás secciones de la web."><div className="pa-viejo"><MediaLibrary onGoToTab={t => ir(t === "products" || t === "categories" ? "tienda" : t === "blog" || t === "popups" || t === "faq" || t === "linkbio" ? "web" : t === "cosplay" ? "guild" : "ajustes")} /></div></Panel> },
+                { id: "regalos", texto: "Tarjetas de regalo", nodo: <Panel title="Tarjetas de regalo" lead="Crea tarjetas con saldo para regalar o compensar a un cliente."><div className="pa-viejo"><GiftCardsSection /></div></Panel> },
+              ]} />}
               {area === "cotizaciones" && <Cotizaciones verPedidos={() => ir("pedidos")} />}
               {area === "fest" && <><Fest /><HerramientasFest /></>}
               {area === "guild" && <Guild />}
-              {area === "comunidad" && <Sugerencias />}
+              {area === "comunidad" && <SubAreas id="comunidad" partes={[["sugerencias", "Sugerencias", <Sugerencias key="s" />], ["usuarios", "Usuarios", <Usuarios key="u" />], ["suscriptores", "Suscriptores", <Suscriptores key="n" />], ["campanas", "Campañas", <Panel key="c" title="Campañas" lead="Correos a tus clientes y suscriptores. Envíate una prueba antes de mandarla a todos."><div className="pa-viejo"><CampanasSection /></div></Panel>]]} />}
+              {area === "ajustes" && <SubAreas id="ajustes" partes={[["finanzas", "Pagos y finanzas", <Finanzas key="f" verPedidos={() => ir("pedidos")} />], ["config", "Configuración", <Configuracion key="c" />]]} />}
               {area !== "inicio" && <PorRehacer area={area} telefono={typeof window !== "undefined" && window.innerWidth < 768} />}
             </div>
           </main>
