@@ -1269,6 +1269,25 @@ export async function getAdminUsers() {
   return db.select({ id: users.id }).from(users).where(eq(users.role, 'admin'));
 }
 
+/** Misiones cumplidas (todas sus fases aprobadas): la cifra pública del perfil */
+export async function misionesCumplidas(cosplayerId: number): Promise<number> {
+  const db = await getDb();
+  if (!db) return 0;
+  try {
+    const [filas] = await db.execute(sql`
+      SELECT COUNT(*) AS n FROM (
+        SELECT s.activityId, COUNT(DISTINCT s.phase) AS fases, MAX(COALESCE(a.phases, 1)) AS total
+        FROM cosplaySubmissions s JOIN cosplayActivities a ON a.id = s.activityId
+        WHERE s.cosplayerId = ${cosplayerId} AND s.status = 'approved'
+        GROUP BY s.activityId HAVING fases >= total
+      ) t`) as any;
+    return Number(filas?.[0]?.n ?? 0);
+  } catch (e) {
+    console.error("[Guild] No se pudieron contar las misiones:", e);
+    return 0;
+  }
+}
+
 export async function getCosplayerByUsername(username: string) {
   const db = await getDb();
   if (!db) return null;
