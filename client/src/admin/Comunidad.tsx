@@ -5,14 +5,14 @@ import { trpc } from "@/lib/trpc";
 import { Badge, Confirmar, Panel, fecha } from "./ui";
 
 /**
- * Comunidad → Usuarios y Suscriptores.
+ * Personas y permisos (Ajustes generales) y Suscriptores (Web y comunidad).
  *
- * Usuarios: las cuentas registradas. Dar o quitar el acceso de administrador
- * y borrar una cuenta siempre se confirma; el servidor además impide quitarse
- * el acceso a uno mismo o dejar el panel sin administradores.
+ * Personas: quién entra al panel. Acceso completo (administrador), solo
+ * algunas apps (gestor) o ninguno. El servidor impide quitarse el acceso a uno
+ * mismo o dejar el panel sin administradores, y limita a cada gestor a sus apps.
  */
 
-type Usuario = { id: number; name: string | null; email: string | null; role: "user" | "admin"; loginMethod: string | null; createdAt: string | Date };
+type Usuario = { id: number; name: string | null; email: string | null; role: string; adminApps: string | null; loginMethod: string | null; createdAt: string | Date };
 type Suscriptor = { id: number; email: string; source: string; createdAt: string | Date };
 
 /** Espera a que se deje de escribir para buscar */
@@ -24,43 +24,89 @@ function useDemora<T>(v: T, ms = 300) {
 
 const METODO: Record<string, string> = { google: "Google", email: "Enlace por correo", magic: "Enlace por correo" };
 
+const NOMBRE_APP: Record<string, string> = { tienda: "Tienda", fest: "World Fest", guild: "Cosplay Guild", web: "Web y comunidad" };
+const appsDeTexto = (t: string | null | undefined) => String(t ?? "").split(",").map(x => x.trim()).filter(x => x in NOMBRE_APP);
+
+/** Editor de acceso de una persona: completo, solo algunas apps o ninguno */
+function Acceso({ u, nombre, alTerminar }: { u: Usuario; nombre: string; alTerminar: () => void }) {
+  const utils = trpc.useUtils();
+  const inicial: "todo" | "apps" | "nada" = u.role === "admin" ? "todo" : appsDeTexto(u.adminApps).length ? "apps" : "nada";
+  const [modo, setModo] = useState(inicial);
+  const [apps, setApps] = useState<string[]>(appsDeTexto(u.adminApps));
+  const rol = trpc.users.updateRole.useMutation();
+  const permisos = trpc.users.setApps.useMutation();
+  const ocupado = rol.isPending || permisos.isPending;
+  const guardar = async () => {
+    if (modo === "apps" && apps.length === 0) { toast.error("Elige al menos una app, o marca «Sin acceso al panel»"); return; }
+    try {
+      if (modo === "todo") { if (u.role !== "admin") await rol.mutateAsync({ userId: u.id, role: "admin" }); }
+      else {
+        if (u.role === "admin") await rol.mutateAsync({ userId: u.id, role: "user" });
+        await permisos.mutateAsync({ userId: u.id, apps: (modo === "apps" ? apps : []) as ("tienda" | "fest" | "guild" | "web")[] });
+      }
+      toast.success(modo === "todo" ? `${nombre} tiene acceso completo` : modo === "apps" ? `${nombre} gestiona: ${apps.map(a => NOMBRE_APP[a]).join(", ")}` : `${nombre} ya no entra al panel`);
+      void utils.users.invalidate();
+      alTerminar();
+    } catch (e: any) { toast.error(e?.message ?? "No se pudo guardar"); void utils.users.invalidate(); }
+  };
+  return (
+    <fieldset className="per__editor">
+      <legend className="field__label">Acceso de {nombre} al panel</legend>
+      <label className="per__op"><input type="radio" name={`acc-${u.id}`} checked={modo === "todo"} onChange={() => setModo("todo")} /><span><strong>Acceso completo</strong><small>Administrador: todas las apps, personas y ajustes generales</small></span></label>
+      <label className="per__op"><input type="radio" name={`acc-${u.id}`} checked={modo === "apps"} onChange={() => setModo("apps")} /><span><strong>Solo algunas apps</strong><small>Gestiona solo lo que marques; no ve personas ni ajustes generales</small></span></label>
+      {modo === "apps" && (
+        <div className="per__apps" role="group" aria-label="Apps que gestiona">
+          {Object.entries(NOMBRE_APP).map(([id, t]) => (
+            <label key={id} className="enc__check"><input type="checkbox" checked={apps.includes(id)} onChange={e => setApps(x => e.target.checked ? [...x, id] : x.filter(y => y !== id))} /> {t}</label>
+          ))}
+        </div>
+      )}
+      <label className="per__op"><input type="radio" name={`acc-${u.id}`} checked={modo === "nada"} onChange={() => setModo("nada")} /><span><strong>Sin acceso al panel</strong><small>Cliente de la web</small></span></label>
+      <div className="eq-acciones">
+        <button type="button" className="btn btn--small" disabled={ocupado} onClick={() => void guardar()}>{ocupado ? "Guardando…" : "Guardar acceso"}</button>
+        <button type="button" className="pa-accion" onClick={alTerminar}>Cancelar</button>
+      </div>
+    </fieldset>
+  );
+}
+
 export function Usuarios() {
   const { user: yo } = useAuth();
   const utils = trpc.useUtils();
-  const [rol, setRol] = useState<"all" | "user" | "admin">("all");
+  const [rol, setRol] = useState<"all" | "user" | "equipo">("equipo");
   const [buscar, setBuscar] = useState("");
+  const [editando, setEditando] = useState<number | null>(null);
   const q = useDemora(buscar.trim());
   const lista = trpc.users.list.useQuery({ role: rol, search: q || undefined }, { refetchOnMount: "always" });
   const stats = trpc.campanas.estadisticas.useQuery(undefined, { staleTime: 60_000 });
-  const admins = trpc.users.list.useQuery({ role: "admin" });
-  const listo = (t: string) => () => { toast.success(t); void utils.users.invalidate(); void utils.campanas.estadisticas.invalidate(); };
+  const equipo = trpc.users.list.useQuery({ role: "equipo" });
   const fallo = (e: { message: string }) => { toast.error(e.message); void utils.users.invalidate(); };
-  const cambiarRol = trpc.users.updateRole.useMutation({ onError: fallo });
-  const borrar = trpc.users.delete.useMutation({ onSuccess: listo("Cuenta borrada"), onError: fallo });
+  const borrar = trpc.users.delete.useMutation({ onSuccess: () => { toast.success("Cuenta borrada"); void utils.users.invalidate(); void utils.campanas.estadisticas.invalidate(); }, onError: fallo });
   const filas = (lista.data ?? []) as Usuario[];
   const visibles = filas.slice(0, 200);
 
   return (
-    <Panel title="Usuarios" lead="Las cuentas registradas en la web. Toca «Hacer admin» solo para personas de tu equipo: tendrán acceso a todo el panel.">
+    <Panel title="Personas y permisos" lead="Quién entra al panel y qué gestiona. Busca a la persona (tiene que haber creado su cuenta en la web) y toca «Acceso». El equipo del evento (puerta, tiendas, EXP) se maneja en World Fest → Equipo.">
       <dl className="stats stats--wide">
         <div><dt>Registrados</dt><dd>{stats.data?.usuarios ?? "—"}</dd></div>
         <div><dt>Nuevos este mes</dt><dd>{stats.data?.nuevosMes ?? "—"}</dd></div>
-        <div><dt>Administradores</dt><dd>{(admins.data ?? []).length}</dd></div>
+        <div><dt>Equipo del panel</dt><dd>{(equipo.data ?? []).length}</dd></div>
       </dl>
       <label className="field ped__buscar">
         <span className="field__label">Buscar</span>
         <input type="search" value={buscar} onChange={e => setBuscar(e.target.value)} placeholder="Nombre o correo" />
       </label>
-      <div className="tabs" role="tablist" aria-label="Filtrar por rol">
-        {([["all", "Todos"], ["user", "Clientes"], ["admin", "Administradores"]] as const).map(([v, t]) => (
+      <div className="tabs" role="tablist" aria-label="Filtrar personas">
+        {([["equipo", "Equipo del panel"], ["user", "Clientes"], ["all", "Todos"]] as const).map(([v, t]) => (
           <button key={v} type="button" role="tab" aria-selected={rol === v} className={rol === v ? "is-active" : undefined} onClick={() => setRol(v)}>{t}</button>
         ))}
       </div>
-      {lista.isLoading ? <p className="empty">Cargando…</p> : filas.length === 0 ? <p className="empty">{q ? `Nadie coincide con «${q}».` : "No hay cuentas en este filtro."}</p> : (
+      {lista.isLoading ? <p className="empty">Cargando…</p> : filas.length === 0 ? <p className="empty">{q ? `Nadie coincide con «${q}».` : rol === "equipo" ? "Solo tú tienes acceso al panel." : "No hay cuentas en este filtro."}</p> : (
         <ul className="rows">
           {visibles.map(u => {
             const soyYo = u.id === yo?.id;
             const nombre = u.name || u.email || `Cuenta ${u.id}`;
+            const mias = appsDeTexto(u.adminApps);
             return (
               <li key={u.id} className="com-fila">
                 <span className="rows__main">
@@ -68,14 +114,11 @@ export function Usuarios() {
                   <small>{u.email ?? "sin correo"} · {METODO[u.loginMethod ?? ""] ?? u.loginMethod ?? "—"} · desde {fecha(u.createdAt)}</small>
                 </span>
                 <span className="com-acciones">
-                  {u.role === "admin" ? <Badge tone="hot">Admin</Badge> : <Badge>Cliente</Badge>}
-                  {!soyYo && (u.role === "admin"
-                    ? <Confirmar texto="Quitar admin" pregunta={`¿Quitarle el acceso de administrador a ${nombre}?`} si="Sí, quitar" disabled={cambiarRol.isPending}
-                        onSi={() => cambiarRol.mutate({ userId: u.id, role: "user" }, { onSuccess: listo(`${nombre} ya no es administrador`) })} />
-                    : <Confirmar texto="Hacer admin" pregunta={`¿Dar acceso completo al panel a ${nombre}? Verá pedidos, pagos, usuarios y configuración.`} si="Sí, dar acceso" disabled={cambiarRol.isPending}
-                        onSi={() => cambiarRol.mutate({ userId: u.id, role: "admin" }, { onSuccess: listo(`${nombre} ahora es administrador`) })} />)}
+                  {u.role === "admin" ? <Badge tone="hot">Acceso completo</Badge> : mias.length ? <Badge tone="ok">{mias.map(a => NOMBRE_APP[a]).join(" · ")}</Badge> : <Badge>Cliente</Badge>}
+                  {!soyYo && editando !== u.id && <button type="button" className="pa-accion" onClick={() => setEditando(u.id)}>Acceso</button>}
                   {!soyYo && <Confirmar texto="Borrar" pregunta={`¿Borrar la cuenta de ${nombre}? Sus pedidos se conservan, pero no podrá entrar con esa cuenta.`} si="Sí, borrar" disabled={borrar.isPending} onSi={() => borrar.mutate({ userId: u.id })} />}
                 </span>
+                {editando === u.id && <Acceso u={u} nombre={nombre} alTerminar={() => setEditando(null)} />}
               </li>
             );
           })}

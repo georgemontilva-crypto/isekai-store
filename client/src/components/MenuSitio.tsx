@@ -7,6 +7,7 @@ import { openLoginModal } from "@/const";
 import { useLang } from "@/i18n/LangContext";
 import { trpc } from "@/lib/trpc";
 import { useApps } from "@/lib/appsAparte";
+import { esGestor } from "@/admin/permisos";
 
 /**
  * El menú de toda la web: el mismo en la portada del Fest y en el resto de
@@ -24,7 +25,7 @@ export default function MenuSitio({ abierto, onCerrar, pie }: { abierto: boolean
   const portales = usePortales();
   // El panel de administración vive en su app: en la web solo aparece mientras esa app no funcione
   const apps = useApps();
-  const panelAqui = user?.role === "admin" && !apps.admin && !apps.cargando;
+  const panelAqui = esGestor(user as any) && !apps.admin && !apps.cargando;
   const { lang, toggleLang } = useLang();
   const en = lang === "en";
   const { data: ajustes } = trpc.settings.getAll.useQuery();

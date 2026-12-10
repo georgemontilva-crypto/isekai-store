@@ -73,6 +73,7 @@ import { useSocket } from "./hooks/useSocket";
 import { APP, ES_APP, ES_GUILD, ES_MARCAS, ES_PASS, enLaWeb } from "@/lib/appActual";
 import { useApps } from "@/lib/appsAparte";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { esGestor } from "@/admin/permisos";
 
 function WelcomeToastHandler() {
   const search = useSearch();
@@ -348,7 +349,7 @@ function LayoutApp() {
   useEffect(() => { document.title = APP === "admin" ? "Isekai World · Admin" : "Isekai World · Equipo"; }, [location]);
   const { user } = useAuth();
   // La piel de la app no se le pone al panel de administración (tiene la suya)
-  const enAdmin = APP === "admin" && user?.role === "admin" && (location === "/" || location.startsWith("/admin"));
+  const enAdmin = APP === "admin" && esGestor(user as any) && (location === "/" || location.startsWith("/admin"));
   return (
     <>
       <ScrollToTop />

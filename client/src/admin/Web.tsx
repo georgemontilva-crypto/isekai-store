@@ -149,7 +149,7 @@ export function LinkBioAdmin() {
           <div className="web-ancho"><button className="btn btn--small" type="submit" disabled={bio === null || guardarBio.isPending}>Guardar texto</button></div>
         </form>
       </Panel>
-      <Panel title="Enlaces" lead="En el orden en que aparecen. Las imágenes de la página se cambian en Tienda → Imágenes y video." action={!editando ? <button type="button" className="btn btn--small" onClick={() => setEditando({ label: "", url: "" })}>Nuevo enlace</button> : undefined}>
+      <Panel title="Enlaces" lead="En el orden en que aparecen. Las imágenes de la página se cambian en Web y comunidad → Imágenes y video." action={!editando ? <button type="button" className="btn btn--small" onClick={() => setEditando({ label: "", url: "" })}>Nuevo enlace</button> : undefined}>
         {editando && (
           <form className="form web-form" onSubmit={guardar} noValidate>
             <label className="field"><span className="field__label">Texto del botón</span><input value={editando.label ?? ""} onChange={e => setEditando(x => ({ ...x, label: e.target.value }))} maxLength={120} autoFocus placeholder="Compra tu entrada" /></label>

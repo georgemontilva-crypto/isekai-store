@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { Panel, Badge, Confirmar, num, dinero, fecha, paraWhatsApp } from "./ui";
@@ -361,7 +361,7 @@ function Ficha({ e, verPedidos }: { e: Encargo; verPedidos: () => void }) {
 }
 
 /** Alta en un paso: lo mínimo para no dejar de anotar un encargo */
-function NuevoEncargo({ alTerminar }: { alTerminar: (id?: number) => void }) {
+export function NuevoEncargo({ alTerminar }: { alTerminar: (id?: number) => void }) {
   const utils = trpc.useUtils();
   const subir = useSubirImagen();
   const [d, setD] = useState({ titulo: "", cliente: "", tel: "", total: "", pct: "50", entrega: "", detalles: "" });
@@ -435,12 +435,20 @@ function NuevoEncargo({ alTerminar }: { alTerminar: (id?: number) => void }) {
   );
 }
 
-export default function Cotizaciones({ verPedidos }: { verPedidos: () => void }) {
+export default function Cotizaciones({ verPedidos, abrir }: { verPedidos: () => void; abrir?: number | null }) {
   const todos = trpc.encargos.lista.useQuery(undefined, { refetchInterval: 60_000, refetchOnMount: "always" });
   const [etapa, setEtapa] = useState<Etapa>("por_cobrar");
   const [buscar, setBuscar] = useState("");
   const [abierto, setAbierto] = useState<number | null>(null);
-  const [nuevo, setNuevo] = useState(false);
+  // Un encargo recién creado (o pedido desde fuera) se abre en su pestaña
+  const [porAbrir, setPorAbrir] = useState<number | null>(abrir ?? null);
+  useEffect(() => { if (abrir) setPorAbrir(abrir); }, [abrir]);
+  useEffect(() => {
+    if (!porAbrir) return;
+    const x = ((todos.data ?? []) as unknown as Encargo[]).find(v => v.id === porAbrir);
+    if (x) { setBuscar(""); setEtapa(x.etapa); setAbierto(x.id); setPorAbrir(null); }
+    else if (!todos.isFetching) void todos.refetch();
+  }, [porAbrir, todos.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const items = (todos.data ?? []) as unknown as Encargo[];
   const q = buscar.trim().toLowerCase();
@@ -453,9 +461,7 @@ export default function Cotizaciones({ verPedidos }: { verPedidos: () => void })
   const tarde = items.filter(atrasado).length;
 
   return (
-    <Panel title="Encargos" lead="Piezas a medida que se pagan por partes. Anota cada pago y mueve el encargo hasta entregarlo."
-      action={<button className="btn btn--small" type="button" onClick={() => setNuevo(n => !n)}>{nuevo ? "Cerrar" : "Nuevo encargo"}</button>}>
-      {nuevo && <div className="tie__nuevo"><NuevoEncargo alTerminar={id => { setNuevo(false); if (id) { setBuscar(""); setEtapa("por_cobrar"); setAbierto(id); void todos.refetch().then(r => { const x = (r.data as unknown as Encargo[] | undefined)?.find(v => v.id === id); if (x) setEtapa(x.etapa); }); } }} /></div>}
+    <Panel title="Encargos" lead="Piezas a medida que se pagan por partes. Anota cada pago y mueve el encargo hasta entregarlo. Para anotar uno nuevo usa «Nueva venta».">
 
       {items.length > 0 && (
         <div className="enc__resumen" role="status">

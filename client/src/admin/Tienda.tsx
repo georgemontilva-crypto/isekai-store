@@ -380,29 +380,9 @@ function Colecciones({ colecciones, cargando }: { colecciones: Coleccion[]; carg
   );
 }
 
-/** Partes extra de la tienda que vienen de fuera (imágenes, tarjetas de regalo) */
-export type ParteTienda = { id: string; texto: string; nodo: ReactNode };
-
-export default function Tienda({ extras = [] }: { extras?: ParteTienda[] }) {
-  const [vista, setVista] = useState<string>(() => {
-    const v = new URLSearchParams(window.location.search).get("parte");
-    return v && (v === "colecciones" || extras.some(e => e.id === v)) ? v : "productos";
-  });
-  const elegir = (v: string) => {
-    setVista(v);
-    const q = new URLSearchParams(window.location.search); q.set("parte", v);
-    window.history.replaceState(null, "", `/admin?${q}`);
-  };
+/** Productos o colecciones; lo elige el menú del panel de la Tienda */
+export default function Tienda({ vista }: { vista: "productos" | "colecciones" }) {
   const colecciones = trpc.categories.listAdmin.useQuery();
   const lista = (colecciones.data ?? []) as unknown as Coleccion[];
-  return (
-    <>
-      <div className="tabs" role="tablist" aria-label="Partes de la tienda">
-        <button type="button" role="tab" aria-selected={vista === "productos"} className={vista === "productos" ? "is-active" : undefined} onClick={() => elegir("productos")}>Productos</button>
-        <button type="button" role="tab" aria-selected={vista === "colecciones"} className={vista === "colecciones" ? "is-active" : undefined} onClick={() => elegir("colecciones")}>Colecciones{lista.length ? <span className="tabs__n">{lista.length}</span> : null}</button>
-        {extras.map(e => <button key={e.id} type="button" role="tab" aria-selected={vista === e.id} className={vista === e.id ? "is-active" : undefined} onClick={() => elegir(e.id)}>{e.texto}</button>)}
-      </div>
-      {vista === "productos" ? <Productos colecciones={lista} /> : vista === "colecciones" ? <Colecciones colecciones={lista} cargando={colecciones.isLoading} /> : extras.find(e => e.id === vista)?.nodo}
-    </>
-  );
+  return vista === "productos" ? <Productos colecciones={lista} /> : <Colecciones colecciones={lista} cargando={colecciones.isLoading} />;
 }

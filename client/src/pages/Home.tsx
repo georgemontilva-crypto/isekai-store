@@ -145,16 +145,9 @@ function SaleSlider() {
    se desplaza en bucle, así el movimiento no tiene principio ni final visible.
    Se pausa al pasar por encima para poder leer un logo concreto. */
 function AliadosSection() {
-  const { data: settings } = trpc.settings.getAll.useQuery();
-
-  // Hasta ocho aliados, configurables desde el panel
-  const logos = [1, 2, 3, 4, 5, 6, 7, 8]
-    .map(n => ({
-      imagen: settings?.[`aliado_${n}_logo`],
-      nombre: settings?.[`aliado_${n}_nombre`] ?? "",
-      url: settings?.[`aliado_${n}_url`] ?? "",
-    }))
-    .filter(a => a.imagen);
+  // Los patrocinantes marcados «Mostrar en la tienda» (World Fest → Patrocinantes)
+  const { data } = trpc.patrocinantes.aliadosTienda.useQuery();
+  const logos = (data ?? []).filter(a => a.logo).map(a => ({ imagen: a.logo, nombre: a.nombre, url: a.enlace ?? "" }));
 
   if (logos.length === 0) return null;
 

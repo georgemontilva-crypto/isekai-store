@@ -72,7 +72,13 @@ export async function correoTieneAcceso(email: string, app: AppConPuerta): Promi
   const correo = limpio(email);
   if (!correo) return false;
   if (await esAdminPorCorreo(correo)) return true;
-  if (app === "admin") return false;
+  if (app === "admin") {
+    // Gestor de alguna app del panel
+    const db = await getDb();
+    if (!db) return false;
+    const r = await db.select({ apps: users.adminApps }).from(users).where(eq(users.email, correo));
+    return r.some(x => (x.apps ?? "").trim().length > 0);
+  }
   const db = await getDb();
   if (!db) return false;
   const [tiendas, porteros, personal, rueda] = await Promise.all([

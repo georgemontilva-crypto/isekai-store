@@ -62,6 +62,8 @@ async function startServer() {
     await asegurarTablasMarcas();
     const { asegurarColumnasEncargos } = await import("../encargos");
     await asegurarColumnasEncargos();
+    const { asegurarColumnaGestores } = await import("../permisosAdmin");
+    await asegurarColumnaGestores();
   } catch (e) { console.error("[Arranque] Patrocinantes:", e); }
   // Columnas nuevas del Cosplay Guild (antes de atender: la lista de entregas las lee)
   try {

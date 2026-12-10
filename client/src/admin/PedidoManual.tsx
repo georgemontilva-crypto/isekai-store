@@ -4,7 +4,7 @@ import { trpc } from "@/lib/trpc";
 import { Panel, dinero } from "./ui";
 
 /**
- * Pedidos → Crear un pedido a mano: ventas por WhatsApp, Instagram o en
+ * Nueva venta → Producto de la tienda: ventas por WhatsApp, Instagram o en
  * persona. El total sale de los artículos (el servidor lo recalcula), y si
  * el cliente dejó un abono queda registrado como pago para la contabilidad.
  */
@@ -20,9 +20,11 @@ function useDemora<T>(v: T, ms = 300) {
   return d;
 }
 
-export default function PedidoManual({ alCrear }: { alCrear: (numero: string) => void }) {
+export default function PedidoManual({ alCrear, alCerrar }: { alCrear: (numero: string) => void; alCerrar: () => void }) {
   const utils = trpc.useUtils();
-  const [abierto, setAbierto] = useState(false);
+  // Se abre desde «Nueva venta»; al cerrar vuelve a ella
+  const abierto = true;
+  const setAbierto = (v: boolean) => { if (!v) alCerrar(); };
   const [correo, setCorreo] = useState("");
   const [nombre, setNombre] = useState("");
   const [telefono, setTelefono] = useState("");
@@ -75,17 +77,8 @@ export default function PedidoManual({ alCrear }: { alCrear: (numero: string) =>
     });
   };
 
-  if (!abierto) {
-    return (
-      <div className="pm-abrir">
-        <button type="button" className="btn btn--small" onClick={() => setAbierto(true)}>Crear un pedido a mano</button>
-        <span className="pa-tenue">Para ventas por WhatsApp, Instagram o en persona</span>
-      </div>
-    );
-  }
-
   return (
-    <Panel title="Nuevo pedido a mano" lead="El cliente recibe el resumen por correo. Si ya pagó, el pedido entra directo a preparar." action={<button type="button" className="pa-accion" onClick={() => { reiniciar(); setAbierto(false); }}>Cancelar</button>}>
+    <Panel title="Nueva venta · producto de la tienda" lead="El cliente recibe el resumen por correo. Si ya pagó, el pedido entra directo a preparar." action={<button type="button" className="pa-accion" onClick={() => { reiniciar(); setAbierto(false); }}>Cancelar</button>}>
       <form className="form pm" onSubmit={enviar} noValidate>
         <fieldset className="pm-grupo">
           <legend className="ped__sub">Cliente</legend>

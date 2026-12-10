@@ -3,14 +3,15 @@ import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { useStandsSocket } from "@/hooks/useStandsSocket";
 import TableroFest from "@/components/admin/TableroFest";
+import TarjetaRuedaPrensa from "@/components/admin/TarjetaRuedaPrensa";
 import MapaStands, { type MesaPlano } from "@/components/fest/MapaStands";
 import { Panel, Badge, Confirmar, dinero, fecha, paraWhatsApp } from "./ui";
 import { useSubirImagen } from "./Tienda";
 import { useEvento, ComprasWeb, Boletos, Tipos, Equipo, Codigos, Eventos, PuestaAPunto, LevelPass, DiaDelEvento, TiendasConStand, type Tipo, type Orden, type Extra } from "./Boleteria";
 
 /**
- * World Fest: el tablero del evento, la venta de stands y los patrocinantes.
- * (La boletería y el Cosplay Guild son partes aparte, todavía por rehacer.)
+ * Panel del World Fest: tablero, boletería, evento, stands, equipo, Level
+ * Pass, patrocinantes y rueda de negocios.
  */
 const TIPO: Record<string, string> = { mercader: "Mercader", gremio: "Gremio", gran_gremio: "Gran Gremio" };
 const PRECIO: Record<string, number> = { mercader: 299, gremio: 399, gran_gremio: 499 };
@@ -351,7 +352,7 @@ const REDES_MARCA = [
   ["youtube", "YouTube", "@canal o enlace"], ["x", "X (Twitter)", "@marca o enlace"], ["whatsapp", "WhatsApp", "0414 123 4567"],
 ] as const;
 type RedMarca = typeof REDES_MARCA[number][0];
-type Patro = { id: number; nombre: string; imagenUrl: string; enlace: string | null; activo: boolean; vistas?: number; clics?: number;
+type Patro = { id: number; nombre: string; imagenUrl: string; enlace: string | null; activo: boolean; enTienda?: boolean; vistas?: number; clics?: number;
   logoUrl?: string | null; descripcion?: string | null; categoria?: string | null; beneficio?: string | null; ubicacion?: string | null; correoContacto?: string | null } & Partial<Record<RedMarca, string | null>>;
 type FormPatro = { id: number; nombre: string; enlace: string; imagenUrl: string; logoUrl: string; descripcion: string; categoria: string; beneficio: string; ubicacion: string; correoContacto: string } & Record<RedMarca, string>;
 const PATRO_VACIO: FormPatro = { id: 0, nombre: "", enlace: "", imagenUrl: "", logoUrl: "", descripcion: "", categoria: "", beneficio: "", ubicacion: "", correoContacto: "", instagram: "", tiktok: "", facebook: "", youtube: "", x: "", whatsapp: "" };
@@ -443,7 +444,7 @@ function Patrocinantes() {
   const campo = (k: keyof FormPatro) => ({ value: String(f[k]), onChange: (e: { target: { value: string } }) => setF(x => ({ ...x, [k]: e.target.value })) });
 
   return (
-    <Panel title="Patrocinantes" lead="Las marcas aliadas, en este orden. Su banner rota en el Level Pass y en la portada del Fest; al tocarlo se abre su perfil. Con un correo de contacto, la marca entra a su propio portal (marcas.isekaiworld.co) para editar su perfil y proponer beneficios.">
+    <Panel title="Patrocinantes" lead="Las marcas aliadas, en este orden: una sola lista para el Fest y la tienda. En el Fest su banner rota en el Level Pass y en la portada; con «Mostrar en la tienda» su logo sale en el carrusel de aliados de la tienda. Con un correo de contacto, la marca entra a su propio portal (marcas.isekaiworld.co) para editar su perfil y proponer beneficios.">
       <BeneficiosPorAprobar />
       <form className="form tie__nuevo" onSubmit={enviar}>
         <h3 className="ped__sub">{f.id ? `Editar ${f.nombre || "patrocinante"}` : "Nuevo patrocinante"}</h3>
@@ -484,12 +485,13 @@ function Patrocinantes() {
               <li key={p.id} className="tie__coleccion">
                 <span className="tie__mini fes__mini">{(p.logoUrl || p.imagenUrl) ? <img src={p.logoUrl || p.imagenUrl} alt="" loading="lazy" /> : null}</span>
                 <div className="tie__texto">
-                  <span className="ped__quien"><strong>{p.nombre}</strong><span className="ped__insignias">{p.activo === false && <Badge tone="off">Oculto</Badge>}</span></span>
+                  <span className="ped__quien"><strong>{p.nombre}</strong><span className="ped__insignias">{p.activo === false ? <Badge tone="off">Oculto en el Fest</Badge> : <Badge tone="plain">En el Fest</Badge>}{p.enTienda && <Badge tone="ok">En la tienda</Badge>}</span></span>
                   <small className="pa-tenue">{p.correoContacto ? `Portal: ${p.correoContacto} · ` : "Sin correo de portal · "}{p.vistas ?? 0} vistas · {p.clics ?? 0} toques{p.categoria ? ` · ${p.categoria}` : ""} · {redes ? `${redes} red${redes === 1 ? "" : "es"}` : "sin redes"}{p.descripcion ? "" : " · sin descripción"}</small>
                   <span className="tie__acciones">
                     <button type="button" className="pa-accion" disabled={i === 0 || ordenar.isPending} onClick={() => mover(i, -1)}>Subir</button>
                     <button type="button" className="pa-accion" disabled={i === lista.length - 1 || ordenar.isPending} onClick={() => mover(i, 1)}>Bajar</button>
-                    <button type="button" className="pa-accion" disabled={guardar.isPending} onClick={() => guardar.mutate({ id: p.id, nombre: p.nombre, imagenUrl: p.imagenUrl, enlace: p.enlace ?? "", activo: p.activo === false })}>{p.activo === false ? "Mostrar" : "Ocultar"}</button>
+                    <button type="button" className="pa-accion" disabled={guardar.isPending} onClick={() => guardar.mutate({ id: p.id, nombre: p.nombre, imagenUrl: p.imagenUrl, enlace: p.enlace ?? "", activo: p.activo === false })}>{p.activo === false ? "Mostrar en el Fest" : "Ocultar del Fest"}</button>
+                    <button type="button" className="pa-accion" disabled={guardar.isPending} onClick={() => guardar.mutate({ id: p.id, nombre: p.nombre, imagenUrl: p.imagenUrl, enlace: p.enlace ?? "", enTienda: !p.enTienda }, { onSuccess: () => toast.success(p.enTienda ? "Quitado del carrusel de la tienda" : "Ahora sale en el carrusel de aliados de la tienda") })}>{p.enTienda ? "Quitar de la tienda" : "Mostrar en la tienda"}</button>
                     <button type="button" className="pa-accion" onClick={() => { setF(formDe(p)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Editar</button>
                     {p.correoContacto && <Confirmar texto="Invitar a su portal" pregunta={`¿Enviar a ${p.correoContacto} el enlace de su portal?`} si="Sí, enviar" disabled={invitar.isPending} onSi={() => invitar.mutate({ id: p.id })} />}
                     <Confirmar texto="Poner contadores en cero" pregunta="¿Borrar las vistas y toques de este patrocinante?" si="Sí" disabled={reiniciar.isPending} onSi={() => reiniciar.mutate({ id: p.id })} />
@@ -537,44 +539,45 @@ function JefeRaid() {
   );
 }
 
-type VistaFest = "tablero" | "compras" | "boletos" | "tipos" | "equipo" | "levelpass" | "dia" | "stands" | "patrocinantes" | "jefe";
+export type VistaFest = "hoy" | "boletos" | "evento" | "dia" | "stands" | "equipo" | "levelpass" | "patrocinantes" | "rueda";
 
-export default function Fest() {
-  const [vista, setVista] = useState<VistaFest>("tablero");
+/** Lo pendiente de cada parte del Fest, para el menú y el inicio del panel */
+export function useAvisosFest(activo = true) {
+  const ops = { refetchInterval: 60_000, enabled: activo };
+  const ordenes = trpc.boletosOnline.ordenes.useQuery(undefined, ops);
+  const panel = trpc.stands.panel.useQuery(undefined, ops);
+  const beneficiosPend = trpc.patrocinantes.beneficiosPendientes.useQuery(undefined, ops);
+  const extras = trpc.standTienda.extras.useQuery(undefined, ops);
+  const reservas = new Map((((panel.data as any)?.reservas ?? []) as Reserva[]).map(r => [r.id, r]));
+  const stands = (((panel.data as any)?.pagos ?? []) as Pago[]).filter(p => p.estado === "pendiente" && reservas.get(p.reservaId) && reservas.get(p.reservaId)!.estado !== "rechazada").length
+    + ((((panel.data as any)?.cashea?.ordenes ?? []) as OrdenCashea[]).filter(o => o.estado === "por_confirmar" || o.estado === "error").length);
+  const boletos = ((ordenes.data ?? []) as unknown as Orden[]).filter(o => o.estado === "pendiente").length;
+  const equipo = ((extras.data ?? []) as unknown as Extra[]).filter(e => e.estado === "pendiente").length;
+  const patrocinantes = (beneficiosPend.data ?? []).length;
+  return { boletos, stands, equipo, patrocinantes, total: boletos + stands + equipo + patrocinantes };
+}
+
+/**
+ * Cada parte del World Fest. La elige el menú del panel del Fest; aquí solo
+ * se arma lo que va en cada una.
+ */
+export default function Fest({ vista, ir }: { vista: VistaFest; ir: (v: VistaFest) => void }) {
   const { evento, eventos, elegir } = useEvento();
   const tipos = trpc.tickets.tipos.useQuery({ eventId: evento?.id ?? 0 }, { enabled: Boolean(evento) });
-  const ordenes = trpc.boletosOnline.ordenes.useQuery(undefined, { refetchInterval: 60_000 });
-  const panel = trpc.stands.panel.useQuery(undefined, { refetchInterval: 60_000 });
-  const reservas = new Map((((panel.data as any)?.reservas ?? []) as Reserva[]).map(r => [r.id, r]));
-  const beneficiosPend = trpc.patrocinantes.beneficiosPendientes.useQuery(undefined, { refetchInterval: 60_000 });
-  const pagosStands = (((panel.data as any)?.pagos ?? []) as Pago[]).filter(p => p.estado === "pendiente" && reservas.get(p.reservaId) && reservas.get(p.reservaId)!.estado !== "rechazada").length
-    + ((((panel.data as any)?.cashea?.ordenes ?? []) as OrdenCashea[]).filter(o => o.estado === "por_confirmar" || o.estado === "error").length);
-  const comprasWeb = ((ordenes.data ?? []) as unknown as Orden[]).filter(o => o.estado === "pendiente").length;
   const listaTipos = (tipos.data ?? []) as unknown as Tipo[];
-  const extras = trpc.standTienda.extras.useQuery(undefined, { refetchInterval: 60_000 });
-  const misionesPorRevisar = ((extras.data ?? []) as unknown as Extra[]).filter(e => e.estado === "pendiente").length;
-  const PESTANAS: { id: VistaFest; texto: string; n?: number }[] = [
-    { id: "tablero", texto: "Tablero" }, { id: "compras", texto: "Compras por la web", n: comprasWeb }, { id: "boletos", texto: "Boletos y códigos" },
-    { id: "tipos", texto: "Tipos y eventos" }, { id: "equipo", texto: "Equipo", n: misionesPorRevisar }, { id: "levelpass", texto: "Level Pass" }, { id: "dia", texto: "El día del evento" },
-    { id: "stands", texto: "Stands", n: pagosStands }, { id: "patrocinantes", texto: "Patrocinantes", n: (beneficiosPend.data ?? []).length }, { id: "jefe", texto: "Jefe del raid" },
-  ];
-  const sinEvento = <Panel title="Sin evento"><p className="empty">Todavía no hay un evento creado. Créalo en «Tipos y eventos».</p></Panel>;
+  const sinEvento = <Panel title="Sin evento"><p className="empty">Todavía no hay un evento creado. Créalo en «Evento».</p></Panel>;
   return (
     <>
-      <div className="tabs" role="tablist" aria-label="Partes del World Fest">
-        {PESTANAS.map(p => <button key={p.id} type="button" role="tab" aria-selected={vista === p.id} className={vista === p.id ? "is-active" : undefined} onClick={() => setVista(p.id)}>{p.texto}{p.n ? <span className="tabs__n tabs__n--hot">{p.n}</span> : null}</button>)}
-      </div>
-      {eventos.length > 1 && evento && ["boletos", "tipos", "levelpass", "dia"].includes(vista) && <label className="pa-select bol__evento">Evento<select value={evento.id} onChange={e => elegir(Number(e.target.value))}>{eventos.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label>}
-      {vista === "tablero" && <Panel title="Tablero del Fest"><TableroFest alRevisarStands={() => setVista("stands")} /></Panel>}
-      {vista === "compras" && <ComprasWeb />}
-      {vista === "boletos" && (evento ? <><Boletos evento={evento} tipos={listaTipos} /><Codigos evento={evento} /></> : sinEvento)}
-      {vista === "tipos" && <>{evento ? <Tipos evento={evento} tipos={listaTipos} /> : null}<Eventos eventos={eventos} actual={evento} /><PuestaAPunto evento={evento} /></>}
+      {eventos.length > 1 && evento && ["boletos", "evento", "levelpass", "dia"].includes(vista) && <label className="pa-select bol__evento">Evento<select value={evento.id} onChange={e => elegir(Number(e.target.value))}>{eventos.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label>}
+      {vista === "hoy" && <Panel title="Tablero del Fest"><TableroFest alRevisarStands={() => ir("stands")} /></Panel>}
+      {vista === "boletos" && <><ComprasWeb />{evento ? <><Boletos evento={evento} tipos={listaTipos} /><Codigos evento={evento} /></> : sinEvento}</>}
+      {vista === "evento" && <>{evento ? <Tipos evento={evento} tipos={listaTipos} /> : null}<Eventos eventos={eventos} actual={evento} /><PuestaAPunto evento={evento} /></>}
       {vista === "equipo" && <><Equipo /><TiendasConStand /></>}
-      {vista === "levelpass" && (evento ? <LevelPass evento={evento} /> : sinEvento)}
+      {vista === "levelpass" && <>{evento ? <LevelPass evento={evento} /> : sinEvento}<JefeRaid /></>}
       {vista === "dia" && (evento ? <DiaDelEvento evento={evento} /> : sinEvento)}
       {vista === "stands" && <Stands />}
       {vista === "patrocinantes" && <Patrocinantes />}
-      {vista === "jefe" && <JefeRaid />}
+      {vista === "rueda" && <Panel title="Rueda de negocios" lead="La invitación y el registro de la rueda de negocios y de prensa."><div className="pa-viejo"><TarjetaRuedaPrensa /></div></Panel>}
     </>
   );
 }

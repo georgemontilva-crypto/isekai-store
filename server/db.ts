@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gt, gte, ilike, inArray, isNull, like, lt, lte, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, gt, gte, ilike, inArray, isNotNull, isNull, like, lt, lte, ne, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { getReferralCash, getReferralTickets } from "@shared/referral";
 import { notifyOwner, notifyCosplayApproved, notifyCosplayRejected, notifyCosplayActivity, sendEmail, notifyCosplayReferralEarned, notifyQuoteReady } from "./_core/notification";
@@ -1056,6 +1056,18 @@ export async function getPendingPaymentsCount(): Promise<number> {
 }
 
 // ─── Users (admin) ────────────────────────────────────────────────────────────
+/** Gestor del panel: las apps que puede administrar quien no es administrador */
+export async function setAdminApps(userId: number, apps: string[]) {
+  const db = await getDb();
+  if (!db) throw new Error("Base de datos no disponible");
+  const [u] = await db.select({ role: users.role }).from(users).where(eq(users.id, userId)).limit(1);
+  if (!u) throw new Error("La cuenta no existe");
+  if (u.role === "admin") throw new Error("Es administrador: ya gestiona todo. Quítale el acceso completo primero.");
+  const validas = ["tienda", "fest", "guild", "web"].filter(a => apps.includes(a));
+  await db.update(users).set({ adminApps: validas.length ? validas.join(",") : null }).where(eq(users.id, userId));
+  return { ok: true, apps: validas };
+}
+
 export async function getUsers({ search, role }: { search?: string; role?: string }) {
   const db = await getDb();
   if (!db) return [];
@@ -1064,6 +1076,7 @@ export async function getUsers({ search, role }: { search?: string; role?: strin
     name: users.name,
     email: users.email,
     role: users.role,
+    adminApps: users.adminApps,
     loginMethod: users.loginMethod,
     createdAt: users.createdAt,
   }).from(users);
@@ -1077,7 +1090,10 @@ export async function getUsers({ search, role }: { search?: string; role?: strin
       )
     );
   }
-  if (role && role !== 'all') {
+  if (role === 'equipo') {
+    // El equipo del panel: administradores y gestores de alguna app
+    conditions.push(or(eq(users.role, 'admin'), and(isNotNull(users.adminApps), ne(users.adminApps, ''))));
+  } else if (role && role !== 'all') {
     conditions.push(eq(users.role, role as 'user' | 'admin'));
   }
   if (conditions.length) {

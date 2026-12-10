@@ -38,6 +38,7 @@ import { reprocesarTanda, pendientesDeReprocesar } from "./reprocesarImagenes";
 import { estadoRaid, atacarRaid, iniciarRonda, resumenAdminRaid, reiniciarRaid } from "./raid";
 import * as patro from "./patrocinantes";
 import { permisosDe, esDelEquipo, limpiarPermisos } from "./permisos";
+import { puedeUsarRuta, appsDeUsuario, APPS_GESTOR } from "./permisosAdmin";
 import { listarEquipo, asignarRol, quitarDelEquipo, pausarRol } from "./equipo";
 import { cargarPlantilla2027, vendidosPorTipo, beneficiosDe, canjearBono, entregarKit, participantesSorteo } from "./beneficios";
 import { estadoConfirmacion, confirmarAsistencia, totalConfirmaciones, completarDatos, listaConfirmaciones, borrarConfirmacion, cambiarTipoConfirmacion, ruedaCerrada, registrarConDatos, marcarAsistencia, registrarEnPuerta, listarStaffRueda, agregarStaffRueda, quitarStaffRueda, staffRuedaPorCorreo } from "./ruedaPrensa";
@@ -128,8 +129,12 @@ function validateUpload(contentType: string, buffer: Buffer) {
 }
 
 // Admin guard middleware
-const adminProcedure = protectedProcedure.use(async ({ ctx, next, type }) => {
-  if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN", message: "Admin access required" });
+// El administrador puede todo; un gestor, solo las rutas de sus apps (server/permisosAdmin.ts)
+const adminProcedure = protectedProcedure.use(async ({ ctx, next, type, path, getRawInput }) => {
+  if (ctx.user.role !== "admin") {
+    const input = path === "settings.upsert" ? await getRawInput().catch(() => undefined) : undefined;
+    if (!puedeUsarRuta(ctx.user as any, path, input)) throw new TRPCError({ code: "FORBIDDEN", message: "No tienes permiso para esta parte del panel" });
+  }
   const r = await next({ ctx });
   // Cualquier cambio del admin (tiendas, porteros, personal…) se aplica al
   // instante: se olvidan los permisos guardados de todo el equipo
@@ -1242,6 +1247,8 @@ export const appRouter = router({
   // ─── Patrocinantes: carrusel de banners en la zona del cazador ──────────────
   patrocinantes: router({
     publicos: publicProcedure.query(() => patro.listarPublicos()),
+    /** Carrusel de aliados de la tienda: los patrocinantes con «Mostrar en la tienda» */
+    aliadosTienda: publicProcedure.query(() => patro.aliadosTienda()),
     todos: adminProcedure.query(() => patro.listarTodos()),
     guardar: adminProcedure
       .input(z.object({
@@ -1250,6 +1257,7 @@ export const appRouter = router({
         imagenUrl: z.string().trim().url().max(500).refine(u => /^https:\/\//i.test(u), "La imagen debe ser https"),
         enlace: z.string().trim().max(500).refine(u => u === "" || /^https:\/\//i.test(u), "El enlace debe empezar con https://").optional().nullable(),
         activo: z.boolean().optional(),
+        enTienda: z.boolean().optional(),
         // Perfil de la marca en el Level Pass
         logoUrl: z.string().trim().max(500).refine(u => u === "" || /^https:\/\//i.test(u), "El logo debe ser https").optional().nullable(),
         descripcion: z.string().trim().max(800).optional().nullable(),
@@ -3091,10 +3099,18 @@ export const appRouter = router({
     list: adminProcedure
       .input(z.object({
         search: z.string().optional(),
-        role: z.enum(['user', 'admin', 'all']).optional(),
+        role: z.enum(['user', 'admin', 'equipo', 'all']).optional(),
       }))
       .query(async ({ input }) => {
         return await getUsers(input);
+      }),
+
+    /** Apps que gestiona alguien que no es administrador (solo el administrador lo cambia) */
+    setApps: adminProcedure
+      .input(z.object({ userId: z.number().int().positive(), apps: z.array(z.enum(["tienda", "fest", "guild", "web"])).max(4) }))
+      .mutation(async ({ input }) => {
+        try { const { setAdminApps } = await import("./db"); return await setAdminApps(input.userId, input.apps); }
+        catch (e: any) { throw new TRPCError({ code: 'BAD_REQUEST', message: e.message }); }
       }),
 
     updateRole: adminProcedure
