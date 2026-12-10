@@ -82,12 +82,11 @@ function PorRehacer({ area, telefono }: { area: Area; telefono: boolean }) {
 }
 
 function Inicio({ ir }: { ir: (a: Area) => void }) {
-  const pagos = trpc.orders.pendingPaymentsCount.useQuery(undefined, { refetchInterval: 30_000 });
-  const abonos = trpc.orders.abonosPendientes.useQuery(undefined, { refetchInterval: 30_000 });
-  const pedidos = trpc.orders.pendingCount.useQuery(undefined, { refetchInterval: 30_000 });
+  const resumen = trpc.orders.resumenPendientes.useQuery(undefined, { refetchInterval: 30_000 });
+  const pagos = resumen, pedidos = { data: resumen.data?.empezar };
   const guild = usePendientesGuild(true);
   const sugerencias = useSugerenciasNuevas(true);
-  const porRevisar = (pagos.data ?? 0) + ((abonos.data as unknown[] | undefined)?.length ?? 0);
+  const porRevisar = resumen.data?.pagos ?? 0;
   const solicitudes = guild.total;
   const nada = !porRevisar && !(pedidos.data ?? 0) && !solicitudes && !sugerencias;
   const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
@@ -97,9 +96,9 @@ function Inicio({ ir }: { ir: (a: Area) => void }) {
         {pagos.isLoading ? <p className="empty">Cargando…</p> : nada ? <p className="empty">Todo al día: no hay pagos por revisar, pedidos sin empezar ni sugerencias sin leer.</p> : (
           <ul className="rows">
             {porRevisar > 0 && <li><button type="button" className="rows__open" onClick={() => ir("pedidos")}>
-              <span className="rows__main"><strong>{plural(porRevisar, "pago por revisar", "pagos por revisar")}</strong><small>Comprobantes y abonos que enviaron los clientes</small></span><ChevronRight size={18} className="rows__side" aria-hidden="true" /></button></li>}
+              <span className="rows__main"><strong>{plural(porRevisar, "pago por revisar", "pagos por revisar")}</strong><small>Comprobantes y abonos que enviaron los clientes: apruébalos o recházalos</small></span><ChevronRight size={18} className="rows__side" aria-hidden="true" /></button></li>}
             {(pedidos.data ?? 0) > 0 && <li><button type="button" className="rows__open" onClick={() => ir("pedidos")}>
-              <span className="rows__main"><strong>{plural(pedidos.data ?? 0, "pedido recién llegado", "pedidos recién llegados")}</strong><small>Todavía sin empezar a preparar</small></span><ChevronRight size={18} className="rows__side" aria-hidden="true" /></button></li>}
+              <span className="rows__main"><strong>{plural(pedidos.data ?? 0, "pedido pagado por preparar", "pedidos pagados por preparar")}</strong><small>Ya pagados, todavía sin empezar a preparar</small></span><ChevronRight size={18} className="rows__side" aria-hidden="true" /></button></li>}
             {solicitudes > 0 && <li><button type="button" className="rows__open" onClick={() => ir("guild")}>
               <span className="rows__main"><strong>{plural(solicitudes, "asunto del Cosplay Guild", "asuntos del Cosplay Guild")}</strong><small>{[guild.solicitudes && `${guild.solicitudes} solicitudes`, guild.entregas && `${guild.entregas} entregas`, guild.retiros && `${guild.retiros} retiros`].filter(Boolean).join(" · ")}</small></span><ChevronRight size={18} className="rows__side" aria-hidden="true" /></button></li>}
             {sugerencias > 0 && <li><button type="button" className="rows__open" onClick={() => ir("comunidad")}>
@@ -129,9 +128,9 @@ export default function PanelAdmin() {
   }, []);
   useEffect(() => { document.title = "Isekai World · Admin"; }, []);
   const esAdmin = isAuthenticated && user?.role === "admin";
-  const pagos = trpc.orders.pendingPaymentsCount.useQuery(undefined, { enabled: esAdmin, refetchInterval: 30_000 });
-  const pedidos = trpc.orders.pendingCount.useQuery(undefined, { enabled: esAdmin, refetchInterval: 30_000 });
-  const pendientes = (pagos.data ?? 0) + (pedidos.data ?? 0);
+  // La misma cuenta que la bandeja «Por atender»
+  const resumen = trpc.orders.resumenPendientes.useQuery(undefined, { enabled: esAdmin, refetchInterval: 30_000 });
+  const pendientes = (resumen.data?.pagos ?? 0) + (resumen.data?.empezar ?? 0);
   const guild = usePendientesGuild(esAdmin);
   const sugerencias = useSugerenciasNuevas(esAdmin);
   const ir = (a: Area) => { setArea(a); window.scrollTo({ top: 0 }); };

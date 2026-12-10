@@ -1077,10 +1077,12 @@ export default function Admin() {
 
   const updateUserRole = trpc.users.updateRole.useMutation({
     onSuccess: () => { usersQuery.refetch(); toast.success("Rol actualizado"); },
+    onError: e => { usersQuery.refetch(); toast.error(e.message); },
   });
 
   const deleteUser = trpc.users.delete.useMutation({
     onSuccess: () => { usersQuery.refetch(); toast.success("Usuario eliminado"); },
+    onError: e => toast.error(e.message),
   });
 
   // Popups queries + mutations
