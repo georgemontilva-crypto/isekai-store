@@ -9,7 +9,7 @@ import { appsActivas, appDeHost } from "./_core/apps";
 import { abrirSesionPorCorreo } from "./_core/oauth";
 import * as puerta from "./accesoApp";
 import { notifyMisionAceptada, notifyStaffActivated, notifyStoreActivated, notifyOwner, notifyCustomerOrderStatus, notifyCosplayReferralEarned, notifyCosplayTicketsGranted, sendEmail } from "./_core/notification";
-import { orders, orderItems, users } from "../drizzle/schema";
+import { orders, orderItems, orderPayments, users } from "../drizzle/schema";
 import { io } from "./_core/socket";
 import { ENV } from "./_core/env";
 import { storagePut, storageDelete } from "./storage";
@@ -832,11 +832,21 @@ export const appRouter = router({
         notes: z.string().optional(),
         paymentStatus: z.enum(['pending', 'partial', 'approved']).default('approved'),
         amountPaid: z.string().optional(),
+        /** Cómo pagó (para el registro del abono y la contabilidad) */
+        paymentMethod: z.string().max(50).optional(),
         referralCode: z.string().optional(),
       }))
-      .mutation(async ({ input }) => {
+      .mutation(async ({ input: entrada }) => {
         const db = await getDb();
         if (!db) throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR' });
+        // El total sale de los artículos, no de lo que diga el navegador
+        const totalCalculado = entrada.items.reduce((a, i) => a + (parseFloat(i.price) || 0) * i.quantity, 0);
+        if (entrada.items.length === 0 || totalCalculado <= 0) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Agrega al menos un artículo con precio' });
+        const pagadoNum = parseFloat(entrada.amountPaid ?? '0') || 0;
+        if (entrada.paymentStatus === 'partial' && (pagadoNum <= 0 || pagadoNum >= totalCalculado)) {
+          throw new TRPCError({ code: 'BAD_REQUEST', message: `El abono debe ser mayor que 0 y menor que el total ($${totalCalculado.toFixed(2)})` });
+        }
+        const input = { ...entrada, total: totalCalculado.toFixed(2), amountPaid: entrada.paymentStatus === 'partial' ? pagadoNum.toFixed(2) : entrada.paymentStatus === 'approved' ? totalCalculado.toFixed(2) : '0' };
 
         // Número de orden único garantizado por timestamp
         const timestamp = Date.now();
@@ -891,6 +901,10 @@ export const appRouter = router({
           });
         }
 
+        // El abono queda registrado como pago verificado: así cuadra en Finanzas → movimientos del mes
+        if (input.paymentStatus === 'partial') {
+          await db.insert(orderPayments).values({ orderId: newOrder.id, amount: input.amountPaid, method: input.paymentMethod ?? null, status: 'approved', source: 'admin' });
+        }
         // Comisión del cosplayer: por el punto único de pago (paga una sola vez
         // y le avisa por la web, el teléfono y el correo)
         if (input.paymentStatus === 'approved' && referralCosplayer) {
@@ -899,8 +913,9 @@ export const appRouter = router({
         }
 
         // Email al cliente
+        const { escaparHtml } = await import('./guildAvisos');
         const itemsList = input.items
-          .map(i => `<p>• ${i.productName} ×${i.quantity} — $${parseFloat(i.price).toFixed(2)} USD</p>`)
+          .map(i => `<p>• ${escaparHtml(i.productName)} ×${i.quantity} — $${parseFloat(i.price).toFixed(2)} USD</p>`)
           .join('');
 
         await sendEmail(
@@ -908,13 +923,13 @@ export const appRouter = router({
           `Tu pedido ${orderNumber} ha sido creado — Isekai World`,
           `
         <h1>¡Tu pedido está confirmado!</h1>
-        <p>Hola <strong>${input.customerName}</strong>, hemos creado tu pedido en Isekai World.</p>
+        <p>Hola <strong>${escaparHtml(input.customerName)}</strong>, hemos creado tu pedido en Isekai World.</p>
         <div class="order-box">
           <p><strong>N° de orden:</strong> <span class="highlight">${orderNumber}</span></p>
           <p><strong>Productos:</strong></p>
           ${itemsList}
           <p style="margin-top:8px"><strong>Total:</strong> $${parseFloat(input.total).toFixed(2)} USD</p>
-          ${input.notes ? `<p><strong>Notas:</strong> ${input.notes}</p>` : ''}
+          ${input.notes ? `<p><strong>Notas:</strong> ${escaparHtml(input.notes)}</p>` : ''}
         </div>
         <p>Puedes seguir el estado de tu pedido en tiempo real desde tu cuenta.</p>
         <div style="text-align:center">

@@ -46,6 +46,32 @@ export function useSubirImagen() {
 }
 
 // ── Ficha de un producto ─────────────────────────────────────────────────────
+/** Pago en cuotas CredIsekai: se ofrece en la ficha del producto si cuesta $150 o más */
+function CuotasProducto({ id, habilitado, inicial, cargado, precio }: { id: number; habilitado: boolean; inicial: string; cargado: boolean; precio: number }) {
+  const utils = trpc.useUtils();
+  const [on, setOn] = useState<boolean | null>(null);
+  const [monto, setMonto] = useState<string | null>(null);
+  const guardar = trpc.products.updatePaymentSettings.useMutation({
+    onSuccess: () => { toast.success("Pago en cuotas guardado"); setOn(null); setMonto(null); void utils.products.invalidate(); },
+    onError: e => toast.error(e.message),
+  });
+  if (!cargado) return null;
+  const activo = on ?? habilitado;
+  const valor = monto ?? (inicial ? String(parseFloat(inicial)) : "");
+  const cambios = on !== null || monto !== null;
+  return (
+    <>
+      <h3 className="ped__sub">Pago en cuotas (CredIsekai)</h3>
+      <form className="form form--inline" onSubmit={e => { e.preventDefault(); const n = parseFloat(valor.replace(",", ".")); if (activo && valor && (!Number.isFinite(n) || n < 0 || (precio > 0 && n >= precio))) { toast.error("La inicial debe ser menor que el precio del producto"); return; } guardar.mutate({ id, installmentsEnabled: activo, initialPayment: activo && valor ? n.toFixed(2) : undefined }); }}>
+        <label className="aj-interruptor"><input type="checkbox" role="switch" checked={activo} onChange={e => setOn(e.target.checked)} />
+          <span><strong>Permitir pagarlo en cuotas</strong><small>{precio > 0 && precio < 150 ? `Este producto cuesta menos de $150: la opción no se mostrará en la tienda.` : "Se ofrece en productos de $150 o más"}</small></span></label>
+        {activo && <label className="field"><span className="field__label">Cuota inicial ($)</span><input value={valor} onChange={e => setMonto(e.target.value.replace(/[^0-9.,]/g, ""))} inputMode="decimal" placeholder="0.00" /></label>}
+        <button className="btn btn--small" type="submit" disabled={!cambios || guardar.isPending}>Guardar</button>
+      </form>
+    </>
+  );
+}
+
 function FichaProducto({ producto, colecciones, alBorrar }: { producto: Producto; colecciones: Coleccion[]; alBorrar: () => void }) {
   const utils = trpc.useUtils();
   const refrescar = () => { void utils.products.invalidate(); };
@@ -142,6 +168,8 @@ function FichaProducto({ producto, colecciones, alBorrar }: { producto: Producto
         </ul>
       )}
       {!detalle.isLoading && fotos.length === 0 && <p className="empty">Sin fotos todavía. La primera que subas será la portada.</p>}
+
+      <CuotasProducto id={producto.id} habilitado={Boolean((detalle.data as any)?.installmentsEnabled)} inicial={(detalle.data as any)?.initialPayment ?? ""} cargado={!!detalle.data} precio={Number((detalle.data as any)?.price ?? 0)} />
 
       <h3 className="ped__sub">Variantes</h3>
       <p className="pa-tenue tie__nota">Úsalas si el producto se vende en versiones: tamaño, pintado o sin pintar. Si una variante no lleva precio, usa el del producto.</p>

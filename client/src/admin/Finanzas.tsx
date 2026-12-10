@@ -28,7 +28,7 @@ function descargarCsv(nombre: string, filas: Movimiento[]) {
 }
 
 function DetalleMes({ mes, etiqueta, alCerrar }: { mes: string; etiqueta: string; alCerrar: () => void }) {
-  const q = trpc.finance.movimientosMes.useQuery({ mes });
+  const q = trpc.finance.movimientosMes.useQuery({ mes }, { refetchOnMount: "always" });
   const lista = ((q.data?.movimientos ?? []) as Movimiento[]);
   return (
     <Panel title={`Movimientos de ${etiqueta}`} lead="Cada venta pagada y cada abono verificado, con su fecha." action={<button type="button" className="pa-accion" onClick={alCerrar}>Cerrar</button>}>
@@ -55,9 +55,9 @@ function DetalleMes({ mes, etiqueta, alCerrar }: { mes: string; etiqueta: string
 
 export function Finanzas({ verPedidos }: { verPedidos: () => void }) {
   const utils = trpc.useUtils();
-  const resumen = trpc.finance.summary.useQuery();
-  const meses = trpc.finance.porMes.useQuery({ meses: 12 });
-  const comisiones = trpc.comisiones.revisar.useQuery();
+  const resumen = trpc.finance.summary.useQuery(undefined, { refetchOnMount: "always", refetchInterval: 60_000 });
+  const meses = trpc.finance.porMes.useQuery({ meses: 12 }, { refetchOnMount: "always", refetchInterval: 60_000 });
+  const comisiones = trpc.comisiones.revisar.useQuery(undefined, { refetchOnMount: "always", refetchInterval: 60_000 });
   const pagar = trpc.comisiones.pagar.useMutation({
     onSuccess: (r: any) => { void utils.comisiones.revisar.invalidate(); void utils.cosplay.invalidate(); toast.success(r.pagadas === 1 ? "1 comisión acreditada" : `${r.pagadas} comisiones acreditadas a los cosplayers`); },
     onError: e => toast.error(e.message),

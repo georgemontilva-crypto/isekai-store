@@ -3,6 +3,7 @@ import { useParams, Link } from 'wouter';
 import { trpc } from '@/lib/trpc';
 import { useSEO } from '@/hooks/useSEO';
 import { Calendar, Eye, ArrowLeft, Tag } from 'lucide-react';
+import { galeriaComoLista } from "@/lib/galeria";
 
 export default function BlogPost() {
   const { slug } = useParams<{ slug: string }>();
@@ -90,10 +91,11 @@ export default function BlogPost() {
           dangerouslySetInnerHTML={{ __html: p.content ?? '' }}
         />
 
-        {p.tags && (p.tags as string[]).length > 0 && (
+        {/* Las etiquetas pueden llegar como texto JSON según la base de datos: antes rompían la página */}
+        {galeriaComoLista(p.tags).length > 0 && (
           <div className="flex flex-wrap gap-2 mt-8 pt-8 border-t border-white/[0.08]">
             <Tag size={14} className="text-[#555] mt-1" />
-            {(p.tags as string[]).map((tag: string) => (
+            {galeriaComoLista(p.tags).map((tag: string) => (
               <span key={tag} className="text-xs bg-[#16191f] border border-white/10 text-[#888] px-3 py-1 rounded-full">{tag}</span>
             ))}
           </div>
