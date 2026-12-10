@@ -1003,23 +1003,9 @@ export const appRouter = router({
         nota: z.string().max(200).optional(),
       }))
       .mutation(async ({ input }) => {
-        const r = await registrarAbono(input.orderId, input.monto, input.nota);
-
-        // Si el pedido quedó cancelado por completo y hay cosplayer referidor,
-        // se acredita su comisión sobre el TOTAL de la venta.
-        if (r.completo && !r.yaEstabaAprobado) {
-          try {
-            const pedido = await getOrderById(input.orderId);
-            const refId = (pedido as any)?.referralCosplayerId;
-            if (refId) {
-              const cashReward = getReferralCash(r.total);
-              const ticketReward = getReferralTickets(r.total);
-              await creditCashToReferrer(refId, cashReward, (pedido as any).orderNumber, ticketReward);
-            }
-          } catch (e) { console.error('[Abono] No se pudo acreditar la comisión:', e); }
-        }
-
-        return r;
+        // La comisión del cosplayer la paga marcarPedidoPagado (una sola vez,
+        // revisando el libro). Antes se pagaba aquí también y salía doble.
+        return registrarAbono(input.orderId, input.monto, input.nota);
       }),
 
     uploadReceipt: protectedProcedure
@@ -2693,6 +2679,44 @@ export const appRouter = router({
     transactions: adminProcedure
       .input(z.object({ estado: z.string().optional() }).optional())
       .query(({ input }) => getTransactions({ estado: input?.estado })),
+  }),
+
+  // ─── Encargos: trabajos a medida cobrados por partes ──────────────────────
+  encargos: router({
+    lista: adminProcedure.query(async () => (await import("./encargos")).listarEncargos()),
+    crear: adminProcedure
+      .input(z.object({
+        customerName: z.string().trim().min(1).max(200),
+        customerPhone: z.string().trim().max(50).optional(),
+        customerEmail: z.string().trim().email().max(320).optional(),
+        title: z.string().trim().min(1).max(300),
+        total: z.number().positive().max(100000),
+        inicialPct: z.number().int().min(1).max(100).optional(),
+        description: z.string().max(5000).optional(),
+        referenceImages: z.array(z.string().url()).max(10).optional(),
+        entregaEstimada: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        expiresInDays: z.number().int().min(1).max(365).optional(),
+        pagoInicial: z.object({ monto: z.number().positive(), metodo: z.string().max(50).optional(), referencia: z.string().max(250).optional(), comprobante: z.string().url().max(2048).optional() }).optional(),
+      }))
+      .mutation(async ({ input }) => {
+        try { return await (await import("./encargos")).crearEncargo(input); }
+        catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
+      }),
+    registrarPago: adminProcedure
+      .input(z.object({ id: z.number().int().positive(), monto: z.number().positive(), metodo: z.string().max(50).optional(), referencia: z.string().max(250).optional(), comprobante: z.string().url().max(2048).optional() }))
+      .mutation(async ({ input }) => {
+        try { const { id, ...pago } = input; return await (await import("./encargos")).registrarPagoEncargo(id, pago); }
+        catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
+      }),
+    etapa: adminProcedure
+      .input(z.object({ id: z.number().int().positive(), etapa: z.enum(["pendiente", "produccion", "listo", "entregado"]) }))
+      .mutation(async ({ input }) => {
+        try { return await (await import("./encargos")).cambiarEtapaEncargo(input.id, input.etapa); }
+        catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
+      }),
+    entrega: adminProcedure
+      .input(z.object({ id: z.number().int().positive(), fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable() }))
+      .mutation(async ({ input }) => (await import("./encargos")).cambiarEntregaEncargo(input.id, input.fecha)),
   }),
 
   // ─── Cotizaciones ────────────────────────────────────────────────────────────

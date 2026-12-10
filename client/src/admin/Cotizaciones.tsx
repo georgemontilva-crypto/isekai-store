@@ -1,15 +1,17 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { Panel, Badge, Confirmar, num, dinero, fecha, paraWhatsApp } from "./ui";
 import { aPrecio, useSubirImagen } from "./Tienda";
 
 /**
- * Cotizaciones de piezas a medida.
+ * Encargos: piezas a medida que se cobran por partes.
  *
- * El recorrido es corto: se arma la cotización, se le manda el enlace al
- * cliente (al copiarlo o abrir WhatsApp queda marcada como enviada) y el
- * cliente paga desde ese enlace, lo que crea su pedido.
+ * Un encargo nace en un paso (cliente, qué es, precio y cuánto de inicial).
+ * Cada pago que llega —por el enlace o por WhatsApp— queda anotado y el
+ * saldo se calcula solo; el equipo lo mueve a producción, listo y entregado
+ * cuando corresponde. Por debajo es una cotización con su pedido, así que
+ * todo cuadra también en Pedidos y en Finanzas.
  */
 type Linea = { concepto: string; cantidad: number; precio: string };
 type Cotizacion = {
@@ -19,17 +21,6 @@ type Cotizacion = {
 };
 const lista = <T,>(v: unknown): T[] => { if (Array.isArray(v)) return v as T[]; if (typeof v === "string") { try { const j = JSON.parse(v); return Array.isArray(j) ? j : []; } catch { return []; } } return []; };
 
-const ESTADO: Record<string, { texto: string; tono: "plain" | "ok" | "warn" | "hot" | "off" }> = {
-  draft: { texto: "Borrador", tono: "warn" }, sent: { texto: "Enviada", tono: "plain" }, partial: { texto: "Abonada", tono: "hot" },
-  paid: { texto: "Pagada", tono: "ok" }, cancelled: { texto: "Cancelada", tono: "off" }, expired: { texto: "Vencida", tono: "off" },
-};
-type Filtro = "abiertas" | "borradores" | "pagadas" | "cerradas";
-const FILTROS: { id: Filtro; texto: string; si: (c: Cotizacion) => boolean }[] = [
-  { id: "abiertas", texto: "Por cobrar", si: c => c.status === "sent" || c.status === "partial" },
-  { id: "borradores", texto: "Borradores", si: c => c.status === "draft" },
-  { id: "pagadas", texto: "Pagadas", si: c => c.status === "paid" },
-  { id: "cerradas", texto: "Canceladas y vencidas", si: c => c.status === "cancelled" || c.status === "expired" },
-];
 const enlace = (c: Cotizacion) => `https://www.isekaiworld.co/cotizacion/${c.token}`;
 
 // ── Formulario (crear y corregir) ────────────────────────────────────────────
@@ -131,121 +122,381 @@ function Formulario({ inicial, cotizacion, alTerminar }: { inicial: Borrador; co
   );
 }
 
-// ── Ficha ────────────────────────────────────────────────────────────────────
-function Ficha({ c, verPedidos }: { c: Cotizacion; verPedidos: () => void }) {
-  const utils = trpc.useUtils();
-  const refrescar = () => { void utils.quotes.invalidate(); };
-  const alFallar = (e: { message: string }) => toast.error(e.message);
-  const estado = trpc.quotes.setStatus.useMutation({ onSuccess: refrescar, onError: alFallar });
-  const borrar = trpc.quotes.delete.useMutation({ onSuccess: () => { toast.success("Cotización eliminada"); refrescar(); }, onError: alFallar });
-  const [corrigiendo, setCorrigiendo] = useState(false);
+// ── Encargos ─────────────────────────────────────────────────────────────────
+type Etapa = "por_cobrar" | "por_producir" | "produccion" | "listo" | "entregado" | "cerrado";
+type Encargo = Omit<Cotizacion, "total"> & {
+  total: number; pagado: number; saldo: number; etapa: Etapa; porVerificar: number;
+  entrega: string | null; pedidoNumero: string | null; depositPercent: number | null;
+};
+const ETAPAS: { id: Etapa; texto: string; vacio: string }[] = [
+  { id: "por_cobrar", texto: "Por cobrar", vacio: "Ningún encargo espera su primer pago." },
+  { id: "por_producir", texto: "Por producir", vacio: "Nada pagado esperando a entrar a producción." },
+  { id: "produccion", texto: "En producción", vacio: "No hay nada en producción ahora." },
+  { id: "listo", texto: "Listos", vacio: "Nada listo esperando entrega." },
+  { id: "entregado", texto: "Entregados", vacio: "Todavía no hay encargos entregados." },
+  { id: "cerrado", texto: "Cancelados", vacio: "No hay encargos cancelados ni vencidos." },
+];
+const TONO: Record<Etapa, "plain" | "ok" | "warn" | "hot" | "off"> = { por_cobrar: "warn", por_producir: "hot", produccion: "plain", listo: "ok", entregado: "ok", cerrado: "off" };
+const METODOS: [string, string][] = [["pago_movil", "Pago Móvil"], ["zelle", "Zelle"], ["transferencia", "Transferencia"], ["efectivo", "Efectivo"], ["binance", "Binance"], ["paypal", "PayPal"], ["otro", "Otro"]];
+const METODO = Object.fromEntries(METODOS) as Record<string, string>;
+const hoy = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const diaCorto = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString("es-VE", { day: "numeric", month: "short" });
+const atrasado = (e: Encargo) => Boolean(e.entrega && e.entrega < hoy() && (e.etapa === "por_producir" || e.etapa === "produccion" || e.etapa === "por_cobrar"));
+const nombre = (e: Encargo) => (e.customerName ? ` ${e.customerName.split(" ")[0]}` : "");
 
-  const lineas = lista<Linea>(c.items), fotos = lista<string>(c.referenceImages);
-  const total = num(c.total), abono = c.depositAmount ? num(c.depositAmount) : 0;
-  const tel = paraWhatsApp(c.customerPhone);
-  const mensaje = `Hola${c.customerName ? ` ${c.customerName.split(" ")[0]}` : ""}, esta es tu cotización ${c.quoteNumber} de Isekai World: ${enlace(c)}`;
-  // Mandar el enlace ES enviarla: no hace falta marcarlo aparte
-  const yaEnviada = () => { if (c.status === "draft") estado.mutate({ id: c.id, status: "sent" }); };
-  const copiar = async () => {
-    try { await navigator.clipboard.writeText(enlace(c)); toast.success(c.status === "draft" ? "Enlace copiado. Quedó como enviada." : "Enlace copiado"); yaEnviada(); }
-    catch { toast.error("No se pudo copiar. Mantén pulsado el enlace para copiarlo."); }
+/** Un pago: monto (con atajos para la inicial y el saldo), método, referencia y comprobante */
+function RegistrarPago({ e, alTerminar }: { e: Encargo; alTerminar: () => void }) {
+  const utils = trpc.useUtils();
+  const subir = useSubirImagen();
+  const inicial = e.depositAmount && num(e.depositAmount) > 0 ? num(e.depositAmount) : 0;
+  const sugerido = e.pagado === 0 && inicial > 0 && inicial < e.saldo ? inicial : e.saldo;
+  const [monto, setMonto] = useState(sugerido.toFixed(2));
+  const [metodo, setMetodo] = useState("pago_movil");
+  const [ref, setRef] = useState("");
+  const [comprobante, setComprobante] = useState<string | null>(null);
+  const [subiendo, setSubiendo] = useState(false);
+  const pagar = trpc.encargos.registrarPago.useMutation({
+    onSuccess: r => {
+      toast.success(r.completo ? "Pago anotado. El encargo quedó pagado por completo." : `Pago anotado. Falta ${dinero(r.saldo)}.`);
+      void utils.encargos.invalidate(); void utils.orders.invalidate(); alTerminar();
+    },
+    onError: x => toast.error(x.message),
+  });
+  const enviar = (ev: FormEvent) => {
+    ev.preventDefault();
+    const m = aPrecio(monto);
+    if (m === null || !(parseFloat(m) > 0)) { toast.error("Escribe el monto que pagó (12 o 12,50)"); return; }
+    if (parseFloat(m) > e.saldo + 0.01) { toast.error(`Ese monto supera lo que falta (${dinero(e.saldo)})`); return; }
+    pagar.mutate({ id: e.id, monto: parseFloat(m), metodo, ...(ref.trim() ? { referencia: ref.trim() } : {}), ...(comprobante ? { comprobante } : {}) });
   };
+  const atajos: [string, number][] = [];
+  if (e.pagado === 0 && inicial > 0 && inicial < e.saldo) atajos.push([`Inicial ${dinero(inicial)}`, inicial]);
+  atajos.push([e.pagado > 0 ? `Saldo ${dinero(e.saldo)}` : `Todo ${dinero(e.saldo)}`, e.saldo]);
+  return (
+    <form className="form enc__pago" onSubmit={enviar} aria-label="Registrar pago">
+      <div className="enc__atajos" role="group" aria-label="Montos rápidos">
+        {atajos.map(([t, v]) => <button key={t} type="button" className={`enc__atajo${Math.abs(num(aPrecio(monto)) - v) < 0.005 ? " is-on" : ""}`} onClick={() => setMonto(v.toFixed(2))}>{t}</button>)}
+      </div>
+      <div className="form form--inline">
+        <label className="field"><span className="field__label">Monto (USD)</span><input value={monto} onChange={x => setMonto(x.target.value)} inputMode="decimal" required /></label>
+        <label className="field"><span className="field__label">Cómo pagó</span><select value={metodo} onChange={x => setMetodo(x.target.value)}>{METODOS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>
+        <label className="field"><span className="field__label">Referencia</span><input value={ref} onChange={x => setRef(x.target.value)} placeholder="Opcional" maxLength={250} /></label>
+      </div>
+      <div className="eq-acciones">
+        <input id={`comp-${e.id}`} type="file" accept="image/*,application/pdf" hidden onChange={async x => {
+          const f = x.target.files?.[0]; x.target.value = ""; if (!f) return;
+          setSubiendo(true);
+          try { setComprobante((await subir(f)).url); } catch (err: any) { toast.error(err?.message ?? "No se pudo subir el comprobante"); } finally { setSubiendo(false); }
+        }} />
+        <button className="btn btn--small" type="submit" disabled={pagar.isPending || subiendo}>{pagar.isPending ? "Anotando…" : "Anotar pago"}</button>
+        <label htmlFor={`comp-${e.id}`} className={`pa-accion${subiendo ? " is-off" : ""}`}>{subiendo ? "Subiendo…" : comprobante ? "Comprobante adjunto ✓" : "Adjuntar comprobante"}</label>
+        <button type="button" className="pa-accion" onClick={alTerminar}>Cancelar</button>
+      </div>
+    </form>
+  );
+}
+
+/** Pagos del encargo; los que mandó el cliente desde el enlace se verifican aquí mismo */
+function Pagos({ orderId }: { orderId: number }) {
+  const utils = trpc.useUtils();
+  const pagos = trpc.orders.abonosDe.useQuery({ orderId }, { refetchOnMount: "always" });
+  const listo = () => { void utils.orders.abonosDe.invalidate({ orderId }); void utils.encargos.invalidate(); };
+  const aprobar = trpc.orders.aprobarAbono.useMutation({ onSuccess: () => { toast.success("Pago verificado"); listo(); }, onError: x => toast.error(x.message) });
+  const rechazar = trpc.orders.rechazarAbono.useMutation({ onSuccess: () => { toast.success("Pago rechazado"); listo(); }, onError: x => toast.error(x.message) });
+  const filas = (pagos.data ?? []) as { id: number; amount: string; method: string | null; reference: string | null; receiptUrl: string | null; status: string; source: string | null; createdAt: string | Date }[];
+  if (pagos.isLoading) return <p className="empty">Cargando pagos…</p>;
+  if (!filas.length) return <p className="pa-tenue">Sin pagos todavía.</p>;
+  return (
+    <ul className="rows enc__pagos">
+      {filas.map(p => (
+        <li key={p.id} className={p.status === "rejected" ? "is-off" : undefined}>
+          <span className="rows__main">
+            <strong>{dinero(p.amount)}{p.method ? ` · ${METODO[p.method] ?? p.method}` : ""}</strong>
+            <small>{fecha(p.createdAt)}{p.reference ? ` · Ref. ${p.reference}` : ""}{p.source === "cliente" ? " · lo envió el cliente" : ""}{p.receiptUrl && <> · <a href={p.receiptUrl} target="_blank" rel="noreferrer">Ver comprobante</a></>}</small>
+          </span>
+          <span className="rows__side">
+            {p.status === "pending" ? (
+              <span className="eq-acciones">
+                <button type="button" className="btn btn--small" disabled={aprobar.isPending} onClick={() => aprobar.mutate({ id: p.id })}>Verificar</button>
+                <Confirmar texto="Rechazar" pregunta="¿Rechazar este pago? No se sumará al encargo." si="Sí, rechazar" disabled={rechazar.isPending} onSi={() => rechazar.mutate({ id: p.id })} />
+              </span>
+            ) : <Badge tone={p.status === "approved" ? "ok" : "off"}>{p.status === "approved" ? "Verificado" : "Rechazado"}</Badge>}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const SIGUIENTE: Partial<Record<Etapa, { a: "produccion" | "listo" | "entregado"; texto: string; titulo: string; ayuda: string }>> = {
+  por_producir: { a: "produccion", texto: "Mandar a producción", titulo: "Listo para producir", ayuda: "Ya pagó la inicial. Cuando lo mandes a imprimir, márcalo aquí." },
+  produccion: { a: "listo", texto: "Marcar listo", titulo: "En producción", ayuda: "Cuando la pieza esté terminada, márcala como lista y avísale al cliente." },
+  listo: { a: "entregado", texto: "Marcar entregado", titulo: "Listo para entregar", ayuda: "Cobra el saldo antes de entregarlo." },
+};
+
+function Ficha({ e, verPedidos }: { e: Encargo; verPedidos: () => void }) {
+  const utils = trpc.useUtils();
+  const refrescar = () => { void utils.encargos.invalidate(); void utils.quotes.invalidate(); void utils.orders.invalidate(); };
+  const alFallar = (x: { message: string }) => toast.error(x.message);
+  const etapa = trpc.encargos.etapa.useMutation({ onSuccess: refrescar, onError: alFallar });
+  const entrega = trpc.encargos.entrega.useMutation({ onSuccess: () => { toast.success("Fecha de entrega guardada"); refrescar(); }, onError: alFallar });
+  const estado = trpc.quotes.setStatus.useMutation({ onSuccess: refrescar, onError: alFallar });
+  const borrar = trpc.quotes.delete.useMutation({ onSuccess: () => { toast.success("Encargo eliminado"); refrescar(); }, onError: alFallar });
+  const [pagando, setPagando] = useState(false);
+  const [corrigiendo, setCorrigiendo] = useState(false);
+  const [preguntaEntrega, setPreguntaEntrega] = useState(false);
+
+  const c = e as unknown as Cotizacion;
+  const lineas = lista<Linea>(e.items), fotos = lista<string>(e.referenceImages);
+  const tel = paraWhatsApp(e.customerPhone);
+  const wa = (texto: string) => `https://wa.me/${tel}?text=${encodeURIComponent(texto)}`;
+  const yaEnviada = () => { if (e.status === "draft") estado.mutate({ id: e.id, status: "sent" }); };
+  const mover = (a: "pendiente" | "produccion" | "listo" | "entregado", aviso: string) => etapa.mutate({ id: e.id, etapa: a }, { onSuccess: () => toast.success(aviso) });
+  const sig = SIGUIENTE[e.etapa];
+  const pct = e.total > 0 ? Math.min(100, Math.round((e.pagado / e.total) * 100)) : 0;
 
   if (corrigiendo) {
-    return <div className="ped__ficha"><Formulario cotizacion={c} alTerminar={() => setCorrigiendo(false)} inicial={{
-      customerName: c.customerName ?? "", customerPhone: c.customerPhone ?? "", customerEmail: c.customerEmail ?? "", title: c.title, description: c.description ?? "",
+    return <div className="ped__ficha"><Formulario cotizacion={c} alTerminar={() => { setCorrigiendo(false); refrescar(); }} inicial={{
+      customerName: e.customerName ?? "", customerPhone: e.customerPhone ?? "", customerEmail: e.customerEmail ?? "", title: e.title, description: e.description ?? "",
       lineas: lineas.length ? lineas.map(l => ({ concepto: l.concepto, cantidad: String(l.cantidad), precio: num(l.precio).toFixed(2) })) : VACIO.lineas,
-      abono: c.depositAmount ? num(c.depositAmount).toFixed(2) : "", dias: "", notes: c.notes ?? "" }} /></div>;
+      abono: e.depositAmount ? num(e.depositAmount).toFixed(2) : "", dias: "", notes: e.notes ?? "" }} /></div>;
   }
-  const abierta = c.status === "draft" || c.status === "sent" || c.status === "partial";
+
+  let paso: ReactNode = null;
+  if (e.etapa === "por_cobrar") {
+    paso = (
+      <div className="ped__paso">
+        <h3>Esperando el primer pago</h3>
+        <p>Mándale el enlace para que pague ahí, o si ya te pagó por WhatsApp, anótalo con «Registrar pago».</p>
+        <p className="cot__enlace">{enlace(c)}</p>
+        <div className="eq-acciones">
+          <button className="btn btn--small" type="button" onClick={() => setPagando(true)}>Registrar pago</button>
+          <a className="btn btn--ghost btn--small" href={wa(`Hola${nombre(e)}, esta es tu cotización ${e.quoteNumber} de Isekai World por ${dinero(e.total)}${e.depositAmount && num(e.depositAmount) < e.total ? `. Para empezar se abona ${dinero(e.depositAmount)}` : ""}: ${enlace(c)}`)} target="_blank" rel="noreferrer" onClick={yaEnviada}>{tel ? "Enviar enlace por WhatsApp" : "Compartir enlace"}</a>
+          <button type="button" className="pa-accion" onClick={() => void navigator.clipboard.writeText(enlace(c)).then(() => { toast.success("Enlace copiado"); yaEnviada(); }, () => toast.error("No se pudo copiar"))}>Copiar enlace</button>
+        </div>
+      </div>
+    );
+  } else if (sig) {
+    const debe = e.saldo > 0.009;
+    paso = (
+      <div className="ped__paso">
+        <h3>{sig.titulo}</h3>
+        <p>{e.etapa === "listo" && !debe ? "Ya está pagado por completo. Márcalo cuando se lo entregues." : sig.ayuda}</p>
+        <div className="eq-acciones">
+          {sig.a === "entregado" && debe
+            ? (preguntaEntrega
+              ? <><span className="pa-tenue">Aún debe {dinero(e.saldo)}. ¿Entregar igual?</span>
+                  <button type="button" className="btn btn--small" disabled={etapa.isPending} onClick={() => { setPreguntaEntrega(false); mover("entregado", "Marcado como entregado"); }}>Sí, entregar</button>
+                  <button type="button" className="pa-accion" onClick={() => setPreguntaEntrega(false)}>No</button></>
+              : <button type="button" className="btn btn--small" disabled={etapa.isPending} onClick={() => setPreguntaEntrega(true)}>{sig.texto}</button>)
+            : <button type="button" className="btn btn--small" disabled={etapa.isPending} onClick={() => mover(sig.a, sig.a === "produccion" ? "En producción" : sig.a === "listo" ? "Marcado como listo" : "Marcado como entregado")}>{etapa.isPending ? "Guardando…" : sig.texto}</button>}
+          {e.etapa === "listo" && tel && <a className="btn btn--ghost btn--small" target="_blank" rel="noreferrer" href={wa(`¡Hola${nombre(e)}! Tu encargo «${e.title}» ya está listo 🎉${debe ? ` Queda un saldo de ${dinero(e.saldo)}; puedes pagarlo aquí: ${enlace(c)}` : ""}`)}>Avisar por WhatsApp</a>}
+        </div>
+      </div>
+    );
+  } else if (e.etapa === "entregado" && e.saldo > 0.009) {
+    paso = <p className="notice" role="status">Se entregó con un saldo pendiente de {dinero(e.saldo)}.</p>;
+  }
+
+  const abierto = e.etapa !== "cerrado" && e.etapa !== "entregado";
   return (
     <div className="ped__ficha">
-      {abierta && (
-        <div className="ped__paso">
-          <h3>{c.status === "draft" ? "Envíasela al cliente" : c.status === "partial" ? "Abonó: falta el saldo" : "Esperando el pago"}</h3>
-          <p>{c.status === "draft" ? "El cliente la ve y la paga desde este enlace. Al copiarlo o abrir WhatsApp queda marcada como enviada."
-            : c.status === "partial" ? "El cliente ya abonó y su pedido está en Pedidos. El saldo lo paga desde el mismo enlace."
-            : "Cuando el cliente pague desde el enlace, se crea su pedido y aparece en Pedidos."}</p>
-          <p className="cot__enlace">{enlace(c)}</p>
-          <div className="eq-acciones">
-            <button className="btn btn--small" type="button" onClick={() => void copiar()}>Copiar enlace</button>
-            <a className="btn btn--ghost btn--small" href={`https://wa.me/${tel}?text=${encodeURIComponent(mensaje)}`} target="_blank" rel="noreferrer" onClick={yaEnviada}>{tel ? "Enviar por WhatsApp" : "Compartir por WhatsApp"}</a>
-            {c.orderId && <button type="button" className="pa-accion" onClick={verPedidos}>Ir a Pedidos</button>}
-          </div>
+      {paso}
+
+      <section className="enc__cuenta" aria-label="Pagos del encargo">
+        <div className="enc__cifras">
+          <span>Pagó <strong>{dinero(e.pagado)}</strong> de {dinero(e.total)}</span>
+          <span className={e.saldo > 0.009 ? "enc__falta" : "enc__listo"}>{e.saldo > 0.009 ? <>Falta <strong>{dinero(e.saldo)}</strong></> : "Pagado por completo"}</span>
         </div>
-      )}
-      {c.status === "paid" && <p className="notice notice--ok">Pagada. Su pedido está en Pedidos. <button type="button" className="pa-accion" onClick={verPedidos}>Ir a Pedidos</button></p>}
+        <div className="enc__barra" role="progressbar" aria-label="Lo pagado" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}><span style={{ width: `${pct}%` }} /></div>
+        {e.orderId && <Pagos orderId={e.orderId} />}
+        {e.saldo > 0.009 && e.etapa !== "cerrado" && (pagando
+          ? <RegistrarPago e={e} alTerminar={() => setPagando(false)} />
+          : e.etapa !== "por_cobrar" && (
+            <div className="eq-acciones">
+              <button type="button" className="btn btn--small" onClick={() => setPagando(true)}>Registrar pago</button>
+              {tel && <a className="btn btn--ghost btn--small" target="_blank" rel="noreferrer" href={wa(`Hola${nombre(e)}, te escribo por tu encargo «${e.title}». Abonaste ${dinero(e.pagado)} y queda un saldo de ${dinero(e.saldo)}. Puedes pagarlo aquí: ${enlace(c)}`)}>Cobrar saldo por WhatsApp</a>}
+            </div>
+          ))}
+      </section>
 
       <dl className="ped__datos">
-        <div><dt>Cliente</dt><dd>{c.customerName || <span className="pa-tenue">Sin nombre</span>}{c.customerEmail && <small>{c.customerEmail}</small>}
-          {tel && <small><a href={`https://wa.me/${tel}`} target="_blank" rel="noreferrer">WhatsApp {c.customerPhone}</a></small>}</dd></div>
-        <div><dt>Cobro</dt><dd>{dinero(total)}<small>{abono > 0 && abono < total ? `Empieza con un abono de ${dinero(abono)}` : "Se cobra completo"}</small>
-          {c.couponCode && <small>Cupón {c.couponCode}{c.couponPercent ? ` (−${c.couponPercent}%)` : ""}</small>}</dd></div>
-        <div><dt>Fechas</dt><dd>Creada el {fecha(c.createdAt)}{c.expiresAt && <small>Vence el {fecha(c.expiresAt)}</small>}</dd></div>
-        {c.description && <div className="cot__largo"><dt>Descripción</dt><dd>{c.description}</dd></div>}
-        {c.notes && <div className="cot__largo"><dt>Nota para el cliente</dt><dd>{c.notes}</dd></div>}
+        <div><dt>Cliente</dt><dd>{e.customerName || <span className="pa-tenue">Sin nombre</span>}{e.customerEmail && <small>{e.customerEmail}</small>}
+          {tel && <small><a href={`https://wa.me/${tel}`} target="_blank" rel="noreferrer">WhatsApp {e.customerPhone}</a></small>}</dd></div>
+        <div><dt>Entrega</dt><dd>
+          <input className="enc__fecha" type="date" aria-label="Fecha de entrega estimada" defaultValue={e.entrega ?? ""} key={e.entrega ?? ""}
+            onChange={x => entrega.mutate({ id: e.id, fecha: x.target.value || null })} />
+          {atrasado(e) && <small className="enc__tarde">Ya pasó la fecha</small>}</dd></div>
+        <div><dt>Encargo</dt><dd>{e.quoteNumber}<small>Creado el {fecha(e.createdAt)}</small>{e.pedidoNumero && <small>Pedido {e.pedidoNumero} · <button type="button" className="pa-accion" onClick={verPedidos}>Ver en Pedidos</button></small>}</dd></div>
+        {e.description && <div className="cot__largo"><dt>Detalles</dt><dd>{e.description}</dd></div>}
+        {e.notes && <div className="cot__largo"><dt>Nota para el cliente</dt><dd>{e.notes}</dd></div>}
       </dl>
 
-      <h3 className="ped__sub">Lo que se cobra</h3>
-      <ul className="rows ped__items">
-        {lineas.map((l, i) => <li key={i}><span className="rows__main"><strong>{l.concepto}</strong><small>{l.cantidad} × {dinero(l.precio)}</small></span><span className="rows__side">{dinero(num(l.precio) * l.cantidad)}</span></li>)}
-        <li className="rows__total"><span className="rows__main"><strong>Total</strong></span><span className="rows__side">{dinero(total)}</span></li>
-      </ul>
-      {fotos.length > 0 && <><h3 className="ped__sub">Imágenes de referencia</h3><div className="cot__fotos">{fotos.map(u => <a key={u} className="cot__foto" href={u} target="_blank" rel="noreferrer"><img src={u} alt="Referencia" loading="lazy" /></a>)}</div></>}
+      {lineas.length > 1 && <>
+        <h3 className="ped__sub">Lo que se cobra</h3>
+        <ul className="rows ped__items">
+          {lineas.map((l, i) => <li key={i}><span className="rows__main"><strong>{l.concepto}</strong><small>{l.cantidad} × {dinero(l.precio)}</small></span><span className="rows__side">{dinero(num(l.precio) * l.cantidad)}</span></li>)}
+        </ul>
+      </>}
+      {fotos.length > 0 && <><h3 className="ped__sub">Referencias</h3><div className="cot__fotos">{fotos.map(u => <a key={u} className="cot__foto" href={u} target="_blank" rel="noreferrer"><img src={u} alt="Referencia" loading="lazy" /></a>)}</div></>}
 
       <div className="ped__otras">
-        {c.status !== "paid" && <button type="button" className="pa-accion" onClick={() => setCorrigiendo(true)}>Corregir</button>}
-        <label className="pa-select">Cambiar estado
-          <select value={c.status === "expired" ? "" : c.status} disabled={estado.isPending} onChange={e => e.target.value && estado.mutate({ id: c.id, status: e.target.value as "draft" | "sent" | "partial" | "paid" | "cancelled" }, { onSuccess: () => toast.success("Estado cambiado") })}>
-            {c.status === "expired" && <option value="" disabled>Vencida</option>}
-            <option value="draft">Borrador</option><option value="sent">Enviada</option><option value="partial">Abonada</option><option value="paid">Pagada</option><option value="cancelled">Cancelada</option>
-          </select></label>
-        <Confirmar texto="Eliminar" pregunta="¿Eliminar esta cotización? El enlace del cliente dejará de funcionar." si="Sí, eliminar" disabled={borrar.isPending} onSi={() => borrar.mutate({ id: c.id })} />
+        {e.pagado === 0 && e.etapa !== "cerrado" && <button type="button" className="pa-accion" onClick={() => setCorrigiendo(true)}>Corregir</button>}
+        {e.orderId && abierto && e.etapa !== "por_producir" && (
+          <label className="pa-select">Devolver a
+            <select value="" disabled={etapa.isPending} onChange={x => x.target.value && mover(x.target.value as "pendiente" | "produccion" | "listo", "Etapa cambiada")}>
+              <option value="" disabled>Elegir…</option>
+              <option value="pendiente">Por producir</option>
+              {e.etapa === "listo" && <option value="produccion">En producción</option>}
+            </select></label>
+        )}
+        {e.etapa === "entregado" && <button type="button" className="pa-accion" onClick={() => mover("listo", "Devuelto a Listos")}>No se ha entregado</button>}
+        {e.etapa === "cerrado"
+          ? e.status === "cancelled" && !e.orderId && <button type="button" className="pa-accion" onClick={() => estado.mutate({ id: e.id, status: "sent" }, { onSuccess: () => toast.success("Encargo reabierto") })}>Reabrir</button>
+          : e.pagado === 0 && <Confirmar texto="Cancelar encargo" pregunta="¿Cancelar este encargo? El enlace dejará de aceptar pagos." si="Sí, cancelar" disabled={estado.isPending} onSi={() => estado.mutate({ id: e.id, status: "cancelled" }, { onSuccess: () => toast.success("Encargo cancelado") })} />}
+        {!e.orderId && <Confirmar texto="Eliminar" pregunta="¿Eliminar este encargo? El enlace del cliente dejará de funcionar." si="Sí, eliminar" disabled={borrar.isPending} onSi={() => borrar.mutate({ id: e.id })} />}
       </div>
     </div>
   );
 }
 
-export default function Cotizaciones({ verPedidos }: { verPedidos: () => void }) {
-  const todas = trpc.quotes.list.useQuery(undefined, { refetchInterval: 60_000 });
-  const [filtro, setFiltro] = useState<Filtro>("abiertas");
-  const [buscar, setBuscar] = useState("");
-  const [abierta, setAbierta] = useState<number | null>(null);
-  const [nueva, setNueva] = useState(false);
+/** Alta en un paso: lo mínimo para no dejar de anotar un encargo */
+function NuevoEncargo({ alTerminar }: { alTerminar: (id?: number) => void }) {
+  const utils = trpc.useUtils();
+  const subir = useSubirImagen();
+  const [d, setD] = useState({ titulo: "", cliente: "", tel: "", total: "", pct: "50", entrega: "", detalles: "" });
+  const [yaPago, setYaPago] = useState(false);
+  const [metodo, setMetodo] = useState("pago_movil");
+  const [ref, setRef] = useState("");
+  const [fotos, setFotos] = useState<string[]>([]);
+  const [subiendo, setSubiendo] = useState(false);
+  const [completa, setCompleta] = useState(false);
+  const crear = trpc.encargos.crear.useMutation({ onError: x => toast.error(x.message) });
+  const total = num(aPrecio(d.total));
+  const pct = Math.min(100, Math.max(1, parseInt(d.pct, 10) || 50));
+  const inicial = Math.round(total * pct) / 100;
 
-  const items = (todas.data ?? []) as unknown as Cotizacion[];
-  const q = buscar.trim().toLowerCase();
-  const visibles = useMemo(() => {
-    const si = FILTROS.find(f => f.id === filtro)!.si;
-    return items.filter(c => (q ? [c.title, c.quoteNumber, c.customerName ?? "", c.customerPhone ?? "", c.customerEmail ?? ""].some(v => v.toLowerCase().includes(q)) : si(c) || c.id === abierta));
-  }, [items, filtro, q, abierta]);
+  if (completa) return <Formulario inicial={{ ...VACIO, title: d.titulo, customerName: d.cliente, customerPhone: d.tel, description: d.detalles }} alTerminar={id => { void utils.encargos.invalidate(); alTerminar(id); }} />;
 
+  const enviar = async (ev: FormEvent) => {
+    ev.preventDefault();
+    if (!d.titulo.trim()) { toast.error("Escribe qué es el encargo"); return; }
+    if (!d.cliente.trim()) { toast.error("Escribe el nombre del cliente"); return; }
+    if (!(total > 0)) { toast.error("Escribe el precio total (12 o 12,50)"); return; }
+    const r = await crear.mutateAsync({
+      customerName: d.cliente.trim(), ...(d.tel.trim() ? { customerPhone: d.tel.trim() } : {}),
+      title: d.titulo.trim(), total, inicialPct: pct, ...(d.detalles.trim() ? { description: d.detalles.trim() } : {}),
+      ...(d.entrega ? { entregaEstimada: d.entrega } : {}), ...(fotos.length ? { referenceImages: fotos } : {}),
+      ...(yaPago ? { pagoInicial: { monto: inicial, metodo, ...(ref.trim() ? { referencia: ref.trim() } : {}) } } : {}),
+    });
+    toast.success(yaPago ? `Encargo creado con la inicial de ${dinero(inicial)}` : "Encargo creado. Mándale el enlace o anota el pago cuando llegue.");
+    await utils.encargos.invalidate();
+    alTerminar(r.id);
+  };
   return (
-    <Panel title="Cotizaciones" lead="Piezas a medida. Armas la cotización, le mandas el enlace al cliente y él paga desde ahí."
-      action={<button className="btn btn--small" type="button" onClick={() => setNueva(n => !n)}>{nueva ? "Cerrar" : "Nueva cotización"}</button>}>
-      {nueva && <div className="tie__nuevo"><Formulario inicial={VACIO} alTerminar={id => { setNueva(false); if (id) { setBuscar(""); setFiltro("abiertas"); setAbierta(id); } }} /></div>}
-      <label className="field ped__buscar"><span className="field__label">Buscar</span><input value={buscar} onChange={e => setBuscar(e.target.value)} type="search" placeholder="Título, cliente o número" /></label>
-      {!q && (
-        <div className="tabs" role="tablist" aria-label="Cotizaciones por estado">
-          {FILTROS.map(f => { const n = items.filter(f.si).length; return (
-            <button key={f.id} type="button" role="tab" aria-selected={filtro === f.id} className={filtro === f.id ? "is-active" : undefined} onClick={() => { setFiltro(f.id); setAbierta(null); }}>{f.texto}{n && f.id !== "cerradas" && f.id !== "pagadas" ? <span className="tabs__n">{n}</span> : null}</button>); })}
+    <form className="form enc__nuevo" onSubmit={ev => void enviar(ev).catch(() => {})} aria-label="Nuevo encargo">
+      <label className="field"><span className="field__label">Qué es</span><input value={d.titulo} onChange={x => setD({ ...d, titulo: x.target.value })} placeholder="Casco de Mandaloriano impreso y pintado" maxLength={300} required autoFocus /></label>
+      <div className="form form--inline">
+        <label className="field"><span className="field__label">Cliente</span><input value={d.cliente} onChange={x => setD({ ...d, cliente: x.target.value })} placeholder="Nombre" maxLength={200} required /></label>
+        <label className="field"><span className="field__label">WhatsApp</span><input value={d.tel} onChange={x => setD({ ...d, tel: x.target.value })} inputMode="tel" placeholder="0414 555 1234" maxLength={50} /></label>
+      </div>
+      <div className="form form--inline">
+        <label className="field"><span className="field__label">Precio total (USD)</span><input value={d.total} onChange={x => setD({ ...d, total: x.target.value })} inputMode="decimal" placeholder="0,00" required /></label>
+        <label className="field"><span className="field__label">Inicial</span>
+          <select value={d.pct} onChange={x => setD({ ...d, pct: x.target.value })}>{[30, 40, 50, 60, 70, 100].map(n => <option key={n} value={n}>{n === 100 ? "Todo de una vez" : `${n} %`}</option>)}</select></label>
+        <label className="field"><span className="field__label">Entrega estimada</span><input type="date" value={d.entrega} min={hoy()} onChange={x => setD({ ...d, entrega: x.target.value })} /></label>
+      </div>
+      {total > 0 && pct < 100 && <p className="pa-tenue">Inicial de {dinero(inicial)} y saldo de {dinero(total - inicial)} al entregar.</p>}
+      <label className="field"><span className="field__label">Detalles</span><textarea value={d.detalles} onChange={x => setD({ ...d, detalles: x.target.value })} rows={2} maxLength={5000} placeholder="Medidas, material, colores… (opcional)" /></label>
+
+      <label className="enc__check"><input type="checkbox" checked={yaPago} onChange={x => setYaPago(x.target.checked)} /> Ya pagó {pct < 100 ? "la inicial" : "el total"}{total > 0 ? ` (${dinero(pct < 100 ? inicial : total)})` : ""}</label>
+      {yaPago && (
+        <div className="form form--inline">
+          <label className="field"><span className="field__label">Cómo pagó</span><select value={metodo} onChange={x => setMetodo(x.target.value)}>{METODOS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>
+          <label className="field"><span className="field__label">Referencia</span><input value={ref} onChange={x => setRef(x.target.value)} placeholder="Opcional" maxLength={250} /></label>
         </div>
       )}
-      {todas.isLoading ? <p className="empty">Cargando cotizaciones…</p>
-        : todas.error ? <p className="notice" role="alert">No pudimos cargar las cotizaciones. {todas.error.message}</p>
-        : visibles.length === 0 ? <p className="empty">{q ? `Ninguna cotización coincide con «${buscar.trim()}».` : filtro === "abiertas" ? "No hay cotizaciones esperando pago." : filtro === "borradores" ? "No hay borradores. Crea una con «Nueva cotización»." : "No hay cotizaciones en esta lista."}</p>
+      <div className="cot__fotos">
+        {fotos.map(u => <span key={u} className="cot__foto"><img src={u} alt="" /><button type="button" className="pa-accion" onClick={() => setFotos(fotos.filter(x => x !== u))}>Quitar</button></span>)}
+        <input id="enc-fotos" type="file" accept="image/*" multiple hidden onChange={async x => {
+          const a = Array.from(x.target.files ?? []).slice(0, 10 - fotos.length); x.target.value = ""; if (!a.length) return;
+          setSubiendo(true);
+          try { const n: string[] = []; for (const f of a) n.push((await subir(f)).url); setFotos(v => [...v, ...n]); }
+          catch (err: any) { toast.error(err?.message ?? "No se pudo subir la imagen"); } finally { setSubiendo(false); }
+        }} />
+        {fotos.length < 10 && <label htmlFor="enc-fotos" className={`pa-accion${subiendo ? " is-off" : ""}`}>{subiendo ? "Subiendo…" : "Agregar referencias"}</label>}
+      </div>
+      <div className="eq-acciones">
+        <button className="btn btn--small" type="submit" disabled={crear.isPending || subiendo}>{crear.isPending ? "Guardando…" : "Crear encargo"}</button>
+        <button type="button" className="pa-accion" onClick={() => setCompleta(true)}>Cotización con varias líneas</button>
+        <button type="button" className="pa-accion" onClick={() => alTerminar()}>Cancelar</button>
+      </div>
+    </form>
+  );
+}
+
+export default function Cotizaciones({ verPedidos }: { verPedidos: () => void }) {
+  const todos = trpc.encargos.lista.useQuery(undefined, { refetchInterval: 60_000, refetchOnMount: "always" });
+  const [etapa, setEtapa] = useState<Etapa>("por_cobrar");
+  const [buscar, setBuscar] = useState("");
+  const [abierto, setAbierto] = useState<number | null>(null);
+  const [nuevo, setNuevo] = useState(false);
+
+  const items = (todos.data ?? []) as unknown as Encargo[];
+  const q = buscar.trim().toLowerCase();
+  const visibles = useMemo(() => items.filter(e => (q
+    ? [e.title, e.quoteNumber, e.pedidoNumero ?? "", e.customerName ?? "", e.customerPhone ?? ""].some(v => v.toLowerCase().includes(q))
+    : e.etapa === etapa || e.id === abierto)), [items, etapa, q, abierto]);
+  const cuenta = (x: Etapa) => items.filter(e => e.etapa === x).length;
+  const conSaldo = items.filter(e => e.etapa !== "cerrado" && e.pagado > 0 && e.saldo > 0.009);
+  const debido = conSaldo.reduce((s, e) => s + e.saldo, 0);
+  const tarde = items.filter(atrasado).length;
+
+  return (
+    <Panel title="Encargos" lead="Piezas a medida que se pagan por partes. Anota cada pago y mueve el encargo hasta entregarlo."
+      action={<button className="btn btn--small" type="button" onClick={() => setNuevo(n => !n)}>{nuevo ? "Cerrar" : "Nuevo encargo"}</button>}>
+      {nuevo && <div className="tie__nuevo"><NuevoEncargo alTerminar={id => { setNuevo(false); if (id) { setBuscar(""); setEtapa("por_cobrar"); setAbierto(id); void todos.refetch().then(r => { const x = (r.data as unknown as Encargo[] | undefined)?.find(v => v.id === id); if (x) setEtapa(x.etapa); }); } }} /></div>}
+
+      {items.length > 0 && (
+        <div className="enc__resumen" role="status">
+          <span><strong>{dinero(debido)}</strong> en saldos por cobrar{conSaldo.length ? ` (${conSaldo.length} ${conSaldo.length === 1 ? "encargo" : "encargos"})` : ""}</span>
+          <span><strong>{cuenta("por_producir")}</strong> por producir · <strong>{cuenta("produccion")}</strong> en producción · <strong>{cuenta("listo")}</strong> listos</span>
+          {tarde > 0 && <span className="enc__tarde">{tarde} con la fecha de entrega vencida</span>}
+        </div>
+      )}
+
+      <label className="field ped__buscar"><span className="field__label">Buscar</span><input value={buscar} onChange={x => setBuscar(x.target.value)} type="search" placeholder="Qué es, cliente, teléfono o número" /></label>
+      {!q && (
+        <div className="tabs" role="tablist" aria-label="Encargos por etapa">
+          {ETAPAS.map(f => { const n = cuenta(f.id); return (
+            <button key={f.id} type="button" role="tab" aria-selected={etapa === f.id} className={etapa === f.id ? "is-active" : undefined} onClick={() => { setEtapa(f.id); setAbierto(null); }}>
+              {f.texto}{n > 0 && f.id !== "entregado" && f.id !== "cerrado" ? <span className={`tabs__n${f.id === "por_producir" ? " tabs__n--hot" : ""}`}>{n}</span> : null}</button>); })}
+        </div>
+      )}
+      {todos.isLoading ? <p className="empty">Cargando encargos…</p>
+        : todos.error ? <p className="notice" role="alert">No pudimos cargar los encargos. {todos.error.message}</p>
+        : visibles.length === 0 ? <p className="empty">{q ? `Ningún encargo coincide con «${buscar.trim()}».` : ETAPAS.find(f => f.id === etapa)!.vacio}</p>
         : (
           <ul className="ped">
-            {visibles.map(c => {
-              const e = ESTADO[c.status] ?? { texto: c.status, tono: "plain" as const };
-              const esta = abierta === c.id;
+            {visibles.map(e => {
+              const esta = abierto === e.id;
+              const etq = ETAPAS.find(f => f.id === e.etapa)!;
               return (
-                <li key={c.id} className={esta ? "is-open" : undefined}>
-                  <button type="button" className="ped__fila" aria-expanded={esta} onClick={() => setAbierta(esta ? null : c.id)}>
-                    <span className="ped__quien"><strong>{c.title}</strong><span className="rows__side">{dinero(c.total)}</span></span>
-                    <span className="ped__pie-fila"><small>{c.customerName || "Sin cliente"} · {c.quoteNumber} · {fecha(c.createdAt)}</small><span className="ped__insignias"><Badge tone={e.tono}>{e.texto}</Badge></span></span>
+                <li key={e.id} className={esta ? "is-open" : undefined}>
+                  <button type="button" className="ped__fila" aria-expanded={esta} onClick={() => setAbierto(esta ? null : e.id)}>
+                    <span className="ped__quien"><strong>{e.title}</strong><span className="rows__side">{dinero(e.total)}</span></span>
+                    <span className="ped__pie-fila">
+                      <small>{e.customerName || "Sin cliente"} · {e.quoteNumber}{e.entrega ? ` · entrega ${diaCorto(e.entrega)}` : ""}</small>
+                      <span className="ped__insignias">
+                        {e.porVerificar > 0 && <Badge tone="hot">Pago por verificar</Badge>}
+                        {atrasado(e) && <Badge tone="warn">Atrasado</Badge>}
+                        {e.pagado > 0 && e.saldo > 0.009 && <Badge tone="plain">Debe {dinero(e.saldo)}</Badge>}
+                        {q && <Badge tone={TONO[e.etapa]}>{etq.texto}</Badge>}
+                        {!q && e.etapa === "por_cobrar" && e.status === "draft" && <Badge tone="off">Sin enviar</Badge>}
+                      </span>
+                    </span>
                   </button>
-                  {esta && <Ficha key={c.id} c={c} verPedidos={verPedidos} />}
+                  {esta && <Ficha key={e.id} e={e} verPedidos={verPedidos} />}
                 </li>
               );
             })}
