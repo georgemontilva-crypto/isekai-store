@@ -1,16 +1,18 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { Gift, MapPin, QrCode, Store, Sun, X } from "lucide-react";
+import { Download, Gift, IdCard, MapPin, QrCode, Store, Sun, X } from "lucide-react";
 import { Encabezado, Vacio } from "@/components/portal";
 import { trpc } from "@/lib/trpc";
 import { enLaWeb } from "@/lib/appActual";
+import { descargarCarnet } from "@/lib/carnet";
 
 /**
  * Beneficios de las marcas aliadas para los cosplayers del Guild.
  *
- * El cosplayer muestra su QR en el stand y la marca lo escanea desde su
- * portal. El QR cambia cada 30 segundos y lleva firma: una captura de
- * pantalla vieja no sirve y nadie puede usar el de otro.
+ * Doble verificación en el stand: la marca escanea primero el CARNET del
+ * cosplayer (QR fijo con un código secreto, deja de servir si se le da de
+ * baja) y luego su QR de beneficios, que cambia cada 30 segundos y lleva
+ * firma. Los dos tienen que ser de la misma persona.
  */
 
 type Beneficio = { id: number; nombre: string; logoUrl: string | null; imagenUrl: string; categoria: string | null; ubicacion: string | null; beneficio: string };
@@ -61,9 +63,40 @@ function QRBeneficios({ alCerrar }: { alCerrar: () => void }) {
             : <div className="aspect-square animate-pulse rounded-xl motion-reduce:animate-none" style={{ background: "#ece9f3" }} />}
         </div>
         <p className="mt-5 text-[14px] font-semibold tabular-nums" style={{ color: TINTA }} aria-live="polite">{bloqueado ? "" : qr.isError ? "Sin conexión: no se pudo renovar" : `Se renueva en ${quedan} s`}</p>
-        <p className="mt-2 max-w-[30ch] text-[13px] leading-snug" style={{ color: GRIS }}>Muéstraselo a la marca en su stand. Cambia solo para que nadie pueda usar una captura.</p>
+        <p className="mt-2 max-w-[32ch] text-[13px] leading-snug" style={{ color: GRIS }}>Muéstraselo a la marca después de que escanee tu carnet. Cambia solo para que nadie pueda usar una captura.</p>
       </div>
     </div>
+  );
+}
+
+/** El carnet: QR fijo con su código secreto. Es el primer paso en el stand */
+function MiCarnet() {
+  const { data, isLoading } = trpc.cosplay.miCarnet.useQuery(undefined, { staleTime: 5 * 60_000 });
+  const [img, setImg] = useState("");
+  useEffect(() => {
+    if (data?.url) void QRCode.toDataURL(data.url, { width: 480, margin: 1, errorCorrectionLevel: "M" }).then(setImg).catch(() => {});
+  }, [data?.url]);
+  if (isLoading) return <div className="pt-esqueleto h-[176px] !rounded-pt-l" />;
+  if (!data) return null;
+  return (
+    <section className="pt-tarjeta pt-hud flex flex-col gap-4 p-5 sm:flex-row sm:items-center" aria-labelledby="mi-carnet">
+      <div className="mx-auto w-[148px] shrink-0 rounded-[14px] p-2.5 sm:mx-0" style={{ background: "#ffffff" }}>
+        {img && data.activo ? <img src={img} alt="Código QR de tu carnet" className="block w-full" style={{ imageRendering: "pixelated" }} />
+          : <div className="flex aspect-square items-center justify-center rounded-lg" style={{ background: "#ece9f3" }}><IdCard className="h-8 w-8" style={{ color: GRIS }} aria-hidden /></div>}
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="pt-eyebrow">Mi carnet</p>
+        <h2 id="mi-carnet" className="pt-titulo mt-1 text-[20px]">{data.nombre}</h2>
+        {data.activo ? (
+          <>
+            <p className="mt-1.5 text-[13.5px] leading-snug text-pt-texto-2">En el stand, la marca escanea <strong className="text-pt-texto">primero tu carnet</strong> y <strong className="text-pt-texto">después tu QR de beneficios</strong>. Los dos tienen que ser tuyos.</p>
+            <button type="button" onClick={() => void descargarCarnet(data.url, data.nombre)} className="pt-boton pt-boton--secundario pt-boton--chico mt-3"><Download aria-hidden /> Descargar para imprimir</button>
+          </>
+        ) : (
+          <p className="mt-1.5 text-[13.5px] leading-snug text-pt-error">Tu carnet está dado de baja. Escríbenos para reactivar tu cuenta del Guild.</p>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -73,7 +106,8 @@ export default function BeneficiosGuild() {
   const [mostrando, setMostrando] = useState(false);
   return (
     <div className="flex flex-col gap-5">
-      <Encabezado eyebrow="Cosplay Guild" titulo="Beneficios">Lo que las marcas aliadas del Fest ofrecen a los cosplayers del Guild. Muestra tu QR en su stand para usarlo.</Encabezado>
+      <Encabezado eyebrow="Cosplay Guild" titulo="Beneficios">Lo que las marcas aliadas del Fest ofrecen a los cosplayers del Guild. Para usarlo, muestra tu carnet y tu QR de beneficios en su stand.</Encabezado>
+      <MiCarnet />
       <button type="button" onClick={() => setMostrando(true)} disabled={lista.length === 0} className="pt-boton pt-boton--primario pt-boton--grande pt-boton--bloque">
         <QrCode aria-hidden /> Mostrar mi QR de beneficios
       </button>

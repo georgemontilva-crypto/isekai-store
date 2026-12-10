@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, Component, type ReactNode } from "react";
-import { BarChart3, Camera, Check, Clock, ExternalLink, Eye, Gift, ImagePlus, LayoutGrid, Loader2, LogIn, MousePointerClick, Pause, Play, QrCode, ScanLine, Store, Ticket, Users, XCircle } from "lucide-react";
+import { BarChart3, Camera, Check, Clock, ExternalLink, Eye, Gift, IdCard, ImagePlus, LayoutGrid, Loader2, LogIn, MousePointerClick, Pause, Play, QrCode, ScanLine, Smartphone, Store, Ticket, Users, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../../server/routers";
@@ -17,7 +17,7 @@ import { Aviso, Cargando, Chip, Encabezado, Vacio } from "@/components/portal";
  *   · Inicio: cómo va su marca y qué le falta.
  *   · Mi marca: su perfil (se publica al momento en la web, el Level Pass y el Guild).
  *   · Beneficios: los propone; salen cuando el equipo los aprueba; luego los activa o pausa.
- *   · Validar: escanea el QR del cosplayer o el boleto del asistente en su stand.
+ *   · Validar: al cosplayer, su carnet y luego el QR de su teléfono; al asistente, su boleto.
  *   · Resultados: vistas, toques y canjes.
  */
 
@@ -33,7 +33,7 @@ const SECCIONES: { id: Seccion; texto: string; corto: string; Icono: typeof Layo
 const seccionDeHash = (): Seccion => (SECCIONES.find(s => `#${s.id}` === window.location.hash)?.id ?? "inicio");
 const PARA: Record<Publico, { titulo: string; quien: string; Icono: typeof Ticket; como: string }> = {
   pass: { titulo: "Asistentes del Level Pass", quien: "Quien va al Isekai World Fest", Icono: Ticket, como: "Lo validas escaneando su boleto." },
-  guild: { titulo: "Cosplayers del Guild", quien: "Los cosplayers del Isekai Cosplay Guild", Icono: Users, como: "Lo validas escaneando el QR de beneficios de su portal." },
+  guild: { titulo: "Cosplayers del Guild", quien: "Los cosplayers del Isekai Cosplay Guild", Icono: Users, como: "Lo validas escaneando su carnet y luego el QR que cambia cada 30 s en su Guild." },
 };
 
 /** Si la cámara falla, la pantalla sigue viva y se escribe el código */
@@ -379,38 +379,87 @@ function TarjetaBeneficio({ marcaId, publico, b }: { marcaId: number; publico: P
 
 // ── Validar ──────────────────────────────────────────────────────────────
 type Resultado = { ok: true; publico: Publico; nombre: string; foto: string | null; beneficio: string; detalle: string } | { ok: false; error: string };
+type CarnetLeido = { codigo: string; nombre: string; foto: string | null; nivel: string | null };
+const esCarnet = (t: string) => /\/carnet\/[A-Za-z0-9_-]{20,40}/.test(t);
+const esQrGuild = (t: string) => t.trim().startsWith("IWG-");
 
+/**
+ * Asistente: un paso (su boleto). Cosplayer: dos pasos, de la misma persona:
+ * 1) su carnet (QR fijo con código secreto) y 2) el QR que cambia cada 30 s
+ * en su Guild. Así no basta con una foto del carnet ni con el teléfono de otro.
+ */
 function Validar({ marcaId, beneficios }: { marcaId: number; beneficios: Panel["beneficios"] }) {
   const utils = trpc.useUtils();
   const [escaneando, setEscaneando] = useState(false);
   const [codigo, setCodigo] = useState("");
+  const [carnet, setCarnet] = useState<CarnetLeido | null>(null);
   const [resultado, setResultado] = useState<Resultado | null>(null);
   const resRef = useRef<HTMLDivElement>(null);
+  const vibrar = (p: number | number[]) => { try { navigator.vibrate?.(p); } catch { /* */ } };
+  const fallo = (e: { message?: string }) => { setResultado({ ok: false, error: textoError(e) }); vibrar([40, 60, 40]); };
   const validar = trpc.marca.validar.useMutation({
-    onSuccess: r => { setResultado({ ok: true, ...r }); setCodigo(""); try { navigator.vibrate?.(60); } catch { /* */ } void utils.marca.yo.invalidate(); },
-    onError: e => { setResultado({ ok: false, error: textoError(e) }); try { navigator.vibrate?.([40, 60, 40]); } catch { /* */ } },
+    onSuccess: r => { setResultado({ ok: true, ...r }); setCodigo(""); setCarnet(null); vibrar(60); void utils.marca.yo.invalidate(); },
+    onError: fallo,
   });
+  const leerCarnet = trpc.marca.leerCarnet.useMutation({ onError: fallo });
   useEffect(() => { if (resultado) resRef.current?.focus(); }, [resultado]);
-  const enviar = (v: string) => { if (v.trim().length >= 3) validar.mutate({ marcaId, codigo: v.trim() }); };
+  const ocupado = validar.isPending || leerCarnet.isPending;
   const activos = (["pass", "guild"] as Publico[]).filter(p => beneficios[p]?.texto && beneficios[p]?.activo);
+
+  const enviar = (crudo: string) => {
+    const v = crudo.trim();
+    if (v.length < 3) return;
+    setResultado(null);
+    if (esCarnet(v)) {
+      // Paso 1 del cosplayer
+      leerCarnet.mutate({ marcaId, codigo: v }, { onSuccess: c => { setCarnet({ codigo: v, ...c }); setCodigo(""); vibrar(40); } });
+    } else if (esQrGuild(v) && !carnet) {
+      fallo({ message: "Primero escanea el carnet del cosplayer; después, este QR de su teléfono." });
+    } else {
+      validar.mutate({ marcaId, codigo: v, ...(esQrGuild(v) && carnet ? { carnet: carnet.codigo } : {}) });
+    }
+  };
 
   return (
     <div className="flex flex-col gap-5">
-      <Encabezado eyebrow="Portal de marcas" titulo="Validar un beneficio">Escanea el QR de beneficios del cosplayer (en su portal del Guild) o el boleto del asistente.</Encabezado>
+      <Encabezado eyebrow="Portal de marcas" titulo="Validar un beneficio">
+        {carnet ? "Paso 2: escanea el QR de beneficios que el cosplayer abre en su teléfono." : "Cosplayer: escanea su carnet y luego el QR de su teléfono. Asistente: escanea su boleto."}
+      </Encabezado>
       {activos.length === 0 && <Aviso tono="oro" icono={<Gift aria-hidden />}>No tienes beneficios activos. Propón uno en Beneficios: cuando se apruebe, podrás validarlo aquí.</Aviso>}
+
+      {carnet && (
+        <section className="pt-tarjeta pt-tarjeta--portal pt-entra p-5" aria-labelledby="carnet-leido">
+          <ol className="mb-4 flex items-center gap-2 text-[12px] font-semibold" aria-label="Pasos">
+            <li className="flex items-center gap-1.5 text-pt-exito"><Check className="h-4 w-4" aria-hidden /> Carnet</li>
+            <li aria-hidden className="h-px flex-1 bg-pt-linea" />
+            <li className="flex items-center gap-1.5 text-pt-texto" aria-current="step"><Smartphone className="h-4 w-4" aria-hidden /> QR del teléfono</li>
+          </ol>
+          <div className="flex items-center gap-4">
+            <span className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full bg-pt-hundido">
+              {carnet.foto ? <img src={carnet.foto} alt="" className="h-full w-full object-cover" /> : <IdCard className="h-6 w-6 text-pt-tenue" aria-hidden />}
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="pt-eyebrow !text-pt-exito">Carnet vigente</p>
+              <p id="carnet-leido" className="truncate text-[18px] font-semibold text-pt-texto">{carnet.nombre}</p>
+              <p className="text-[12.5px] text-pt-tenue">Pídele que abra «Mostrar mi QR de beneficios» en su Guild.</p>
+            </div>
+          </div>
+          <button type="button" onClick={() => { setCarnet(null); setResultado(null); }} className="pt-boton pt-boton--fantasma pt-boton--chico mt-3 !px-0">Empezar de nuevo</button>
+        </section>
+      )}
 
       {escaneando && (
         <EscanerSeguro onFallo={() => { setEscaneando(false); toast.error("No se pudo abrir la cámara. Escribe el código."); }}>
           <QrScanner onDetectado={t => { setEscaneando(false); enviar(t); }} onCerrar={() => setEscaneando(false)} />
         </EscanerSeguro>
       )}
-      <button type="button" onClick={() => { setResultado(null); setEscaneando(true); }} disabled={validar.isPending} className="pt-boton pt-boton--primario pt-boton--grande pt-boton--bloque">
-        {validar.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <QrCode aria-hidden />} {validar.isPending ? "Validando…" : "Escanear QR"}
+      <button type="button" onClick={() => { setResultado(null); setEscaneando(true); }} disabled={ocupado} className="pt-boton pt-boton--primario pt-boton--grande pt-boton--bloque">
+        {ocupado ? <Loader2 className="animate-spin" aria-hidden /> : <QrCode aria-hidden />} {ocupado ? "Revisando…" : carnet ? "Escanear el QR del teléfono" : "Escanear QR"}
       </button>
       <form className="flex gap-2" onSubmit={e => { e.preventDefault(); enviar(codigo); }}>
-        <label htmlFor="validar-codigo" className="sr-only">Código del boleto</label>
-        <input id="validar-codigo" className="pt-entrada" value={codigo} onChange={e => setCodigo(e.target.value)} placeholder="O el código del boleto: IW-…" autoCapitalize="characters" autoComplete="off" />
-        <button type="submit" disabled={validar.isPending || codigo.trim().length < 3} className="pt-boton pt-boton--secundario shrink-0">Validar</button>
+        <label htmlFor="validar-codigo" className="sr-only">{carnet ? "Código del QR del teléfono" : "Código del boleto"}</label>
+        <input id="validar-codigo" className="pt-entrada" value={codigo} onChange={e => setCodigo(e.target.value)} placeholder={carnet ? "O escribe el código de su QR" : "O el código del boleto: IW-…"} autoCapitalize="off" autoComplete="off" />
+        <button type="submit" disabled={ocupado || codigo.trim().length < 3} className="pt-boton pt-boton--secundario shrink-0">Validar</button>
       </form>
 
       {resultado && (

@@ -1337,11 +1337,20 @@ export const appRouter = router({
         catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
       }),
     validar: protectedProcedure
+      .input(z.object({ marcaId: z.number().int().positive(), codigo: z.string().trim().min(3).max(300), carnet: z.string().trim().max(300).optional() }))
+      .mutation(async ({ ctx, input }) => {
+        await exigirMarca(ctx.user, input.marcaId);
+        if (!limitarPorUsuario(`marca-validar:${ctx.user.id}`, 120, 60 * 60 * 1000)) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Demasiados intentos. Espera unos minutos." });
+        try { return await (await import("./marcas")).validarCanje(input.marcaId, input.codigo, ctx.user.id, input.carnet); }
+        catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
+      }),
+    /** Paso 1 con un cosplayer: escanear su carnet */
+    leerCarnet: protectedProcedure
       .input(z.object({ marcaId: z.number().int().positive(), codigo: z.string().trim().min(3).max(300) }))
       .mutation(async ({ ctx, input }) => {
         await exigirMarca(ctx.user, input.marcaId);
         if (!limitarPorUsuario(`marca-validar:${ctx.user.id}`, 120, 60 * 60 * 1000)) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Demasiados intentos. Espera unos minutos." });
-        try { return await (await import("./marcas")).validarCanje(input.marcaId, input.codigo, ctx.user.id); }
+        try { return await (await import("./marcas")).leerCarnetEnStand(input.marcaId, input.codigo); }
         catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
       }),
   }),
@@ -3320,6 +3329,25 @@ export const appRouter = router({
       if (!(await getCosplayerByUserId(ctx.user.id))) return [];
       return (await import("./marcas")).beneficiosParaGuild();
     }),
+    /** Su carnet: QR fijo con un código secreto (el primer paso para usar beneficios) */
+    miCarnet: protectedProcedure.query(async ({ ctx }) => {
+      const c = await getCosplayerByUserId(ctx.user.id);
+      if (!c) throw new TRPCError({ code: "FORBIDDEN", message: "No eres cosplayer del Guild" });
+      const { url } = await (await import("./marcas")).carnetDe(c.id);
+      return { url, nombre: c.artisticName, foto: c.photo ?? null, nivel: c.tier ?? null, activo: !((c as any).isActive === false || (c as any).isActive === 0) };
+    }),
+    /** Equipo: ver el carnet de un cosplayer para imprimirlo */
+    carnetAdmin: adminProcedure.input(z.object({ cosplayerId: z.number().int().positive() }))
+      .query(async ({ input }) => (await import("./marcas")).carnetDe(input.cosplayerId)),
+    /** Equipo: carnet perdido. El impreso deja de servir */
+    regenerarCarnet: adminProcedure.input(z.object({ cosplayerId: z.number().int().positive() }))
+      .mutation(async ({ input }) => (await import("./marcas")).regenerarCarnet(input.cosplayerId)),
+    /** Página pública /carnet/:secreto: dice si el carnet está vigente */
+    carnetPublico: publicProcedure.input(z.object({ secreto: z.string().trim().min(20).max(40) }))
+      .query(async ({ input }) => {
+        const c = await (await import("./marcas")).buscarCarnet(input.secreto);
+        return c ? { nombre: c.nombre, foto: c.foto, nivel: c.nivel, usuario: c.activo ? c.usuario : null, activo: c.activo } : null;
+      }),
     /** El QR para usar los beneficios: cambia cada 30 segundos */
     qrBeneficios: protectedProcedure.query(async ({ ctx }) => {
       const c = await getCosplayerByUserId(ctx.user.id);

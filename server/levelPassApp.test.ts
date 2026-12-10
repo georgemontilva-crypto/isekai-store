@@ -20,7 +20,8 @@ describe.skipIf(!URL_PRUEBAS)("misBoletos (base de datos real)", () => {
     lp = await import("./levelPass");
     db = await m.getDb();
     await (await import("./boletosOnline")).asegurarTablasBoletosOnline();
-    await db.execute(sql`INSERT INTO events (name, startDate, endDate, location, active, createdAt) VALUES (${marca}, UTC_DATE(), DATE_ADD(UTC_DATE(), INTERVAL 1 DAY), 'Maracaibo', 0, NOW())`);
+    // «Hoy» en Caracas, no en UTC: entre las 8 p. m. y la medianoche son días distintos
+    await db.execute(sql`INSERT INTO events (name, startDate, endDate, location, active, createdAt) VALUES (${marca}, DATE(UTC_TIMESTAMP() - INTERVAL 4 HOUR), DATE(UTC_TIMESTAMP() - INTERVAL 4 HOUR) + INTERVAL 1 DAY, 'Maracaibo', 0, NOW())`);
     const [[ev]] = await db.execute(sql`SELECT id FROM events WHERE name = ${marca}`);
     eventId = ev.id;
     await db.execute(sql`INSERT INTO ticketTypes (eventId, name, priceUsd, days, active, sortOrder, esVip, bonos, archivado) VALUES (${eventId}, 'General', 15, 2, 1, 0, 0, 0, 0)`);

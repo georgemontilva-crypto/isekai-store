@@ -34,6 +34,7 @@ const SistemaPortal = lazy(() => import("./pages/SistemaPortal"));
 const WorldFestPass = lazy(() => import("./pages/WorldFestPass"));
 const LevelPassApp = lazy(() => import("./pages/LevelPassApp"));
 const MarcasPublicas = lazy(() => import("./pages/MarcasPublicas"));
+const CarnetPublico = lazy(() => import("./pages/CarnetPublico"));
 const PortalMarcas = lazy(() => import("./pages/PortalMarcas"));
 const ProductDetail = lazy(() => import("./pages/ProductDetail"));
 const Checkout = lazy(() => import("./pages/Checkout"));
@@ -272,6 +273,7 @@ function Router() {
         <Route path="/sistema" component={SistemaPortal} />
         <Route path="/marcas" component={MarcasPublicas} />
         <Route path="/marcas/:id" component={MarcasPublicas} />
+        <Route path="/carnet/:secreto" component={CarnetPublico} />
         <Route path="/cosplay/guild" component={CosplayGuild} />
         <Route path="/cosplay/guild/:username" component={CosplayProfile} />
         {/* El panel del cosplayer vive en guild.isekaiworld.co. Aquí solo se
