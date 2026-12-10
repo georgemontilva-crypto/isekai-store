@@ -305,3 +305,26 @@ html .eq.eq.eq .ped__sub { color: var(--ash) !important; }
 .eq.pa .aj-interruptor { margin-top: 6px; }
 .eq.pa .pa-campana { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; color: var(--bone); }
 .eq.pa .pa-campana .pa-nav__n { position: absolute; top: 2px; right: 0; padding: 0 5px; font-size: 0.6875rem; }
+
+/* ── Encargos ───────────────────────────────────────────────────────────── */
+.enc__resumen { margin-bottom: 8px; display: flex; flex-wrap: wrap; gap: 6px 22px; padding: 12px 14px; border: 1px solid var(--line-soft); color: var(--ash); }
+.enc__resumen strong { color: var(--bone); font-weight: 700; font-variant-numeric: tabular-nums; }
+.enc__tarde { color: var(--gold); }
+.enc__cuenta { display: grid; gap: 12px; padding: 14px 16px; border: 1px solid var(--line-soft); }
+.enc__cifras { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; color: var(--ash); }
+.enc__cifras strong { color: var(--bone); font-stretch: 62.5%; font-weight: 800; font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+.enc__falta strong { color: var(--mg-hot); }
+.enc__listo { color: #6fe0a5; font-weight: 600; }
+.enc__barra { height: 8px; background: rgba(246, 238, 243, 0.1); overflow: hidden; }
+.enc__barra > span { display: block; height: 100%; background: linear-gradient(90deg, var(--mg-deep), var(--mg)); transition: width 0.4s ease; }
+@media (prefers-reduced-motion: reduce) { .enc__barra > span { transition: none; } }
+.enc__pagos li.is-off { opacity: 0.55; }
+.enc__pago, .enc__nuevo { display: grid; gap: 12px; }
+.enc__atajos { display: flex; flex-wrap: wrap; gap: 8px; }
+.enc__atajo { min-height: 40px; padding: 6px 14px; border: 1px solid var(--line); background: transparent; color: var(--bone); font: inherit; font-weight: 600; cursor: pointer; }
+.enc__atajo:hover { border-color: var(--mg); }
+.enc__atajo.is-on { border-color: var(--mg); background: var(--mg); color: #fff; }
+.enc__atajo:focus-visible { outline: 2px solid var(--mg-hot); outline-offset: 2px; }
+.enc__check { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--bone); font-weight: 600; cursor: pointer; }
+.enc__check input { width: 20px; height: 20px; accent-color: var(--mg); }
+.enc__fecha { max-width: 190px; }

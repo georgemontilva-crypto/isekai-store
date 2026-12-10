@@ -1024,22 +1024,26 @@ export async function getPendingOrdersCount(): Promise<number> {
  * Antes el Inicio contaba como «pago por revisar» a clientes que aún no
  * habían pagado, y avisaba de trabajo que no existía.
  */
-export async function resumenPendientesPedidos(): Promise<{ pagos: number; empezar: number }> {
+export async function resumenPendientesPedidos(): Promise<{ pagos: number; empezar: number; encargos: number }> {
   const db = await getDb();
-  if (!db) return { pagos: 0, empezar: 0 };
+  if (!db) return { pagos: 0, empezar: 0, encargos: 0 };
+  // Los pedidos que nacen de un encargo se cuentan aparte: se manejan en Encargos
   const [filas] = await db.execute(sql`
     SELECT
       SUM(CASE WHEN o.paymentStatus = 'verifying'
                  OR EXISTS (SELECT 1 FROM orderPayments op WHERE op.orderId = o.id AND op.status = 'pending')
                THEN 1 ELSE 0 END) AS pagos,
       SUM(CASE WHEN o.status = 'pending' AND o.paymentStatus IN ('approved', 'partial')
-                AND o.paymentStatus <> 'verifying'
                 AND NOT EXISTS (SELECT 1 FROM orderPayments op WHERE op.orderId = o.id AND op.status = 'pending')
-               THEN 1 ELSE 0 END) AS empezar
+                AND NOT EXISTS (SELECT 1 FROM quotes q WHERE q.orderId = o.id)
+               THEN 1 ELSE 0 END) AS empezar,
+      SUM(CASE WHEN o.status = 'pending' AND o.paymentStatus IN ('approved', 'partial')
+                AND EXISTS (SELECT 1 FROM quotes q WHERE q.orderId = o.id)
+               THEN 1 ELSE 0 END) AS encargos
     FROM orders o
     WHERE o.archived = 0 AND o.status <> 'cancelled' AND o.orderNumber NOT LIKE 'IW-KIT-%'`) as any;
   const f = filas?.[0] ?? {};
-  return { pagos: Number(f.pagos ?? 0), empezar: Number(f.empezar ?? 0) };
+  return { pagos: Number(f.pagos ?? 0), empezar: Number(f.empezar ?? 0), encargos: Number(f.encargos ?? 0) };
 }
 
 export async function getPendingPaymentsCount(): Promise<number> {
@@ -3361,7 +3365,7 @@ export async function editQuote(id: number, data: {
  * Antes solo se podía cambiar el estado a mano, sin llevar la cuenta del
  * dinero recibido.
  */
-export async function registrarAbono(orderId: number, monto: number, nota?: string) {
+export async function registrarAbono(orderId: number, monto: number, nota?: string, pago?: { metodo?: string; referencia?: string; comprobante?: string }) {
   const db = await getDb();
   if (!db) throw new Error("DB not available");
 
@@ -3379,6 +3383,11 @@ export async function registrarAbono(orderId: number, monto: number, nota?: stri
 
   const completo = nuevoPagado >= total - 0.01;
 
+  // Queda como pago verificado: así aparece en Finanzas → movimientos del mes
+  await db.insert(orderPayments).values({
+    orderId, amount: monto.toFixed(2), method: pago?.metodo ?? null, reference: pago?.referencia ?? (nota ? nota.slice(0, 250) : null),
+    receiptUrl: pago?.comprobante ?? null, status: "approved", source: "admin",
+  });
   await db.update(orders).set({
     amountPaid: nuevoPagado.toFixed(2),
     notes: nota

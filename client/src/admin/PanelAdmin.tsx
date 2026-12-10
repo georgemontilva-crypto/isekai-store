@@ -48,7 +48,7 @@ const AREAS: { id: Area; texto: string; Icono: typeof LayoutGrid; barra?: true }
   { id: "inicio", texto: "Inicio", Icono: LayoutGrid, barra: true },
   { id: "pedidos", texto: "Pedidos", Icono: ShoppingBag, barra: true },
   { id: "tienda", texto: "Tienda", Icono: Package },
-  { id: "cotizaciones", texto: "Cotizaciones", Icono: FileText },
+  { id: "cotizaciones", texto: "Encargos", Icono: FileText },
   { id: "fest", texto: "World Fest", Icono: Ticket, barra: true },
   { id: "guild", texto: "Cosplay Guild", Icono: Sparkles, barra: true },
   { id: "comunidad", texto: "Comunidad", Icono: Users },
@@ -155,7 +155,8 @@ function Inicio({ ir }: { ir: (a: Area) => void }) {
   const sugerencias = useSugerenciasNuevas(true);
   const porRevisar = resumen.data?.pagos ?? 0;
   const solicitudes = guild.total;
-  const nada = !porRevisar && !(pedidos.data ?? 0) && !solicitudes && !sugerencias;
+  const encargos = resumen.data?.encargos ?? 0;
+  const nada = !porRevisar && !(pedidos.data ?? 0) && !encargos && !solicitudes && !sugerencias;
   const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
   const Fila = ({ a, titulo, detalle }: { a: Area; titulo: string; detalle: string }) => (
     <li><button type="button" className="rows__open" onClick={() => ir(a)}>
@@ -164,10 +165,11 @@ function Inicio({ ir }: { ir: (a: Area) => void }) {
   return (
     <>
       <Panel title="Lo que espera por ti">
-        {resumen.isLoading ? <p className="empty">Cargando…</p> : nada ? <p className="empty">Todo al día: no hay pagos por revisar, pedidos pagados sin empezar, asuntos del Guild ni sugerencias sin leer.</p> : (
+        {resumen.isLoading ? <p className="empty">Cargando…</p> : nada ? <p className="empty">Todo al día: no hay pagos por revisar, pedidos o encargos pagados sin empezar, asuntos del Guild ni sugerencias sin leer.</p> : (
           <ul className="rows">
             {porRevisar > 0 && <Fila a="pedidos" titulo={plural(porRevisar, "pago por revisar", "pagos por revisar")} detalle="Comprobantes y abonos que enviaron los clientes: apruébalos o recházalos" />}
             {(pedidos.data ?? 0) > 0 && <Fila a="pedidos" titulo={plural(pedidos.data ?? 0, "pedido pagado por preparar", "pedidos pagados por preparar")} detalle="Ya pagados, todavía sin empezar a preparar" />}
+            {encargos > 0 && <Fila a="cotizaciones" titulo={plural(encargos, "encargo por producir", "encargos por producir")} detalle="Ya pagaron la inicial: mándalos a producción" />}
             {solicitudes > 0 && <Fila a="guild" titulo={plural(solicitudes, "asunto del Cosplay Guild", "asuntos del Cosplay Guild")} detalle={[guild.solicitudes && `${guild.solicitudes} solicitudes`, guild.entregas && `${guild.entregas} entregas`, guild.retiros && `${guild.retiros} retiros`].filter(Boolean).join(" · ")} />}
             {sugerencias > 0 && <Fila a="comunidad" titulo={plural(sugerencias, "sugerencia sin leer", "sugerencias sin leer")} detalle="Lo que escribieron en el buzón de mejoras" />}
           </ul>
@@ -237,7 +239,7 @@ export default function PanelAdmin() {
   const guild = usePendientesGuild(esAdmin);
   const sugerencias = useSugerenciasNuevas(esAdmin);
   const avisos = useMemo<Partial<Record<Area, number>>>(() => ({
-    pedidos: (resumen.data?.pagos ?? 0) + (resumen.data?.empezar ?? 0), guild: guild.total, comunidad: sugerencias,
+    pedidos: (resumen.data?.pagos ?? 0) + (resumen.data?.empezar ?? 0), cotizaciones: resumen.data?.encargos ?? 0, guild: guild.total, comunidad: sugerencias,
   }), [resumen.data, guild.total, sugerencias]);
   const ir = useCallback((a: Area) => {
     setArea(a); setMas(false);
