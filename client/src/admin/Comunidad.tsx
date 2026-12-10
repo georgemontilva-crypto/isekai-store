@@ -30,7 +30,7 @@ export function Usuarios() {
   const [rol, setRol] = useState<"all" | "user" | "admin">("all");
   const [buscar, setBuscar] = useState("");
   const q = useDemora(buscar.trim());
-  const lista = trpc.users.list.useQuery({ role: rol, search: q || undefined });
+  const lista = trpc.users.list.useQuery({ role: rol, search: q || undefined }, { refetchOnMount: "always" });
   const stats = trpc.campanas.estadisticas.useQuery(undefined, { staleTime: 60_000 });
   const admins = trpc.users.list.useQuery({ role: "admin" });
   const listo = (t: string) => () => { toast.success(t); void utils.users.invalidate(); void utils.campanas.estadisticas.invalidate(); };
@@ -92,7 +92,7 @@ export function Suscriptores() {
   const utils = trpc.useUtils();
   const [origen, setOrigen] = useState<"todos" | "newsletter" | "worldfest">("todos");
   const [buscar, setBuscar] = useState("");
-  const lista = trpc.subscribers.list.useQuery(origen === "todos" ? undefined : { source: origen });
+  const lista = trpc.subscribers.list.useQuery(origen === "todos" ? undefined : { source: origen }, { refetchOnMount: "always" });
   const borrar = trpc.subscribers.delete.useMutation({ onSuccess: () => { toast.success("Correo quitado de la lista"); void utils.subscribers.invalidate(); }, onError: e => toast.error(e.message) });
   const q = buscar.trim().toLowerCase();
   const filas = useMemo(() => ((lista.data ?? []) as Suscriptor[]).filter(s => !q || s.email.toLowerCase().includes(q)), [lista.data, q]);

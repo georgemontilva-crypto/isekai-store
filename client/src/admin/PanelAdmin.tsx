@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useSearch } from "wouter";
-import { ChevronRight, FileText, Globe, LayoutGrid, LogOut, Menu, Package, Settings, ShoppingBag, Sparkles, Ticket, Users, X } from "lucide-react";
+import { Bell, ChevronRight, FileText, Globe, LayoutGrid, LogOut, Menu, Package, Settings, ShoppingBag, Sparkles, Ticket, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
@@ -17,6 +17,7 @@ import TarjetaRuedaPrensa from "@/components/admin/TarjetaRuedaPrensa";
 import TarjetaDemoLevelPass from "@/components/admin/TarjetaDemoLevelPass";
 import ActivarNotificaciones from "@/components/admin/ActivarNotificaciones";
 import TasaDelDia from "./TasaDelDia";
+import NotificationsDrawer from "@/components/NotificationsDrawer";
 import { Configuracion } from "./Ajustes";
 import { Finanzas } from "./Finanzas";
 import { Usuarios, Suscriptores } from "./Comunidad";
@@ -24,6 +25,8 @@ import CampanasSection from "@/components/admin/CampanasSection";
 import { ModalConfirmar } from "@/components/admin/ui";
 import MediaLibrary from "@/components/admin/MediaLibrary";
 import GiftCardsSection from "@/components/admin/GiftCardsSection";
+import PedidoManual from "./PedidoManual";
+import { Blog, LinkBioAdmin, Popups, PreguntasFrecuentes } from "./Web";
 import "@fontsource-variable/saira/wdth.css";
 import "@/styles/equipo.css";
 import "@/styles/panel.css";
@@ -37,8 +40,8 @@ import "@/styles/panel.css";
  * con lo de todos los días y «Más» con el resto. El área va en la dirección
  * (?area=…): recargar o volver atrás no te saca de donde estabas.
  *
- * Se rehace por partes. Lo que falta abre todavía la pantalla del panel
- * anterior, y se va quitando de POR_REHACER a medida que queda lista.
+ * Es el único panel: el anterior (de computadora y de teléfono) se retiró
+ * cuando todas sus pantallas quedaron rehechas aquí.
  */
 type Area = "inicio" | "pedidos" | "tienda" | "cotizaciones" | "fest" | "guild" | "comunidad" | "web" | "ajustes";
 const AREAS: { id: Area; texto: string; Icono: typeof LayoutGrid; barra?: true }[] = [
@@ -53,56 +56,45 @@ const AREAS: { id: Area; texto: string; Icono: typeof LayoutGrid; barra?: true }
   { id: "ajustes", texto: "Ajustes", Icono: Settings },
 ];
 const esArea = (v: string | null): v is Area => AREAS.some(a => a.id === v);
-/** Los avisos y correos viejos enlazan con ?tab=…: se traduce al área nueva */
+/** Los avisos, correos y enlaces viejos usan ?tab=… del panel anterior: cada uno con su área y su pestaña nuevas */
+const TAB_VIEJA: Record<string, [Area, string?]> = {
+  dashboard: ["inicio"], orders: ["pedidos"], payments: ["pedidos"], products: ["tienda", "productos"], categories: ["tienda", "colecciones"],
+  media: ["tienda", "imagenes"], giftcards: ["tienda", "regalos"], quotes: ["cotizaciones"], stands: ["fest"], patrocinantes: ["fest"], boleteria: ["fest"],
+  cosplay: ["guild"], feedback: ["comunidad", "sugerencias"], users: ["comunidad", "usuarios"], subscribers: ["comunidad", "suscriptores"],
+  campanas: ["comunidad", "campanas"], blog: ["web", "blog"], faq: ["web", "faq"], popups: ["web", "popups"], linkbio: ["web", "linkbio"],
+  settings: ["ajustes", "config"], finanzas: ["ajustes", "finanzas"],
+};
 function areaDeUrl(q: URLSearchParams): Area {
   const a = q.get("area");
   if (esArea(a)) return a;
+  return TAB_VIEJA[q.get("tab") ?? ""]?.[0] ?? "inicio";
+}
+/** Pasa una dirección vieja (?tab=…) a la nueva (?area=…&parte=…) sin recargar */
+function normalizarUrl() {
+  const q = new URLSearchParams(window.location.search);
   const t = q.get("tab");
-  return t === "orders" || t === "payments" ? "pedidos" : t === "products" || t === "categories" ? "tienda" : t === "quotes" ? "cotizaciones"
-    : t === "stands" || t === "patrocinantes" ? "fest" : t === "cosplay" ? "guild" : t === "feedback" ? "comunidad" : "inicio";
+  if (!t || !TAB_VIEJA[t]) return;
+  const [area, parte] = TAB_VIEJA[t];
+  q.delete("tab");
+  if (area !== "inicio") q.set("area", area);
+  if (parte) q.set("parte", parte);
+  window.history.replaceState(null, "", `/admin${q.toString() ? `?${q}` : ""}`);
 }
 
-/** Secciones que todavía abren en el panel anterior. «tel» es su nombre en el panel de teléfono (si existía allí) */
-type Vieja = { texto: string; detalle: string; pc: string; tel?: string; href?: string };
-const POR_REHACER: Partial<Record<Area, Vieja[]>> = {
-  pedidos: [{ texto: "Crear un pedido a mano", detalle: "Para ventas por WhatsApp o en persona", pc: "orders", tel: "newOrder" }],
-  comunidad: [
-  ],
-  web: [
-    { texto: "Blog", detalle: "Artículos y comentarios", pc: "blog", tel: "blog" },
-    { texto: "Preguntas frecuentes", detalle: "Lo que responde la página de ayuda", pc: "faq", tel: "faq" },
-    { texto: "Popups", detalle: "Avisos emergentes de la tienda", pc: "popups" },
-    { texto: "LinkBio", detalle: "Los enlaces de la bio de Instagram", pc: "linkbio" },
-  ],
-
-};
-
-function enlaceViejo(v: Vieja, telefono: boolean) {
-  if (v.href) return v.href;
-  return telefono && v.tel ? `/admin?clasico=1&tab=${v.tel}` : `/admin?clasico=1&tab=${v.pc}${telefono ? "&pc=1" : ""}`;
-}
-
-function PorRehacer({ area, telefono }: { area: Area; telefono: boolean }) {
-  const filas = POR_REHACER[area];
-  if (!filas?.length) return null;
-  return (
-    <Panel title={area === "pedidos" ? "Más de pedidos" : area === "tienda" ? "Más de la tienda" : area === "fest" ? "Más del World Fest" : "Secciones"} lead="Estas pantallas todavía son del panel anterior: se abren en su diseño viejo.">
-      <ul className="rows">
-        {filas.map(f => (
-          <li key={f.texto}>
-            <Link href={enlaceViejo(f, telefono)} className="rows__open">
-              <span className="rows__main"><strong>{f.texto}</strong><small>{f.detalle}</small></span>
-              <ChevronRight size={18} className="rows__side" aria-hidden="true" />
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </Panel>
-  );
-}
 
 const hoyCaracas = () => new Date(Date.now() - 4 * 3600_000).toISOString().slice(0, 10);
 const dinero = (n: number) => "$" + (Number(n) || 0).toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** La campanita: avisos del panel (solicitudes, entregas, comentarios, suscriptores…) */
+function BotonAvisos({ alAbrir }: { alAbrir: () => void }) {
+  const n = trpc.notifications.unreadCount.useQuery(undefined, { refetchInterval: 60_000, refetchOnMount: "always" });
+  const total = Number(n.data ?? 0);
+  return (
+    <button type="button" className="pa-campana" onClick={alAbrir} aria-label={total ? `Avisos: ${total} sin leer` : "Avisos"}>
+      <Bell size={20} aria-hidden />{total > 0 && <span className="pa-nav__n">{total > 99 ? "99+" : total}</span>}
+    </button>
+  );
+}
 
 /** Pestañas dentro de un área, recordadas en la dirección (?parte=…) */
 function SubAreas({ id, partes }: { id: string; partes: [string, string, React.ReactNode][] }) {
@@ -126,7 +118,7 @@ function SubAreas({ id, partes }: { id: string; partes: [string, string, React.R
 
 /** Ventas de la tienda: este mes contra el anterior (dinero recibido, sin kits) */
 function Ventas() {
-  const meses = trpc.finance.porMes.useQuery({ meses: 1 });
+  const meses = trpc.finance.porMes.useQuery({ meses: 1 }, { refetchOnMount: "always" });
   const top = trpc.admin.metrics.useQuery();
   const filas = (meses.data ?? []) as { mes: string; pedidos: number; ingresos: number }[];
   const hoy = hoyCaracas().slice(0, 7);
@@ -206,9 +198,23 @@ function HerramientasFest() {
 
 export default function PanelAdmin() {
   const { user, isAuthenticated, loading, logout } = useAuth();
-  const busqueda = new URLSearchParams(useSearch());
-  const [area, setArea] = useState<Area>(() => areaDeUrl(busqueda));
+  const search = useSearch();
+  const busqueda = new URLSearchParams(search);
+  const [area, setArea] = useState<Area>(() => { const a = areaDeUrl(busqueda); normalizarUrl(); return a; });
   const [mas, setMas] = useState(false);
+  // Pedido a buscar al abrir Pedidos (desde un aviso, o el que se acaba de crear a mano)
+  const [buscarPedido, setBuscarPedido] = useState(() => busqueda.get("orden") ?? "");
+  const [avisosAbiertos, setAvisosAbiertos] = useState(false);
+  // Cambia de lugar si la dirección cambia sin recargar (al tocar un aviso de la campanita)
+  const [vuelta, setVuelta] = useState(0);
+  useEffect(() => {
+    const q = new URLSearchParams(search);
+    if (!q.get("tab") && !q.get("area")) return;
+    normalizarUrl();
+    setArea(areaDeUrl(q));
+    if (q.get("orden")) setBuscarPedido(q.get("orden")!);
+    setVuelta(v => v + 1);
+  }, [search]);
   const cuerpo = useRef<HTMLDivElement>(null);
   useEffect(() => { document.title = "Isekai World · Admin"; }, []);
   // Atrás y adelante del navegador cambian de área
@@ -261,6 +267,7 @@ export default function PanelAdmin() {
         </button>
         <span className="eq__title">{esAdmin ? actual.texto : "Panel"}</span>
         <div className="eq__right">
+          {esAdmin && <BotonAvisos alAbrir={() => setAvisosAbiertos(true)} />}
           {esAdmin && <span className="eq__user">{user?.email}</span>}
           {APP === "web" && <a className="eq__link" href="/">Ver la web</a>}
           {isAuthenticated && <button className="eq__link pa-solo-pc" type="button" onClick={() => logout()}>Salir</button>}
@@ -283,9 +290,9 @@ export default function PanelAdmin() {
             ))}
           </nav>
           <main className="pa__main pa-contenido">
-            <div className="pa__cuerpo" ref={cuerpo}>
+            <div className="pa__cuerpo" ref={cuerpo} key={vuelta}>
               {area === "inicio" && <Inicio ir={ir} />}
-              {area === "pedidos" && <Pedidos buscar={busqueda.get("orden") ?? ""} />}
+              {area === "pedidos" && <><PedidoManual alCrear={n => setBuscarPedido(n)} /><Pedidos key={buscarPedido} buscar={buscarPedido} /></>}
               {area === "tienda" && <Tienda extras={[
                 { id: "imagenes", texto: "Imágenes y video", nodo: <Panel title="Imágenes y video" lead="Las imágenes y videos de la portada, las vitrinas, el Guild, la invitación y demás secciones de la web."><div className="pa-viejo"><MediaLibrary onGoToTab={t => ir(t === "products" || t === "categories" ? "tienda" : t === "blog" || t === "popups" || t === "faq" || t === "linkbio" ? "web" : t === "cosplay" ? "guild" : "ajustes")} /></div></Panel> },
                 { id: "regalos", texto: "Tarjetas de regalo", nodo: <Panel title="Tarjetas de regalo" lead="Crea tarjetas con saldo para regalar o compensar a un cliente."><div className="pa-viejo"><GiftCardsSection /></div></Panel> },
@@ -294,8 +301,8 @@ export default function PanelAdmin() {
               {area === "fest" && <><Fest /><HerramientasFest /></>}
               {area === "guild" && <Guild />}
               {area === "comunidad" && <SubAreas id="comunidad" partes={[["sugerencias", "Sugerencias", <Sugerencias key="s" />], ["usuarios", "Usuarios", <Usuarios key="u" />], ["suscriptores", "Suscriptores", <Suscriptores key="n" />], ["campanas", "Campañas", <Panel key="c" title="Campañas" lead="Correos a tus clientes y suscriptores. Envíate una prueba antes de mandarla a todos."><div className="pa-viejo"><CampanasSection /></div></Panel>]]} />}
+              {area === "web" && <SubAreas id="web" partes={[["blog", "Blog", <Blog key="b" />], ["faq", "Preguntas frecuentes", <PreguntasFrecuentes key="f" />], ["popups", "Popups", <Popups key="p" />], ["linkbio", "LinkBio", <LinkBioAdmin key="l" />]]} />}
               {area === "ajustes" && <SubAreas id="ajustes" partes={[["finanzas", "Pagos y finanzas", <Finanzas key="f" verPedidos={() => ir("pedidos")} />], ["config", "Configuración", <Configuracion key="c" />]]} />}
-              {area !== "inicio" && <PorRehacer area={area} telefono={typeof window !== "undefined" && window.innerWidth < 768} />}
             </div>
           </main>
           <nav className="pa-barra pa-solo-tel" aria-label="Partes del panel">
@@ -308,6 +315,7 @@ export default function PanelAdmin() {
               <span className="pa-barra__ico"><Menu aria-hidden size={21} /><Numero n={fueraDeBarra} /></span>Más
             </button>
           </nav>
+          {avisosAbiertos && <div className="pa-viejo"><NotificationsDrawer open={avisosAbiertos} onClose={() => setAvisosAbiertos(false)} /></div>}
           {mas && (
             <div className="pa-hoja" role="dialog" aria-modal="true" aria-label="Todas las partes del panel" onClick={e => { if (e.target === e.currentTarget) setMas(false); }}>
               <div className="pa-hoja__caja">
