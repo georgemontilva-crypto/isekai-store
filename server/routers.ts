@@ -79,7 +79,7 @@ import {
   deleteLinkBioItem, reorderLinkBioItems, getPendingOrdersCount, getPendingPaymentsCount,
   getUsers, updateUserRole, deleteUser,
   getActivePopups, getAllPopups, createPopup, updatePopup, deletePopup,
-  getApprovedCosplayers, getCosplayerById, getCosplayerByUserId, getCosplayerByUsername, getActiveActivities,
+  getApprovedCosplayers, getCosplayerById, getCosplayerByUserId, getCosplayerByUsername, misionesCumplidas, getActiveActivities,
   createCosplayApplication, updateCosplayerProfile, submitCosplayActivity,
   getMyCosplayerSubmissions, getCosplayerTickets, redeemCosplayDiscountCode,
   getMyCosplayerDiscountCodes, getCosplayApplications, approveCosplayApplication,
@@ -3200,7 +3200,7 @@ export const appRouter = router({
       .input(z.object({ username: z.string().max(100) }))
       .query(async ({ input }) => {
         const c = await getCosplayerByUsername(input.username);
-        return c ? perfilPublicoCosplayer(c) : null;
+        return c ? { ...perfilPublicoCosplayer(c), misiones: await misionesCumplidas(c.id) } : null;
       }),
 
     getActivities: publicProcedure.query(() => getActiveActivities()),
