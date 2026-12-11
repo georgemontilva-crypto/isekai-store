@@ -46,6 +46,7 @@ export default function MenuSitio({ abierto, onCerrar, pie }: { abierto: boolean
     { href: "/", texto: en ? "Home" : "Inicio" },
     ES_TIENDA ? { href: "/evento", texto: "World Fest" } : { href: "/tienda", texto: en ? "Store" : "Tienda" },
     { href: "/catalog", texto: en ? "Catalog" : "Catálogo" },
+    { href: "/encargo", texto: en ? "Custom orders" : "Pide un encargo" },
     { href: "/collections", texto: en ? "Universes" : "Universos" },
   ];
   const informacion = [

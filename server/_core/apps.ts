@@ -118,7 +118,7 @@ export function vigilarApps() {
  * responde, la web las manda allá: /tienda pasa a ser la portada de la tienda
  * y el resto conserva su ruta.
  */
-export const RUTAS_TIENDA = /^\/(tienda|catalog|product|checkout|account|collections|cotizacion)(\/|$)/;
+export const RUTAS_TIENDA = /^\/(tienda|catalog|product|checkout|account|collections|cotizacion|encargo)(\/|$)/;
 /** Rutas con sesión: se pasa con un pase para no tener que volver a entrar */
 export const RUTAS_TIENDA_CON_SESION = /^\/(checkout|account|cotizacion)(\/|$)/;
 export const rutaEnTienda = (ruta: string) => ruta.replace(/^\/tienda(?=\/|\?|$)/, "") || "/";

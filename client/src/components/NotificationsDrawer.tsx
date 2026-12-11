@@ -43,6 +43,9 @@ const typeDestino: Record<string, { tab: string; label: string; sub?: string }> 
  */
 function destinoDe(n: { type: string; title?: string | null; body: string }) {
   const titulo = n.title ?? "";
+  if (/solicitud de encargo/i.test(titulo)) {
+    return { tab: "quotes", label: "Ponerle precio" };
+  }
   if (n.type === "new_subscriber" && /solicitud cosplay guild/i.test(titulo)) {
     return { tab: "cosplay", sub: "applications", label: "Ver la solicitud" };
   }
@@ -76,7 +79,7 @@ export default function NotificationsDrawer({ open, onClose }: Props) {
 
     const params = new URLSearchParams({ tab: destino.tab });
     if (destino.sub) params.set("sub", destino.sub);
-    if (n.type === "new_order") {
+    if (n.type === "new_order" && destino.tab === "orders") {
       // El cuerpo del aviso trae el número de orden (ej. "ISK-1234-ABCD")
       const orden = n.body.match(/[A-Z]{2,4}-[A-Z0-9-]+/i)?.[0];
       if (orden) params.set("orden", orden);

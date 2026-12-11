@@ -359,6 +359,7 @@ export default function Navbar() {
           {/* Desktop nav */}
           <nav className="hidden md:flex items-center gap-0 flex-1">
             <Link href="/catalog" className="px-3.5 py-2 text-[13.5px] font-medium text-[#1a1a1a] hover:opacity-50 transition-opacity">{t.nav.shop}</Link>
+            <Link href="/encargo" className="px-3.5 py-2 text-[13.5px] font-medium text-[#1a1a1a] hover:opacity-50 transition-opacity">Encargos</Link>
 
             <div className="relative" onMouseEnter={() => openMenu("collections")} onMouseLeave={scheduleClose}>
               <Link href="/collections" className={`flex items-center gap-1 px-3.5 py-2 text-[13.5px] font-medium transition-all rounded-full ${activeMenu==="collections"?"bg-[#111] text-white":"text-[#1a1a1a] hover:opacity-50"}`}>

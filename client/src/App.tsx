@@ -19,6 +19,7 @@ import { PopupManager } from "./components/PopupManager";
 const Home = lazy(() => import("./pages/Home"));
 const Catalog = lazy(() => import("./pages/Catalog"));
 const QuoteView = lazy(() => import("./pages/QuoteView"));
+const PideEncargo = lazy(() => import("./pages/PideEncargo"));
 const Invitacion = lazy(() => import("./pages/Invitacion"));
 import PantallaCarga from "@/components/PantallaCarga";
 import AccesoRapido from "@/components/AccesoRapido";
@@ -211,6 +212,7 @@ function Router() {
         <Route path="/faq" component={FAQ} />
         <Route path="/politicas" component={Politicas} />
         <Route path="/cotizacion/:token">{() => <SoloEnSuApp de="tienda"><QuoteView /></SoloEnSuApp>}</Route>
+        <Route path="/encargo">{() => <SoloEnSuApp de="tienda"><PideEncargo /></SoloEnSuApp>}</Route>
         {/* Invitación por QR: intencionalmente fuera del menú y del sitemap */}
         <Route path="/invitacion" component={Invitacion} />
         {/* Portal de tiendas: el QR del boleto apunta a /vender/TOKEN */}
@@ -279,6 +281,7 @@ function RouterTienda() {
         <Route path="/account" component={Account} />
         <Route path="/collections" component={Collections} />
         <Route path="/cotizacion/:token" component={QuoteView} />
+        <Route path="/encargo" component={PideEncargo} />
         <Route path="/nosotros" component={Nosotros} />
         <Route path="/faq" component={FAQ} />
         <Route path="/politicas" component={Politicas} />
