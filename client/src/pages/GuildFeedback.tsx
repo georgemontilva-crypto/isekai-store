@@ -39,7 +39,20 @@ export default function GuildFeedback() {
     onError: (e) => toast.error(e.message),
   });
 
-  const puedeEnviar = categoria && mensaje.trim().length >= 10 && !enviar.isPending;
+  // Qué falta para enviar: se dice en vez de dejar el botón apagado sin explicación
+  const [intentado, setIntentado] = useState(false);
+  const faltaTema = !categoria;
+  const faltaTexto = mensaje.trim().length < 10;
+  const mandar = () => {
+    setIntentado(true);
+    if (faltaTema) {
+      document.getElementById("mejoras-tema")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      (document.querySelector("#mejoras-tema + div button") as HTMLButtonElement | null)?.focus({ preventScroll: true });
+      return;
+    }
+    if (faltaTexto) { document.getElementById("mejoras-texto")?.focus(); return; }
+    enviar.mutate({ categoria: categoria as any, valoracion: valoracion || undefined, mensaje: mensaje.trim(), anonimo: true });
+  };
 
   if (loading) {
     return (
@@ -134,8 +147,11 @@ export default function GuildFeedback() {
         </div>
 
         {/* Categoría */}
-        <p className="pt-titulo mb-3 text-[17px]">¿De qué quieres hablar?</p>
-        <div className="mb-8 grid gap-2 sm:grid-cols-2">
+        <p id="mejoras-tema" className="pt-titulo mb-1 text-[17px]">¿De qué quieres hablar?</p>
+        <p className={`mb-3 text-xs ${intentado && faltaTema ? "font-bold text-pt-magenta-texto" : "text-pt-tenue"}`} role={intentado && faltaTema ? "alert" : undefined}>
+          {intentado && faltaTema ? "Elige un tema para poder enviar tu mensaje" : "Elige uno"}
+        </p>
+        <div className="mb-8 grid gap-2 sm:grid-cols-2" role="group" aria-labelledby="mejoras-tema">
           {CATEGORIAS.map(c => (
             <button
               key={c.id}
@@ -144,8 +160,9 @@ export default function GuildFeedback() {
               aria-pressed={categoria === c.id}
               className="pt-opcion !block !py-3.5"
             >
-              <p className="text-sm font-bold text-pt-texto">
+              <p className="flex items-center justify-between gap-2 text-sm font-bold text-pt-texto">
                 {c.label}
+                {categoria === c.id && <Check size={16} className="shrink-0 text-pt-magenta-texto" aria-hidden />}
               </p>
               <p className="mt-0.5 font-pt-cuerpo text-[12px] font-normal leading-snug text-pt-tenue">{c.desc}</p>
             </button>
@@ -159,6 +176,7 @@ export default function GuildFeedback() {
           {[1, 2, 3, 4, 5].map(n => (
             <button
               key={n}
+              type="button"
               onClick={() => setValoracion(valoracion === n ? 0 : n)}
               aria-label={`${n} de 5`}
               className="transition-transform active:scale-90"
@@ -177,6 +195,8 @@ export default function GuildFeedback() {
         {/* Mensaje */}
         <p className="pt-titulo mb-3 text-[17px]">Cuéntanos</p>
         <textarea
+          id="mejoras-texto"
+          aria-label="Tu mensaje"
           rows={7}
           value={mensaje}
           onChange={e => setMensaje(e.target.value)}
@@ -190,18 +210,19 @@ export default function GuildFeedback() {
         </p>
 
         <button
-          onClick={() => enviar.mutate({
-            categoria: categoria as any,
-            valoracion: valoracion || undefined,
-            mensaje: mensaje.trim(),
-            anonimo: true,
-          })}
-          disabled={!puedeEnviar}
+          type="button"
+          onClick={mandar}
+          disabled={enviar.isPending}
           className="pt-boton pt-boton--primario pt-boton--grande pt-boton--bloque"
         >
           {enviar.isPending ? <Loader2 size={18} className="animate-spin" /> : null}
           Enviar
         </button>
+        {(faltaTema || faltaTexto) && (
+          <p className={`mt-3 text-center text-xs ${intentado ? "font-bold text-pt-magenta-texto" : "text-pt-tenue"}`} aria-live="polite">
+            {faltaTema && faltaTexto ? "Para enviar: elige un tema arriba y escribe al menos 10 letras" : faltaTema ? "Para enviar: elige un tema arriba" : "Para enviar: escribe al menos 10 letras"}
+          </p>
+        )}
 
         <p className="mt-4 text-center text-xs leading-relaxed text-pt-tenue">
           Puedes escribir tantas veces como quieras. Si algo cambia gracias a ti, lo contaremos.
