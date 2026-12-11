@@ -1925,6 +1925,12 @@ export const appRouter = router({
   comisiones: router({
     revisar: adminProcedure.query(() => revisarComisiones(true)),
     pagar: adminProcedure.mutation(() => revisarComisiones(false)),
+    descartar: adminProcedure
+      .input(z.object({ orderNumber: z.string().min(3).max(64) }))
+      .mutation(async ({ input }) => {
+        try { const { descartarComision } = await import("./db"); return await descartarComision(input.orderNumber); }
+        catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
+      }),
   }),
 
   // ─── Level Pass ──────────────────────────────────────────────────────────────
