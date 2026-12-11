@@ -3767,9 +3767,25 @@ export async function avisarComisionCosplayer(
  * debiéndose sin que nadie lo note. Esto compara los pedidos con el libro de
  * movimientos y salda la diferencia.
  */
+/**
+ * Por qué un pedido con código de cosplayer NO lleva comisión, o null si sí
+ * la lleva. Es la misma regla que aplica marcarPedidoPagado al pagarla; aquí
+ * se usa para explicarla en el panel en vez de responder «0 acreditadas».
+ */
+async function motivoSinComision(pedido: { customerEmail: string | null; referralCosplayerId?: number | null }): Promise<string | null> {
+  const db = await getDb();
+  if (!db) return "Base de datos no disponible";
+  const id = pedido.referralCosplayerId;
+  if (!id) return "El pedido no tiene cosplayer";
+  const [c] = await db.select({ id: cosplayers.id }).from(cosplayers).where(eq(cosplayers.id, id)).limit(1);
+  if (!c) return "El cosplayer de ese código ya no existe en el Guild";
+  if (pedido.customerEmail && await isCosplayerEmail(pedido.customerEmail)) return "Quien compró es del Guild: entre cosplayers no se pagan comisiones";
+  return null;
+}
+
 export async function revisarComisiones(soloMirar = true) {
   const db = await getDb();
-  if (!db) return { pendientes: [], pagadas: 0, total: 0 };
+  if (!db) return { pendientes: [], pagadas: 0, total: 0, noPagadas: [] as { orderNumber: string; motivo: string }[] };
 
   const aprobados = (await db.select().from(orders))
     .filter(o => o.paymentStatus === "approved" && (o as any).referralCosplayerId);
@@ -3784,44 +3800,61 @@ export async function revisarComisiones(soloMirar = true) {
   );
 
   const pendientes = aprobados.filter(o => !yaPagados.has(o.orderNumber.toUpperCase()));
+  const nombres = new Map((await db.select({ id: cosplayers.id, nombre: cosplayers.artisticName }).from(cosplayers)).map(c => [c.id, c.nombre]));
 
-  const detalle = pendientes.map(o => {
+  const detalle = await Promise.all(pendientes.map(async o => {
     const total = parseFloat(o.total as any) || 0;
+    const cosplayerId = (o as any).referralCosplayerId as number;
     return {
       orderNumber: o.orderNumber,
       cliente: o.customerName,
       total,
-      cosplayerId: (o as any).referralCosplayerId as number,
+      cosplayerId,
+      cosplayer: nombres.get(cosplayerId) ?? null,
       comision: getReferralCash(total),
       tickets: getReferralTickets(total),
+      // Si no se puede pagar, por qué (se muestra en el panel)
+      motivo: await motivoSinComision(o as any),
     };
-  });
+  }));
+  const pagables = detalle.filter(d => !d.motivo);
+  const totalPagable = Math.round(pagables.reduce((a, d) => a + d.comision, 0) * 100) / 100;
 
-  if (soloMirar) {
-    return {
-      pendientes: detalle,
-      pagadas: 0,
-      total: Math.round(detalle.reduce((a, d) => a + d.comision, 0) * 100) / 100,
-    };
-  }
+  if (soloMirar) return { pendientes: detalle, pagadas: 0, total: totalPagable, noPagadas: [] };
 
   let pagadas = 0;
-  for (const d of detalle) {
+  const noPagadas: { orderNumber: string; motivo: string }[] = detalle.filter(d => d.motivo).map(d => ({ orderNumber: d.orderNumber, motivo: d.motivo! }));
+  for (const d of pagables) {
     try {
       const pedido = aprobados.find(o => o.orderNumber === d.orderNumber);
       if (!pedido) continue;
       const r = await marcarPedidoPagado(pedido.id, { forzarCompleto: true });
       if (r.comisionPagada > 0) pagadas++;
-    } catch (e) {
+      else noPagadas.push({ orderNumber: d.orderNumber, motivo: "No se pudo acreditar: revisa el registro del servidor" });
+    } catch (e: any) {
       console.error(`[Comisiones] No se pudo pagar ${d.orderNumber}:`, e);
+      noPagadas.push({ orderNumber: d.orderNumber, motivo: `No se pudo acreditar: ${e?.message ?? "error"}` });
     }
   }
 
-  return {
-    pendientes: detalle,
-    pagadas,
-    total: Math.round(detalle.reduce((a, d) => a + d.comision, 0) * 100) / 100,
-  };
+  return { pendientes: detalle, pagadas, total: totalPagable, noPagadas };
+}
+
+/**
+ * Quita de la lista un pedido cuya comisión no se va a pagar (comprador del
+ * Guild, cosplayer que ya no existe): se le quita el cosplayer al pedido.
+ * Solo para los que no se pueden pagar.
+ */
+export async function descartarComision(orderNumber: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Base de datos no disponible");
+  const [pedido] = await db.select().from(orders).where(eq(orders.orderNumber, orderNumber)).limit(1);
+  if (!pedido) throw new Error("El pedido no existe");
+  const motivo = await motivoSinComision(pedido as any);
+  if (!motivo) throw new Error("Esa comisión sí se puede pagar: usa «Acreditar»");
+  const nota = `[Comisión descartada: ${motivo}]`;
+  await db.update(orders).set({ referralCosplayerId: null, notes: pedido.notes ? `${pedido.notes}\n${nota}` : nota } as any).where(eq(orders.id, pedido.id));
+  return { ok: true, motivo };
 }
 
 /**

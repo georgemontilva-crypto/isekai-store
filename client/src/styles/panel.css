@@ -358,3 +358,5 @@ html .eq.eq.eq .ped__sub { color: var(--ash) !important; }
 .per__apps { display: flex; flex-wrap: wrap; gap: 4px 20px; padding-left: 32px; }
 .nv__opciones { display: grid; gap: 10px; }
 @media (min-width: 768px) { .nv__opciones { grid-template-columns: 1fr 1fr; } }
+.com-motivo { color: var(--gold) !important; }
+.com-quitar { display: block; margin-top: 6px; }
