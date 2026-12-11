@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Package, Clock, ChevronRight, LogOut, Heart, Ticket, User, ShoppingBag, Mail, Calendar, Chrome, MapPin, Layers, Upload, Loader2, Sparkles, Store, ScanLine, Swords } from "lucide-react";
+import { Hammer, Package, Clock, ChevronRight, LogOut, Heart, Ticket, User, ShoppingBag, Mail, Calendar, Chrome, MapPin, Layers, Upload, Loader2, Sparkles, Store, ScanLine, Swords } from "lucide-react";
 import { OrderTimeline } from "@/components/OrderTimeline";
 import { Link, useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
@@ -36,10 +36,11 @@ const STATUS_COLORS: Record<string, string> = {
   cancelled:     "bg-red-50 text-red-700",
 };
 
-type Tab = "orders" | "wishlist" | "coupons" | "reserve" | "profile";
+type Tab = "orders" | "encargos" | "wishlist" | "coupons" | "reserve" | "profile";
 
 const TABS: { id: Tab; label: string; short: string; icon: React.ElementType }[] = [
   { id: "orders",   label: "Mis Pedidos", short: "Pedidos",   icon: Package },
+  { id: "encargos", label: "Mis Encargos", short: "Encargos", icon: Hammer },
   { id: "wishlist", label: "Guardados",   short: "Guardados", icon: Heart },
   { id: "coupons",  label: "Cupones",     short: "Cupones",   icon: Ticket },
   { id: "profile",  label: "Mi Perfil",   short: "Perfil",    icon: User },
@@ -55,7 +56,8 @@ export default function Account() {
   const apps = useApps();
   const portal = portales.roles[0] ?? (portales.tieneBoleto ? { ...portales.pase, corto: "Level Pass" } : null);
   const [, navigate] = useLocation();
-  const [activeTab, setActiveTab] = useState<Tab>("orders");
+  // ?tab=encargos abre directo esa parte (enlace del correo de la solicitud)
+  const [activeTab, setActiveTab] = useState<Tab>(() => (new URLSearchParams(window.location.search).get("tab") === "encargos" ? "encargos" : "orders"));
   const [offsetY, setOffsetY] = useState(0);
   useEffect(() => {
     const handleScroll = () => setOffsetY(window.scrollY);
@@ -494,6 +496,8 @@ export default function Account() {
               )
             )}
 
+            {activeTab === "encargos" && <MisEncargos />}
+
             {/* COUPONS */}
             {activeTab === "coupons" && (
               <div className="text-center py-16 rounded-2xl border border-[#ebebeb]">
@@ -842,5 +846,56 @@ export default function Account() {
         </div>
       </nav>
     </div>
+  );
+}
+
+
+/** Lo que pidió a medida desde /encargo y en qué va cada cosa */
+const ETAPA_CLIENTE: Record<string, [string, string]> = {
+  solicitud: ["En revisión", "Estamos calculando el precio"],
+  por_cobrar: ["Precio listo", "Revisa el precio y paga la inicial para empezar"],
+  por_producir: ["Pagado", "Lo pondremos en producción muy pronto"],
+  produccion: ["En producción", "Lo estamos fabricando"],
+  listo: ["Listo", "Ya está listo para entregarte"],
+  entregado: ["Entregado", "¡Que lo disfrutes!"],
+  cerrado: ["Cerrado", "Esta solicitud ya no está activa"],
+};
+function MisEncargos() {
+  const lista = trpc.encargos.mios.useQuery(undefined, { refetchOnMount: "always" });
+  const usd = (n: number) => `$${n.toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  if (lista.isLoading) return <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-[#e5007d]" /></div>;
+  const items = lista.data ?? [];
+  if (!items.length) return (
+    <div className="text-center py-16 rounded-2xl border border-[#ebebeb]">
+      <Hammer className="w-10 h-10 text-[#ccc] mx-auto mb-3" />
+      <p className="font-medium text-[#1a1a1a]">Todavía no has pedido encargos</p>
+      <p className="text-sm text-[#888] mt-1 mb-4">Una figura, un prop o una pieza en 3D hecha para ti</p>
+      <Link href="/encargo" className="inline-flex rounded-full bg-[#e5007d] px-5 py-2.5 text-sm font-semibold text-white">Pide tu encargo</Link>
+    </div>
+  );
+  return (
+    <ul className="space-y-3">
+      {items.map(e => {
+        const [estado, ayuda] = ETAPA_CLIENTE[e.etapa] ?? ["", ""];
+        return (
+          <li key={e.id} className="rounded-2xl border border-[#ebebeb] p-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-semibold text-[#1a1a1a]">{e.titulo}</p>
+                <p className="text-xs text-[#888]">{e.numero}{e.entrega ? ` · entrega estimada ${new Date(`${e.entrega}T12:00:00`).toLocaleDateString("es-VE", { day: "numeric", month: "short" })}` : ""}</p>
+              </div>
+              <span className={`rounded-full px-3 py-1 text-xs font-semibold ${e.etapa === "por_cobrar" ? "bg-[#e5007d] text-white" : "bg-[#f3f3f3] text-[#1a1a1a]"}`}>{estado}</span>
+            </div>
+            <p className="mt-2 text-sm text-[#666]">{ayuda}</p>
+            {e.etapa !== "solicitud" && e.total > 0 && (
+              <p className="mt-2 text-sm text-[#1a1a1a]">Total {usd(e.total)}{e.pagado > 0 ? ` · pagaste ${usd(e.pagado)}` : ""}{e.saldo > 0.009 && e.pagado > 0 ? ` · falta ${usd(e.saldo)}` : ""}</p>
+            )}
+            {e.token && e.saldo > 0.009 && (
+              <Link href={`/cotizacion/${e.token}`} className="mt-3 inline-flex rounded-full bg-[#1a1a1a] px-4 py-2 text-sm font-semibold text-white">{e.pagado > 0 ? "Pagar el saldo" : "Ver precio y pagar"}</Link>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }

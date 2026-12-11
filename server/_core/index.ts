@@ -151,6 +151,15 @@ async function startServer() {
     standardHeaders: true,
     legacyHeaders: false,
   }));
+  // Solicitudes de encargo desde la tienda: freno por conexión contra el abuso
+  // (con expresión: el cliente puede juntar varias llamadas en una sola dirección)
+  app.use(/^\/api\/trpc\/[^?]*encargos\.solicitar/, rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: 6,
+    message: { error: 'Ya enviaste varias solicitudes. Espera un rato o escríbenos por WhatsApp.' },
+    standardHeaders: true,
+    legacyHeaders: false,
+  }));
   // Entrada con clave a las apps: freno por conexión (además del freno por correo)
   app.use(['/api/trpc/acceso.entrar', '/api/trpc/acceso.consultar', '/api/trpc/acceso.llaveEntrar'], rateLimit({
     windowMs: 15 * 60 * 1000,

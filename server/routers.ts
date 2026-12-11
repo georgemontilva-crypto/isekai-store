@@ -2699,6 +2699,33 @@ export const appRouter = router({
   // ─── Encargos: trabajos a medida cobrados por partes ──────────────────────
   encargos: router({
     lista: adminProcedure.query(async () => (await import("./encargos")).listarEncargos()),
+    /** Pedido de encargo desde la tienda (con o sin cuenta) */
+    solicitar: publicProcedure
+      .input(z.object({
+        nombre: z.string().trim().min(2).max(120),
+        correo: z.string().trim().max(320),
+        telefono: z.string().trim().min(7).max(40),
+        titulo: z.string().trim().min(3).max(200),
+        detalles: z.string().trim().max(3000).optional(),
+        fotos: z.array(z.object({ tipo: z.string().max(40), base64: z.string().max(9_000_000) })).max(4).optional(),
+        acepta: z.boolean(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const { origenParaEnlace } = await import("./_core/apps");
+        try { return await (await import("./encargos")).solicitarEncargo(input, ctx.user ? { id: ctx.user.id, email: ctx.user.email, name: ctx.user.name } : null, origenParaEnlace(ctx.req)); }
+        catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
+      }),
+    /** Los encargos de quien entró, para «Mi cuenta» */
+    mios: protectedProcedure.query(async ({ ctx }) => (await import("./encargos")).misEncargos(ctx.user.email)),
+    ponerPrecio: adminProcedure
+      .input(z.object({
+        id: z.number().int().positive(), total: z.number().positive().max(100000), inicialPct: z.number().int().min(1).max(100).optional(),
+        entregaEstimada: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(), nota: z.string().max(2000).optional(), avisar: z.boolean().optional(),
+      }))
+      .mutation(async ({ input }) => {
+        try { const { id, ...d } = input; return await (await import("./encargos")).ponerPrecioSolicitud(id, d); }
+        catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
+      }),
     crear: adminProcedure
       .input(z.object({
         customerName: z.string().trim().min(1).max(200),

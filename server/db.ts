@@ -1024,9 +1024,9 @@ export async function getPendingOrdersCount(): Promise<number> {
  * Antes el Inicio contaba como «pago por revisar» a clientes que aún no
  * habían pagado, y avisaba de trabajo que no existía.
  */
-export async function resumenPendientesPedidos(): Promise<{ pagos: number; empezar: number; encargos: number }> {
+export async function resumenPendientesPedidos(): Promise<{ pagos: number; empezar: number; encargos: number; solicitudes: number }> {
   const db = await getDb();
-  if (!db) return { pagos: 0, empezar: 0, encargos: 0 };
+  if (!db) return { pagos: 0, empezar: 0, encargos: 0, solicitudes: 0 };
   // Los pedidos que nacen de un encargo se cuentan aparte: se manejan en Encargos
   const [filas] = await db.execute(sql`
     SELECT
@@ -1043,7 +1043,13 @@ export async function resumenPendientesPedidos(): Promise<{ pagos: number; empez
     FROM orders o
     WHERE o.archived = 0 AND o.status <> 'cancelled' AND o.orderNumber NOT LIKE 'IW-KIT-%'`) as any;
   const f = filas?.[0] ?? {};
-  return { pagos: Number(f.pagos ?? 0), empezar: Number(f.empezar ?? 0), encargos: Number(f.encargos ?? 0) };
+  // Encargos pedidos desde la tienda que esperan su precio
+  let solicitudes = 0;
+  try {
+    const [[s1]] = await db.execute(sql`SELECT COUNT(*) AS n FROM quotes WHERE origen = 'web' AND status = 'draft'`) as any;
+    solicitudes = Number(s1?.n ?? 0);
+  } catch { /* la columna se crea al arrancar */ }
+  return { pagos: Number(f.pagos ?? 0), empezar: Number(f.empezar ?? 0), encargos: Number(f.encargos ?? 0), solicitudes };
 }
 
 export async function getPendingPaymentsCount(): Promise<number> {

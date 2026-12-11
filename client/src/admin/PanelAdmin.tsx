@@ -143,7 +143,7 @@ type Avisos = { tienda: Record<string, number>; fest: Record<string, number>; gu
 const suma = (r: Record<string, number>) => Object.values(r).reduce((a, b) => a + (b || 0), 0);
 
 /** Lo pendiente de cada app y de cada sección (solo de las apps que la persona gestiona) */
-function useAvisos(apps: AppAdmin[]): { avisos: Avisos; resumen: { pagos: number; empezar: number; encargos: number } | undefined; cargando: boolean } {
+function useAvisos(apps: AppAdmin[]): { avisos: Avisos; resumen: { pagos: number; empezar: number; encargos: number; solicitudes: number } | undefined; cargando: boolean } {
   const t = apps.includes("tienda"), f = apps.includes("fest"), g = apps.includes("guild"), w = apps.includes("web");
   const resumen = trpc.orders.resumenPendientes.useQuery(undefined, { enabled: t, refetchInterval: 30_000 });
   const fest = useAvisosFest(f);
@@ -154,7 +154,7 @@ function useAvisos(apps: AppAdmin[]): { avisos: Avisos; resumen: { pagos: number
     resumen: r,
     cargando: t && resumen.isLoading,
     avisos: {
-      tienda: { pedidos: (r?.pagos ?? 0) + (r?.empezar ?? 0), encargos: r?.encargos ?? 0 },
+      tienda: { pedidos: (r?.pagos ?? 0) + (r?.empezar ?? 0), encargos: (r?.encargos ?? 0) + (r?.solicitudes ?? 0) },
       fest: f ? { boletos: fest.boletos, stands: fest.stands, equipo: fest.equipo, patrocinantes: fest.patrocinantes } : {},
       guild: g ? { solicitudes: guild.solicitudes, entregas: guild.entregas, retiros: guild.retiros } : {},
       web: w ? { sugerencias } : {},
@@ -185,7 +185,7 @@ function Pendientes({ filas, vacio, cargando }: { filas: Pendiente[]; vacio: str
 /** La entrada: una tarjeta por app con lo que tiene pendiente */
 function Entrada({ apps, avisos, ir }: { apps: AppAdmin[]; avisos: Avisos; ir: (l: Lugar) => void }) {
   const detalle: Record<AppAdmin, string> = {
-    tienda: [avisos.tienda.pedidos && plural(avisos.tienda.pedidos, "pedido por atender", "pedidos por atender"), avisos.tienda.encargos && plural(avisos.tienda.encargos, "encargo por producir", "encargos por producir")].filter(Boolean).join(" · "),
+    tienda: [avisos.tienda.pedidos && plural(avisos.tienda.pedidos, "pedido por atender", "pedidos por atender"), avisos.tienda.encargos && plural(avisos.tienda.encargos, "encargo por atender", "encargos por atender")].filter(Boolean).join(" · "),
     fest: [avisos.fest.boletos && plural(avisos.fest.boletos, "compra de boletos", "compras de boletos"), avisos.fest.stands && plural(avisos.fest.stands, "pago de stand", "pagos de stands"), avisos.fest.equipo && plural(avisos.fest.equipo, "misión de tienda", "misiones de tiendas"), avisos.fest.patrocinantes && plural(avisos.fest.patrocinantes, "beneficio de marca", "beneficios de marcas")].filter(Boolean).join(" · "),
     guild: [avisos.guild.solicitudes && plural(avisos.guild.solicitudes, "solicitud", "solicitudes"), avisos.guild.entregas && plural(avisos.guild.entregas, "entrega", "entregas"), avisos.guild.retiros && plural(avisos.guild.retiros, "retiro", "retiros")].filter(Boolean).join(" · "),
     web: avisos.web.sugerencias ? plural(avisos.web.sugerencias, "sugerencia sin leer", "sugerencias sin leer") : "",
@@ -216,16 +216,17 @@ function seccionInicial(app: AppAdmin, avisos: Avisos): string {
 }
 
 function Cuerpo({ lugar, ir, avisos, resumen, cargando, buscarPedido, setBuscarPedido, abrirEncargo, setAbrirEncargo }: {
-  lugar: { app: AppAdmin; area: string }; ir: (l: Lugar) => void; avisos: Avisos; resumen: { pagos: number; empezar: number; encargos: number } | undefined; cargando: boolean;
+  lugar: { app: AppAdmin; area: string }; ir: (l: Lugar) => void; avisos: Avisos; resumen: { pagos: number; empezar: number; encargos: number; solicitudes: number } | undefined; cargando: boolean;
   buscarPedido: string; setBuscarPedido: (v: string) => void; abrirEncargo: number | null; setAbrirEncargo: (v: number | null) => void;
 }) {
   const { app, area } = lugar;
   const a = (x: string) => () => ir({ app, area: x });
   if (app === "tienda") {
     switch (area) {
-      case "hoy": return <Pendientes cargando={cargando} vacio="Todo al día: no hay pagos por revisar ni pedidos o encargos pagados sin empezar." filas={[
+      case "hoy": return <Pendientes cargando={cargando} vacio="Todo al día: no hay pagos por revisar, pedidos o encargos pagados sin empezar, ni solicitudes sin precio." filas={[
         { n: resumen?.pagos ?? 0, titulo: plural(resumen?.pagos ?? 0, "pago por revisar", "pagos por revisar"), detalle: "Comprobantes y abonos que enviaron los clientes: apruébalos o recházalos", ir: a("pedidos") },
         { n: resumen?.empezar ?? 0, titulo: plural(resumen?.empezar ?? 0, "pedido pagado por preparar", "pedidos pagados por preparar"), detalle: "Ya pagados, todavía sin empezar a preparar", ir: a("pedidos") },
+        { n: resumen?.solicitudes ?? 0, titulo: plural(resumen?.solicitudes ?? 0, "solicitud de encargo sin precio", "solicitudes de encargo sin precio"), detalle: "Las pidieron desde la tienda: ponles precio", ir: a("encargos") },
         { n: resumen?.encargos ?? 0, titulo: plural(resumen?.encargos ?? 0, "encargo por producir", "encargos por producir"), detalle: "Ya pagaron la inicial: mándalos a producción", ir: a("encargos") },
       ]} />;
       case "pedidos": return <><NuevaVenta alPedido={n => setBuscarPedido(n)} alEncargo={id => { setAbrirEncargo(id); ir({ app, area: "encargos" }); }} /><Pedidos key={buscarPedido} buscar={buscarPedido} /></>;
