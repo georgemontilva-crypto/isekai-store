@@ -6,6 +6,7 @@ import type { TrpcContext } from "./_core/context";
 vi.mock("./db", () => ({
   upsertUser: vi.fn(),
   getUserByOpenId: vi.fn(),
+  cuentasDeLaPersona: vi.fn(async (id: number) => [id]),
   getAllCategories: vi.fn().mockResolvedValue([
     { id: 1, name: "Anime", slug: "anime", description: null, imageUrl: null, createdAt: new Date(), updatedAt: new Date() },
   ]),

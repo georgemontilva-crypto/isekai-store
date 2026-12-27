@@ -41,6 +41,11 @@ export function registerStorageProxy(app: Express): void {
         res.status(413).send("Imagen demasiado grande");
         return;
       }
+      // Un SVG puede traer código. Dentro de una <img> no se ejecuta, pero abierto
+      // en el navegador correría en nuestro dominio, con la sesión de quien lo
+      // abra: esta política lo deja sin poder ejecutar nada.
+      res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+      res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Content-Type", tipo);
       res.setHeader("Cache-Control", "public, max-age=86400");
       res.send(buf);

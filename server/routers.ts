@@ -79,7 +79,7 @@ import {
   verifyInstallmentPayment, getAllInstallmentPlans, updateProductPaymentSettings,
   getPublicLinkBioItems, getAllLinkBioItems, createLinkBioItem, updateLinkBioItem,
   deleteLinkBioItem, reorderLinkBioItems, getPendingOrdersCount, getPendingPaymentsCount,
-  getUsers, updateUserRole, deleteUser, resumenPendientesPedidos,
+  cuentasDeLaPersona, getUsers, updateUserRole, deleteUser, resumenPendientesPedidos,
   getActivePopups, getAllPopups, createPopup, updatePopup, deletePopup,
   getApprovedCosplayers, getCosplayerById, getCosplayerByUserId, getCosplayerByUsername, misionesCumplidas, getActiveActivities,
   createCosplayApplication, updateCosplayerProfile, submitCosplayActivity,
@@ -99,6 +99,11 @@ import {
   createGiftCard, getGiftCards, validateGiftCard, deleteGiftCard, reservarCodigo, liberarCodigo, registrarUsoDeCodigo,
 } from "./db";
 import { notifyWelcome } from "./_core/notification";
+import { escaparHtml } from "./guildAvisos";
+import { conCandado } from "./candado";
+
+/** Enlaces que llegan del navegador: solo http(s). «javascript:…» también es una URL válida y se ejecutaría al tocarla en el panel */
+const enlaceWeb = z.string().url().refine(u => /^https?:\/\//i.test(u), "El enlace no es válido");
 
 // ─── File upload validation ───────────────────────────────────────────────────
 const ALLOWED_MIME_TYPES = ['image/jpeg','image/jpg','image/png','image/webp','image/gif','image/svg+xml','image/heic','image/heif','image/avif','application/pdf','video/mp4','video/webm'];
@@ -112,12 +117,15 @@ const MAGIC_BYTES: Record<string, Buffer[]> = {
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;       // 10 MB para imágenes
 const MAX_VIDEO_UPLOAD_BYTES = 60 * 1024 * 1024; // 60 MB para video de fondo
 
-function validateUpload(contentType: string, buffer: Buffer) {
+function validateUpload(contentType: string, buffer: Buffer, { svg = false }: { svg?: boolean } = {}) {
   if (!ALLOWED_MIME_TYPES.includes(contentType))
     throw new TRPCError({
       code: 'BAD_REQUEST',
       message: `Formato no admitido${contentType ? ` (${contentType})` : ''}. Usa una imagen JPG, PNG o un PDF.`,
     });
+  // Un SVG puede llevar código: solo lo sube la administración
+  if (contentType === 'image/svg+xml' && !svg)
+    throw new TRPCError({ code: 'BAD_REQUEST', message: 'Los SVG no se admiten aquí. Usa una imagen JPG, PNG o un PDF.' });
   const isVideo = VIDEO_MIME_TYPES.includes(contentType);
   const limit = isVideo ? MAX_VIDEO_UPLOAD_BYTES : MAX_UPLOAD_BYTES;
   if (buffer.length > limit)
@@ -284,7 +292,6 @@ export const appRouter = router({
 
   auth: router({
     me: publicProcedure.query(({ ctx }) => {
-      console.log("[auth.me] user:", ctx.user?.email ?? "null");
       return ctx.user ?? null;
     }),
     logout: publicProcedure.mutation(({ ctx }) => {
@@ -311,11 +318,11 @@ export const appRouter = router({
       .mutation(({ input }) => moverCategoria(input.id, input.direccion)),
 
     create: adminProcedure
-      .input(z.object({ name: z.string().min(1).max(256), slug: z.string().min(1).max(256), description: z.string().max(2000).optional(), imageUrl: z.string().url().optional(), featured: z.boolean().optional() }))
+      .input(z.object({ name: z.string().min(1).max(256), slug: z.string().min(1).max(256), description: z.string().max(2000).optional(), imageUrl: enlaceWeb.optional(), featured: z.boolean().optional() }))
       .mutation(({ input }) => createCategory(input)),
 
     update: adminProcedure
-      .input(z.object({ id: z.number(), name: z.string().min(1).max(256).optional(), slug: z.string().min(1).max(256).optional(), description: z.string().max(2000).optional(), imageUrl: z.string().url().optional(), featured: z.boolean().optional(),
+      .input(z.object({ id: z.number(), name: z.string().min(1).max(256).optional(), slug: z.string().min(1).max(256).optional(), description: z.string().max(2000).optional(), imageUrl: enlaceWeb.optional(), featured: z.boolean().optional(),
         // Mostrar u ocultar la colección en la tienda (antes el panel lo enviaba y aquí se descartaba: el interruptor no hacía nada)
         isActive: z.boolean().optional() }))
       .mutation(({ input }) => { const { id, ...data } = input; return updateCategory(id, data); }),
@@ -437,7 +444,7 @@ export const appRouter = router({
       .input(z.object({ fileName: z.string().max(256), contentType: z.string().max(100), base64Data: z.string() }))
       .mutation(async ({ input }) => {
         const buffer = Buffer.from(input.base64Data, "base64");
-        validateUpload(input.contentType, buffer);
+        validateUpload(input.contentType, buffer, { svg: true });
         const key = `products/${Date.now()}-${input.fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
         const { url } = await storagePut(key, buffer, input.contentType);
         return { url, key };
@@ -497,7 +504,7 @@ export const appRouter = router({
         notes: z.string().max(1000).optional(),
         paymentMethod: z.string().max(50).optional(),
         // Comprobante enviado desde el checkout (Pago Móvil / Cripto)
-        receiptUrl: z.string().url().max(2048).optional(),
+        receiptUrl: enlaceWeb.max(2048).optional(),
         paymentReference: z.string().max(256).optional(),
         receiptHolder: z.string().max(256).optional(),
         country: z.string().max(100).optional(),
@@ -513,7 +520,7 @@ export const appRouter = router({
           variantName: z.string().max(256).optional(),
           price: z.string().regex(/^\d+(\.\d{1,2})?$/),
           quantity: z.number().min(1).max(999),
-          imageUrl: z.string().url().max(2048).optional(),
+          imageUrl: enlaceWeb.max(2048).optional(),
         })).min(1).max(100),
       }))
       .mutation(async ({ ctx, input }) => {
@@ -612,14 +619,14 @@ export const appRouter = router({
     <p>Se ha recibido una nueva orden en Isekai World.</p>
     <div class="order-box">
       <p><strong>N° de orden:</strong> ${order.orderNumber}</p>
-      <p><strong>Cliente:</strong> ${input.customerName}</p>
-      <p><strong>Email:</strong> ${input.customerEmail}</p>
-      <p><strong>Teléfono:</strong> ${input.customerPhone}</p>
-      <p><strong>Total:</strong> $${input.total} USD</p>
-      <p><strong>Método de pago:</strong> ${PAYMENT_METHOD_LABELS[input.paymentMethod ?? ''] ?? input.paymentMethod ?? '—'}</p>
-      ${input.paymentReference ? `<p><strong>Referencia:</strong> ${input.paymentReference}</p>` : ''}
-      ${input.receiptHolder ? `<p><strong>Titular:</strong> ${input.receiptHolder}</p>` : ''}
-      ${input.receiptUrl ? `<p><strong>Comprobante:</strong> <a href="${input.receiptUrl}">Ver comprobante</a></p>` : ''}
+      <p><strong>Cliente:</strong> ${escaparHtml(input.customerName)}</p>
+      <p><strong>Email:</strong> ${escaparHtml(input.customerEmail)}</p>
+      <p><strong>Teléfono:</strong> ${escaparHtml(input.customerPhone ?? '—')}</p>
+      <p><strong>Total:</strong> $${validado.total} USD</p>
+      <p><strong>Método de pago:</strong> ${escaparHtml(PAYMENT_METHOD_LABELS[input.paymentMethod ?? ''] ?? input.paymentMethod ?? '—')}</p>
+      ${input.paymentReference ? `<p><strong>Referencia:</strong> ${escaparHtml(input.paymentReference)}</p>` : ''}
+      ${input.receiptHolder ? `<p><strong>Titular:</strong> ${escaparHtml(input.receiptHolder)}</p>` : ''}
+      ${input.receiptUrl ? `<p><strong>Comprobante:</strong> <a href="${escaparHtml(input.receiptUrl)}">Ver comprobante</a></p>` : ''}
       ${referralCode ? `<p><strong>Código referido:</strong> ${referralCode}</p>` : ''}
     </div>
     <div style="text-align:center">
@@ -630,7 +637,7 @@ export const appRouter = router({
         } catch (e) { console.error("Failed to notify owner:", e); }
         // Admin notification
         try {
-          await insertAdminNotification({ type: "new_order", title: "Nuevo pedido", body: `${order.orderNumber} · ${input.customerName} · $${input.total} USD${input.receiptUrl ? ' · con comprobante' : ''}` });
+          await insertAdminNotification({ type: "new_order", title: "Nuevo pedido", body: `${order.orderNumber} · ${input.customerName} · $${validado.total} USD${input.receiptUrl ? ' · con comprobante' : ''}` });
         } catch (e) { console.error("Failed to insert order notification:", e); }
 
         // Pagos: Pago Móvil y Cripto (USDT/TRC20) con carga de comprobante — ver shared/payment.ts
@@ -639,14 +646,14 @@ export const appRouter = router({
 
     myOrders: protectedProcedure
       .input(z.object({ limit: z.number().optional(), offset: z.number().optional() }).optional())
-      .query(({ ctx, input }) => getOrders({ userId: ctx.user.id, ...input })),
+      .query(async ({ ctx, input }) => getOrders({ ...input, userIds: await cuentasDeLaPersona(ctx.user.id) })),
 
     byNumber: protectedProcedure
       .input(z.object({ orderNumber: z.string().max(64) }))
       .query(async ({ ctx, input }) => {
         const order = await getOrderByNumber(input.orderNumber);
         if (!order) throw new TRPCError({ code: 'NOT_FOUND' });
-        if (order.userId !== ctx.user.id && ctx.user.role !== 'admin') throw new TRPCError({ code: 'FORBIDDEN' });
+        if (ctx.user.role !== 'admin' && !(order.userId && (await cuentasDeLaPersona(ctx.user.id)).includes(order.userId))) throw new TRPCError({ code: 'FORBIDDEN' });
         return order;
       }),
 
@@ -762,20 +769,22 @@ export const appRouter = router({
     submitReceipt: protectedProcedure
       .input(z.object({
         orderId: z.number(),
-        receiptUrl: z.string().url(),
+        receiptUrl: enlaceWeb,
         paymentReference: z.string().min(1),
         receiptHolder: z.string().min(1),
       }))
       .mutation(async ({ ctx, input }) => {
         const order = await getOrderById(input.orderId);
         if (!order) throw new TRPCError({ code: "NOT_FOUND" });
-        if (order.userId !== ctx.user.id) throw new TRPCError({ code: "FORBIDDEN" });
+        if (!order.userId || !(await cuentasDeLaPersona(ctx.user.id)).includes(order.userId)) throw new TRPCError({ code: "FORBIDDEN" });
+        // Un pago ya aprobado no vuelve a «en revisión» por subir otro comprobante
+        if (order.paymentStatus === "approved") throw new TRPCError({ code: "BAD_REQUEST", message: "Este pedido ya está pagado" });
         await submitOrderReceipt(input.orderId, input);
         try {
           await insertAdminNotification({ type: "new_order", title: "Comprobante recibido", body: `Pedido ${order.orderNumber} · ${ctx.user.name ?? ctx.user.email}` });
         } catch { /* non-critical */ }
         try {
-          await notifyOwner({ title: `Comprobante: ${order.orderNumber}`, content: `${ctx.user.name ?? ctx.user.email} subió su comprobante de pago. Ref: ${input.paymentReference}` });
+          await notifyOwner({ title: `Comprobante: ${order.orderNumber}`, content: `${ctx.user.name ?? ctx.user.email} subió su comprobante de pago. Ref: ${escaparHtml(input.paymentReference)}` });
         } catch { /* non-critical */ }
         return { success: true };
       }),
@@ -1051,14 +1060,20 @@ export const appRouter = router({
         amountPaid: z.string(),
         installments: z.union([z.literal(2), z.literal(3)]),
       }))
-      .mutation(({ ctx, input }) => createInstallmentPlan({ ...input, userId: ctx.user.id })),
+      .mutation(async ({ ctx, input }) => {
+        // El precio sale del catálogo y nada cuenta como pagado hasta que se verifica
+        const p = await getProductById(input.productId);
+        if (!p || !p.installmentsEnabled) throw new TRPCError({ code: "BAD_REQUEST", message: "Este producto no se puede pagar en cuotas" });
+        if (parseFloat(String(p.price)) < 150) throw new TRPCError({ code: "BAD_REQUEST", message: "CredIsekai solo aplica para montos desde $150 USD" });
+        return createInstallmentPlan({ productId: p.id, productName: p.name, totalAmount: String(p.price), amountPaid: "0.00", installments: input.installments, userId: ctx.user.id });
+      }),
 
     submitPayment: protectedProcedure
       .input(z.object({
         planId: z.number(),
         amount: z.string(),
         paymentReference: z.string().min(1),
-        receiptUrl: z.string().url(),
+        receiptUrl: enlaceWeb,
         receiptHolder: z.string().min(1),
         paymentMethod: z.string().min(1),
       }))
@@ -1109,7 +1124,7 @@ export const appRouter = router({
       .input(z.object({ fileName: z.string().max(256), contentType: z.string().max(100), base64Data: z.string() }))
       .mutation(async ({ input }) => {
         const buffer = Buffer.from(input.base64Data, "base64");
-        validateUpload(input.contentType, buffer);
+        validateUpload(input.contentType, buffer, { svg: true });
         const storageKey = `media/${Date.now()}-${input.fileName.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
         const { url } = await storagePut(storageKey, buffer, input.contentType);
         return insertMediaAsset({
@@ -1195,7 +1210,7 @@ export const appRouter = router({
     clave: publicProcedure.query(() => clavePublicaPush()),
     suscribir: protectedProcedure
       .input(z.object({
-        endpoint: z.string().url().max(600).refine(u => u.startsWith("https://"), "Endpoint no válido"),
+        endpoint: enlaceWeb.max(600).refine(u => u.startsWith("https://"), "Endpoint no válido"),
         keys: z.object({ p256dh: z.string().min(20).max(200), auth: z.string().min(8).max(100) }),
       }))
       .mutation(({ input, ctx }) => guardarSuscripcion(ctx.user.id, input, String(ctx.req.headers["user-agent"] ?? ""))),
@@ -1402,7 +1417,7 @@ export const appRouter = router({
         email: z.string().trim().toLowerCase().email().max(320),
         metodo: z.enum(["pago_movil", "crypto"]),
         referencia: z.string().trim().min(3).max(120).transform(v => v.replace(/[<>\s]/g, "")),
-        comprobanteUrl: z.string().url().max(600).optional(),
+        comprobanteUrl: enlaceWeb.max(600).optional(),
       }))
       .mutation(async ({ input, ctx }) => {
         if (!limitarPorUsuario(`boleto-web:${clientIp(ctx.req)}`, 12, 60 * 60 * 1000)) {
@@ -1463,7 +1478,7 @@ export const appRouter = router({
         cantidad: z.number().int().min(1).max(4),
         metodo: z.enum(["pago_movil", "crypto", "efectivo"]),
         referencia: z.string().trim().min(3).max(120).transform(v => v.replace(/[<>]/g, "")),
-        comprobanteUrl: z.string().url().max(600).optional(),
+        comprobanteUrl: enlaceWeb.max(600).optional(),
       }))
       .mutation(async ({ ctx, input }) => {
         if (!limitarPorUsuario(`mision-extra:${ctx.user.id}`, 10, 60 * 60 * 1000)) {
@@ -1511,7 +1526,7 @@ export const appRouter = router({
         modalidad: z.enum(["abono", "completo"]),
         metodo: z.enum(["pago_movil", "crypto", "efectivo", "otro"]),
         referencia: z.string().trim().min(3).max(120).transform(v => v.replace(/[<>]/g, "")),
-        comprobanteUrl: z.string().url().max(600).optional(),
+        comprobanteUrl: enlaceWeb.max(600).optional(),
       }))
       .mutation(async ({ input, ctx }) => {
         if (!limitarPorUsuario(`stand:${clientIp(ctx.req)}`, 10, 60 * 60 * 1000)) {
@@ -1599,7 +1614,7 @@ export const appRouter = router({
         monto: z.number().positive().max(100000),
         metodo: z.enum(["pago_movil", "crypto", "efectivo"]),
         referencia: z.string().trim().min(3).max(120).transform(v => v.replace(/[<>]/g, "")),
-        comprobanteUrl: z.string().url().max(600).optional(),
+        comprobanteUrl: enlaceWeb.max(600).optional(),
       }))
       .mutation(async ({ input, ctx }) => {
         if (!limitarPorUsuario(`stand-saldo:${clientIp(ctx.req)}`, 10, 60 * 60 * 1000)) {
@@ -1878,7 +1893,7 @@ export const appRouter = router({
           await notifyOwner({
             title: esWorldFest ? `Registro en World Fest — ${input.email}` : `Nuevo suscriptor — ${input.email}`,
             content: `
-              <p><strong>Correo:</strong> ${input.email}</p>
+              <p><strong>Correo:</strong> ${escaparHtml(input.email)}</p>
               <p><strong>Origen:</strong> ${etiqueta}</p>
               <p><strong>Fecha:</strong> ${new Date().toLocaleString("es-VE")}</p>
             `,
@@ -2188,7 +2203,7 @@ export const appRouter = router({
               <p><strong>De:</strong> envío anónimo</p>
               ${input.valoracion ? `<p><strong>Valoración:</strong> ${input.valoracion} de 5</p>` : ""}
               <p><strong>Mensaje:</strong></p>
-              <blockquote>${input.mensaje}</blockquote>
+              <blockquote>${escaparHtml(input.mensaje)}</blockquote>
               <p style="margin-top:16px"><a href="https://www.isekaiworld.co/admin?tab=feedback">Ver en el panel</a></p>
             `,
           });
@@ -2735,17 +2750,17 @@ export const appRouter = router({
         total: z.number().positive().max(100000),
         inicialPct: z.number().int().min(1).max(100).optional(),
         description: z.string().max(5000).optional(),
-        referenceImages: z.array(z.string().url()).max(10).optional(),
+        referenceImages: z.array(enlaceWeb).max(10).optional(),
         entregaEstimada: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
         expiresInDays: z.number().int().min(1).max(365).optional(),
-        pagoInicial: z.object({ monto: z.number().positive(), metodo: z.string().max(50).optional(), referencia: z.string().max(250).optional(), comprobante: z.string().url().max(2048).optional() }).optional(),
+        pagoInicial: z.object({ monto: z.number().positive(), metodo: z.string().max(50).optional(), referencia: z.string().max(250).optional(), comprobante: enlaceWeb.max(2048).optional() }).optional(),
       }))
       .mutation(async ({ input }) => {
         try { return await (await import("./encargos")).crearEncargo(input); }
         catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
       }),
     registrarPago: adminProcedure
-      .input(z.object({ id: z.number().int().positive(), monto: z.number().positive(), metodo: z.string().max(50).optional(), referencia: z.string().max(250).optional(), comprobante: z.string().url().max(2048).optional() }))
+      .input(z.object({ id: z.number().int().positive(), monto: z.number().positive(), metodo: z.string().max(50).optional(), referencia: z.string().max(250).optional(), comprobante: enlaceWeb.max(2048).optional() }))
       .mutation(async ({ input }) => {
         try { const { id, ...pago } = input; return await (await import("./encargos")).registrarPagoEncargo(id, pago); }
         catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
@@ -2819,7 +2834,7 @@ export const appRouter = router({
           state: z.string().max(100), country: z.string().max(100), zip: z.string().max(20),
         }).optional(),
         paymentMethod: z.string().max(50).optional(),
-        receiptUrl: z.string().url().max(2048).optional(),
+        receiptUrl: enlaceWeb.max(2048).optional(),
         paymentReference: z.string().max(256).optional(),
         receiptHolder: z.string().max(256).optional(),
         /** Cuánto abonó realmente. Si no viene, se asume el total. */
@@ -2830,12 +2845,15 @@ export const appRouter = router({
       }))
       .mutation(async ({ ctx, input }) => {
         await guardPublicForm(input, clientIp(ctx.req), { form: "quote-pay", max: 6 });
+        // De uno en uno: dos toques en «Pagar» creaban dos pedidos de la misma cotización
+        return conCandado(`cotizacion:${input.token}`, async () => {
 
         const q = await getQuoteByToken(input.token);
         if (!q) throw new TRPCError({ code: "NOT_FOUND", message: "Cotización no encontrada" });
         if (q.status === "paid") throw new TRPCError({ code: "BAD_REQUEST", message: "Esta cotización ya fue pagada" });
         if (q.status === "partial") throw new TRPCError({ code: "BAD_REQUEST", message: "Ya abonaste esta cotización. Recarga la página para pagar el saldo." });
         if (q.status === "cancelled") throw new TRPCError({ code: "BAD_REQUEST", message: "Esta cotización fue cancelada" });
+        if (q.status === "draft" || !(parseFloat(String(q.total)) > 0)) throw new TRPCError({ code: "BAD_REQUEST", message: "Esta solicitud todavía no tiene precio. Te avisamos cuando esté lista para pagar." });
         if (q.expiresAt && new Date(q.expiresAt as any).getTime() < Date.now()) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "Esta cotización venció" });
         }
@@ -2941,13 +2959,13 @@ export const appRouter = router({
             title: `Cotización pagada — ${q.quoteNumber}`,
             content: `
               <p><strong>Pedido:</strong> ${order.orderNumber}</p>
-              <p><strong>Cliente:</strong> ${input.customerName} (${input.customerEmail})</p>
+              <p><strong>Cliente:</strong> ${escaparHtml(input.customerName)} (${escaparHtml(input.customerEmail)})</p>
               <p><strong>Trabajo:</strong> ${q.title}</p>
               <p><strong>Total:</strong> $${q.total} USD</p>
               ${esAbono
                 ? `<p><strong>Abonó:</strong> $${abonado.toFixed(2)} USD · <strong>Saldo pendiente:</strong> $${(totalCot - abonado).toFixed(2)} USD</p>`
                 : "<p><strong>Pagó el total</strong></p>"}
-              ${input.receiptUrl ? `<p><a href="${input.receiptUrl}">Ver comprobante</a></p>` : "<p>Sin comprobante adjunto</p>"}
+              ${input.receiptUrl ? `<p><a href="${escaparHtml(input.receiptUrl)}">Ver comprobante</a></p>` : "<p>Sin comprobante adjunto</p>"}
             `,
           });
           const admins = await getAdminUsers();
@@ -2955,6 +2973,7 @@ export const appRouter = router({
         } catch (e) { console.error("[Cotización] Aviso fallido:", e); }
 
         return { orderNumber: order.orderNumber, cuentaCreada };
+        });
       }),
 
     /**
@@ -2967,7 +2986,7 @@ export const appRouter = router({
         token: z.string().min(10).max(64),
         amount: z.string().regex(/^\d+(\.\d{1,2})?$/),
         paymentMethod: z.string().max(50).optional(),
-        receiptUrl: z.string().url().max(2048).optional(),
+        receiptUrl: enlaceWeb.max(2048).optional(),
         paymentReference: z.string().max(256).optional(),
         receiptHolder: z.string().max(256).optional(),
         ...antiSpamSchema,
@@ -2999,8 +3018,8 @@ export const appRouter = router({
             content: `
               <p><strong>Trabajo:</strong> ${q.title}</p>
               <p><strong>Abonó:</strong> $${parseFloat(input.amount).toFixed(2)} USD</p>
-              ${input.paymentReference ? `<p><strong>Referencia:</strong> ${input.paymentReference}</p>` : ""}
-              ${input.receiptUrl ? `<p><a href="${input.receiptUrl}">Ver comprobante</a></p>` : "<p>Sin comprobante adjunto</p>"}
+              ${input.paymentReference ? `<p><strong>Referencia:</strong> ${escaparHtml(input.paymentReference)}</p>` : ""}
+              ${input.receiptUrl ? `<p><a href="${escaparHtml(input.receiptUrl)}">Ver comprobante</a></p>` : "<p>Sin comprobante adjunto</p>"}
               <p style="margin-top:16px"><a href="https://www.isekaiworld.co/admin?tab=finanzas">Verificar en Finanzas</a></p>
             `,
           });
@@ -3026,7 +3045,7 @@ export const appRouter = router({
           cantidad: z.number().int().min(1).max(999),
           precio: z.string().regex(/^\d+(\.\d{1,2})?$/),
         })).min(1).max(50),
-        referenceImages: z.array(z.string().url()).max(10).optional(),
+        referenceImages: z.array(enlaceWeb).max(10).optional(),
         notes: z.string().max(2000).optional(),
         expiresInDays: z.number().int().min(1).max(365).optional(),
         /** Monto del abono en USD. Vacío = se cobra el total. */
@@ -3694,7 +3713,7 @@ export const appRouter = router({
           const { escaparHtml } = await import('./guildAvisos');
           await notifyOwner({
             title: `Solicitud de retiro — ${cosplayer.artisticName}`,
-            content: `Monto: $${input.amount} USD\nMétodo: ${input.paymentMethod}\nDetalles: ${escaparHtml(input.paymentDetails)}`,
+            content: `Monto: $${input.amount} USD\nMétodo: ${escaparHtml(input.paymentMethod)}\nDetalles: ${escaparHtml(input.paymentDetails)}`,
           });
         } catch { /* non-critical */ }
         return { success: true };
@@ -3854,9 +3873,9 @@ export const appRouter = router({
           await notifyOwner({
             title: `Nuevo comentario en el blog — ${autor}`,
             content: `
-              <p><strong>De:</strong> ${autor}${input.guestEmail ? ` (${input.guestEmail})` : ''}</p>
+              <p><strong>De:</strong> ${escaparHtml(autor)}${input.guestEmail ? ` (${escaparHtml(input.guestEmail)})` : ''}</p>
               <p><strong>Comentario:</strong></p>
-              <blockquote>${input.content}</blockquote>
+              <blockquote>${escaparHtml(input.content)}</blockquote>
               <p style="margin-top:16px">
                 <a href="https://www.isekaiworld.co/admin?tab=blog&sub=comments">Revisar y publicar</a>
               </p>
