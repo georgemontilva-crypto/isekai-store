@@ -2,8 +2,6 @@ import "dotenv/config";
 import { appDeHost, appActiva, direccionDeApp, vigilarApps, RUTAS_TIENDA, RUTAS_TIENDA_CON_SESION, rutaEnTienda } from "./apps";
 import { validateEnv } from "./env";
 validateEnv();
-console.log('[DB] DATABASE_URL configured:', !!process.env.DATABASE_URL);
-console.log('[DB] DATABASE_URL prefix:', process.env.DATABASE_URL?.slice(0, 20));
 import crypto from "crypto";
 import fsVersion from "fs";
 import pathVersion from "path";
