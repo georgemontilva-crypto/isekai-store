@@ -124,6 +124,7 @@ export default function StandsAdmin() {
           {!(vista === "cobrar" ? porCobrar : pagados).length && <p className="rounded-2xl border border-dashed border-[#ddd] bg-white p-8 text-center text-[14px] text-[#888]">{vista === "cobrar" ? "Ninguna tienda debe saldo." : "Todavía no hay stands pagados por completo."}</p>}
           {(vista === "cobrar" ? porCobrar : pagados).map(r => (
             <FilaReserva key={r.id} r={r} conCobro={vista === "cobrar"}
+              onEditado={refrescar}
               onRegistrar={(monto, metodo, referencia) => registrar.mutate({ reservaId: r.id, monto, metodo, referencia })}
               onAnular={async () => { if (await confirmar({ titulo: "Anular reserva", mensaje: `La mesa ${r.numero} de «${r.negocio}» volverá a estar libre. Lo ya pagado queda registrado.`, confirmar: "Anular", peligro: true })) anular.mutate({ reservaId: r.id }); }}
             />
@@ -136,12 +137,13 @@ export default function StandsAdmin() {
   );
 }
 
-function FilaReserva({ r, conCobro, onRegistrar, onAnular }: { r: any; conCobro: boolean; onRegistrar: (monto: number, metodo: string, referencia: string) => void; onAnular: () => void }) {
+function FilaReserva({ r, conCobro, onEditado, onRegistrar, onAnular }: { r: any; conCobro: boolean; onEditado: () => void; onRegistrar: (monto: number, metodo: string, referencia: string) => void; onAnular: () => void }) {
   const saldo = Math.max(0, r.precio - r.pagado);
   const [abierto, setAbierto] = useState(false);
   const [monto, setMonto] = useState(String(saldo));
   const [metodo, setMetodo] = useState("pago_movil");
   const [ref, setRef] = useState("");
+  const [editando, setEditando] = useState(false);
   const pct = Math.min(100, Math.round((r.pagado / r.precio) * 100));
   return (
     <div className="rounded-2xl border border-[#e8e8ea] bg-white p-4">
@@ -160,6 +162,7 @@ function FilaReserva({ r, conCobro, onRegistrar, onAnular }: { r: any; conCobro:
         {conCobro && <button onClick={() => setAbierto(a => !a)} className="rounded-full bg-[#111] px-4 py-2 text-[13px] font-bold text-white">Registrar pago</button>}
         <a href={enlaceWhatsapp(r.whatsapp)} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 rounded-full bg-[#dcfce7] px-4 py-2 text-[13px] font-semibold text-[#15803d]"><MessageCircle size={14} /> WhatsApp</a>
         {r.facturaClave && <a href={`/api/factura-stand/${r.facturaClave}`} target="_blank" rel="noopener noreferrer" className="rounded-full bg-[#111] px-4 py-2 text-[13px] font-bold text-white">Factura N.º IWF-{String(r.facturaNumero).padStart(4, "0")}</a>}
+        <button onClick={() => setEditando(e => !e)} className="rounded-full border border-[#e8e8ea] px-4 py-2 text-[13px] font-semibold text-[#555]">Editar datos</button>
         <button onClick={onAnular} className="rounded-full border border-[#fecaca] px-4 py-2 text-[13px] font-semibold text-[#dc2626]">Anular</button>
       </div>
       {abierto && (
@@ -172,7 +175,28 @@ function FilaReserva({ r, conCobro, onRegistrar, onAnular }: { r: any; conCobro:
           <button onClick={() => { const n = parseFloat(monto.replace(",", ".")); if (n > 0) { onRegistrar(n, metodo, ref); setAbierto(false); } }} className="rounded-lg bg-[#16a34a] px-3 py-2 text-[14px] font-bold text-white">Guardar</button>
         </div>
       )}
+      {editando && <EditarContacto r={r} onListo={() => { setEditando(false); onEditado(); }} />}
     </div>
+  );
+}
+
+/** Corregir los datos de la tienda. Con ese correo recibe sus accesos y avisos. */
+function EditarContacto({ r, onListo }: { r: any; onListo: () => void }) {
+  const [d, setD] = useState({ negocio: r.negocio ?? "", contacto: r.contacto ?? "", email: r.email ?? "", whatsapp: r.whatsapp ?? "" });
+  const guardar = trpc.stands.editarContacto.useMutation({
+    onSuccess: () => { toast.success("Datos guardados"); onListo(); },
+    onError: e => toast.error(e.message.startsWith("[") ? "Revisa los datos: el correo no es válido o falta un nombre" : e.message),
+  });
+  const campo = (k: keyof typeof d, etiqueta: string, tipo = "text") => (
+    <label className="text-[12px] font-semibold text-[#666]">{etiqueta}
+      <input type={tipo} required={k !== "whatsapp"} value={d[k]} onChange={e => setD({ ...d, [k]: e.target.value })} className="mt-1 w-full rounded-lg border border-[#e8e8ea] px-3 py-2 text-[15px] font-normal text-[#111]" />
+    </label>
+  );
+  return (
+    <form onSubmit={e => { e.preventDefault(); guardar.mutate({ reservaId: r.id, ...d }); }} className="mt-3 grid gap-2 rounded-xl bg-[#f8f8f9] p-3 sm:grid-cols-2">
+      {campo("negocio", "Negocio")}{campo("contacto", "Contacto")}{campo("email", "Correo", "email")}{campo("whatsapp", "WhatsApp", "tel")}
+      <button disabled={guardar.isPending} className="rounded-lg bg-[#16a34a] px-3 py-2 text-[14px] font-bold text-white disabled:opacity-60 sm:col-span-2">Guardar datos</button>
+    </form>
   );
 }
 
