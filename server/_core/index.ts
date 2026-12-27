@@ -26,6 +26,7 @@ import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
 import { initSocket, io } from "./socket";
 import { ENV } from "./env";
+import { claveDeLimite } from "./ip";
 import * as db from "../db";
 import { notifyCustomerOrderStatus } from "./notification";
 
@@ -64,6 +65,8 @@ async function startServer() {
     await asegurarColumnasEncargos();
     const { asegurarColumnaGestores } = await import("../permisosAdmin");
     await asegurarColumnaGestores();
+    const { asegurarTablasCuotas } = await import("../cuotas");
+    await asegurarTablasCuotas();
   } catch (e) { console.error("[Arranque] Patrocinantes:", e); }
   // Columnas nuevas del Cosplay Guild (antes de atender: la lista de entregas las lee)
   try {
@@ -144,6 +147,7 @@ async function startServer() {
 
   // Rate limiting
   app.use('/api/auth/magic-link', rateLimit({
+    keyGenerator: claveDeLimite,
     windowMs: 15 * 60 * 1000,
     // Varias personas de un mismo local comparten conexión al crear su clave
     max: 12,
@@ -154,6 +158,7 @@ async function startServer() {
   // Solicitudes de encargo desde la tienda: freno por conexión contra el abuso
   // (con expresión: el cliente puede juntar varias llamadas en una sola dirección)
   app.use(/^\/api\/trpc\/[^?]*encargos\.solicitar/, rateLimit({
+    keyGenerator: claveDeLimite,
     windowMs: 60 * 60 * 1000,
     max: 6,
     message: { error: 'Ya enviaste varias solicitudes. Espera un rato o escríbenos por WhatsApp.' },
@@ -162,6 +167,7 @@ async function startServer() {
   }));
   // Entrada con clave a las apps: freno por conexión (además del freno por correo)
   app.use(['/api/trpc/acceso.entrar', '/api/trpc/acceso.consultar', '/api/trpc/acceso.llaveEntrar'], rateLimit({
+    keyGenerator: claveDeLimite,
     windowMs: 15 * 60 * 1000,
     max: 60,
     message: { error: 'Demasiados intentos. Espera 15 minutos.' },
@@ -169,6 +175,7 @@ async function startServer() {
     legacyHeaders: false,
   }));
   app.use('/api/auth', rateLimit({
+    keyGenerator: claveDeLimite,
     windowMs: 15 * 60 * 1000,
     max: 30,
     standardHeaders: true,
@@ -180,6 +187,7 @@ async function startServer() {
   }));
   // Subida de comprobantes sin sesión (checkout de invitados)
   app.use('/api/trpc/orders.uploadReceiptPublic', rateLimit({
+    keyGenerator: claveDeLimite,
     windowMs: 15 * 60 * 1000,
     max: 20,
     message: { error: 'Demasiadas subidas. Espera unos minutos.' },
@@ -542,6 +550,8 @@ async function startServer() {
     createExpressMiddleware({
       router: appRouter,
       createContext,
+      // Los fallos inesperados quedan en los registros (los avisos normales a la persona, no)
+      onError: ({ error, path }) => { if (error.code === "INTERNAL_SERVER_ERROR") console.error(`[API] ${path}:`, error.cause ?? error); },
     })
   );
   // development mode uses Vite, production mode uses static files

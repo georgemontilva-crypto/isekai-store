@@ -19,10 +19,7 @@ const GOOGLE_INFO_URL  = "https://www.googleapis.com/oauth2/v2/userinfo";
 const SESSION_MAX_AGE  = 365 * 24 * 60 * 60 * 1000; // 1 year
 
 function callbackUrl() {
-  const url = `${ENV.appUrl}/api/auth/google/callback`;
-  console.log("[OAuth] APP_URL env:", process.env.APP_URL);
-  console.log("[OAuth] callbackUrl:", url);
-  return url;
+  return `${ENV.appUrl}/api/auth/google/callback`;
 }
 
 /**
@@ -86,10 +83,12 @@ async function setSessionCookie(req: Request, res: Response, openId: string, nam
  */
 export async function abrirSesionPorCorreo(req: Request, res: Response, correo: string): Promise<void> {
   const email  = correo.trim().toLowerCase();
-  const openId = `magic:${email}`;
   const name   = email.split("@")[0];
 
-  const existingUser = await db.getUserByOpenId(openId);
+  // La cuenta que ya tiene ese correo (entró con Google, pagó una cotización…);
+  // solo si no hay ninguna se crea una. Antes nacía una cuenta por cada camino.
+  const existingUser = (await db.getUserByOpenId(`magic:${email}`)) ?? (await db.cuentaDeCorreo(email));
+  const openId = existingUser?.openId ?? `magic:${email}`;
   await db.upsertUser({
     openId,
     email,
@@ -152,16 +151,18 @@ export function registerOAuthRoutes(app: Express): void {
         headers: { Authorization: `Bearer ${tokens.access_token}` },
       });
 
-      const { id, email, name } = profile as { id: string; email: string; name: string };
-      const openId = `google:${id}`;
-
-      const existingUser = await db.getUserByOpenId(openId);
+      const { id, email: correoGoogle, name, verified_email } = profile as { id: string; email: string; name: string; verified_email?: boolean };
+      // Los permisos dependen del correo: solo vale si Google lo tiene comprobado
+      if (!id || !correoGoogle || verified_email === false) return res.redirect("/?auth=error");
+      const email = correoGoogle.trim().toLowerCase();
+      const existingUser = (await db.getUserByOpenId(`google:${id}`)) ?? (await db.cuentaDeCorreo(email));
+      const openId = existingUser?.openId ?? `google:${id}`;
       await db.upsertUser({
         openId,
         email,
         name,
         loginMethod: "google",
-        role:        isOwner(email) ? "admin" : ((await rolPorCorreo(email)) ?? (await esPorteroPorCorreo(email)) ?? (await esStaffPorCorreo(email)) ?? "user"),
+        role:        (isOwner(email) || (await esAdminPorCorreo(email))) ? "admin" : ((await rolPorCorreo(email)) ?? (await esPorteroPorCorreo(email)) ?? (await esStaffPorCorreo(email)) ?? "user"),
         lastSignedIn: new Date(),
       });
       if (!existingUser) {
@@ -236,7 +237,7 @@ export function registerOAuthRoutes(app: Express): void {
       if (!record || record.used || new Date() > record.expiresAt) {
         return res.redirect("/?auth=expired");
       }
-      await db.markAuthTokenUsed(token);
+      if (!(await db.markAuthTokenUsed(token))) return res.redirect("/?auth=expired");
 
       await abrirSesionPorCorreo(req, res, record.email);
       // «clave=1»: llegó para crear su clave (primera vez o la olvidó)

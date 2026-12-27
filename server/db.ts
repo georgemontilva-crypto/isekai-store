@@ -93,6 +93,34 @@ export async function upsertUser(user: InsertUser): Promise<void> {
   } catch (error) { console.error("[Database] Failed to upsert user:", error); throw error; }
 }
 
+/**
+ * Todas las cuentas de una misma persona. Hasta diciembre de 2026, entrar con
+ * Google, con el enlace del correo o pagar una cotización creaba una cuenta
+ * distinta para cada caso. El correo está comprobado en todas, así que lo que
+ * se guardó en cualquiera de ellas es suyo.
+ */
+export async function cuentasDeLaPersona(userId: number): Promise<number[]> {
+  const db = await getDb();
+  if (!db) return [userId];
+  const [yo] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
+  const correo = (yo?.email ?? "").trim().toLowerCase();
+  if (!correo) return [userId];
+  const todas = await db.select({ id: users.id }).from(users).where(sql`LOWER(${users.email}) = ${correo}`);
+  return Array.from(new Set([userId, ...todas.map(u => u.id)]));
+}
+
+/**
+ * La cuenta con la que debe entrar quien comprobó este correo: la que ya
+ * tiene, sin importar cómo la creó. Si tiene varias, la más antigua. Así no
+ * nacen cuentas repetidas.
+ */
+export async function cuentaDeCorreo(email: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const [u] = await db.select().from(users).where(sql`LOWER(${users.email}) = ${email.trim().toLowerCase()}`).orderBy(users.id).limit(1);
+  return u;
+}
+
 export async function getUserByOpenId(openId: string) {
   const db = await getDb();
   if (!db) return undefined;
@@ -484,12 +512,13 @@ export async function createOrder(data: {
   return orderResult;
 }
 
-export async function getOrders(opts: { userId?: number; status?: string; limit?: number; offset?: number; archived?: boolean }) {
+export async function getOrders(opts: { userId?: number; userIds?: number[]; status?: string; limit?: number; offset?: number; archived?: boolean }) {
   const db = await getDb();
   if (!db) return { items: [], total: 0 };
 
   const conditions = [];
   if (opts.userId) conditions.push(eq(orders.userId, opts.userId));
+  if (opts.userIds) conditions.push(inArray(orders.userId, opts.userIds));
   if (opts.status) conditions.push(eq(orders.status, opts.status as Order["status"]));
   // Por defecto la bandeja muestra solo los pedidos activos
   if (opts.archived !== undefined) conditions.push(eq(orders.archived, opts.archived));
@@ -642,10 +671,12 @@ export async function getAuthToken(token: string): Promise<typeof authTokens.$in
   return rows[0] ?? null;
 }
 
-export async function markAuthTokenUsed(token: string): Promise<void> {
+/** Gasta el enlace. Devuelve false si otro ya lo gastó: solo entra el primero. */
+export async function markAuthTokenUsed(token: string): Promise<boolean> {
   const db = await getDb();
-  if (!db) return;
-  await db.update(authTokens).set({ used: true }).where(eq(authTokens.token, token));
+  if (!db) return false;
+  const [res] = await db.update(authTokens).set({ used: true }).where(and(eq(authTokens.token, token), eq(authTokens.used, false))) as any;
+  return filasAfectadas(res) > 0;
 }
 
 export async function deleteExpiredAuthTokens(): Promise<void> {
@@ -714,7 +745,7 @@ export async function getUserOrderNotifications(userId: number) {
   const db = await getDb();
   if (!db) return [];
   return db.select().from(orderNotifications)
-    .where(eq(orderNotifications.userId, userId))
+    .where(inArray(orderNotifications.userId, await cuentasDeLaPersona(userId)))
     .orderBy(desc(orderNotifications.createdAt))
     .limit(15);
 }
@@ -723,7 +754,7 @@ export async function getOrderNotificationUnreadCount(userId: number): Promise<n
   const db = await getDb();
   if (!db) return 0;
   const rows = await db.select().from(orderNotifications)
-    .where(and(eq(orderNotifications.userId, userId), eq(orderNotifications.read, false)));
+    .where(and(inArray(orderNotifications.userId, await cuentasDeLaPersona(userId)), eq(orderNotifications.read, false)));
   return rows.length;
 }
 
@@ -733,13 +764,13 @@ export async function markOrderNotificationRead(userId: number, id: number): Pro
   if (!db) return;
   await db.update(orderNotifications)
     .set({ read: true })
-    .where(and(eq(orderNotifications.id, id), eq(orderNotifications.userId, userId)));
+    .where(and(eq(orderNotifications.id, id), inArray(orderNotifications.userId, await cuentasDeLaPersona(userId))));
 }
 
 export async function markAllOrderNotificationsRead(userId: number): Promise<void> {
   const db = await getDb();
   if (!db) return;
-  await db.update(orderNotifications).set({ read: true }).where(eq(orderNotifications.userId, userId));
+  await db.update(orderNotifications).set({ read: true }).where(inArray(orderNotifications.userId, await cuentasDeLaPersona(userId)));
 }
 
 // ─── Wishlist ──────────────────────────────────────────────────────────────────
@@ -940,7 +971,7 @@ export async function getMyInstallmentPlans(userId: number) {
   const db = await getDb();
   if (!db) return [];
   const plans = await db.select().from(installmentPlans)
-    .where(eq(installmentPlans.userId, userId))
+    .where(inArray(installmentPlans.userId, await cuentasDeLaPersona(userId)))
     .orderBy(desc(installmentPlans.createdAt));
   const result = [];
   for (const plan of plans) {
@@ -969,18 +1000,19 @@ export async function verifyInstallmentPayment(paymentId: number, approved: bool
   const db = await getDb();
   if (!db) throw new Error("DB not available");
   const status = approved ? "approved" : "rejected";
-  await db.update(installmentPayments).set({ status }).where(eq(installmentPayments.id, paymentId));
+  // Un pago se revisa una sola vez: aprobarlo dos veces lo sumaba dos veces
+  const [res] = await db.update(installmentPayments).set({ status })
+    .where(and(eq(installmentPayments.id, paymentId), inArray(installmentPayments.status, ["pending", "verifying"]))) as any;
+  if (!filasAfectadas(res)) throw new Error("Ese pago ya fue revisado");
   if (approved) {
     const [payment] = await db.select().from(installmentPayments).where(eq(installmentPayments.id, paymentId)).limit(1);
     if (payment) {
       const [plan] = await db.select().from(installmentPlans).where(eq(installmentPlans.id, payment.planId)).limit(1);
       if (plan) {
-        const newPaid = (parseFloat(plan.amountPaid) + parseFloat(payment.amount)).toFixed(2);
-        const completed = parseFloat(newPaid) >= parseFloat(plan.totalAmount);
-        await db.update(installmentPlans).set({
-          amountPaid: newPaid,
-          status: completed ? "completed" : "active",
-        }).where(eq(installmentPlans.id, plan.id));
+        // La suma la hace la base: dos aprobaciones a la vez no se pisan
+        await db.update(installmentPlans).set({ amountPaid: sql`${installmentPlans.amountPaid} + ${payment.amount}` }).where(eq(installmentPlans.id, plan.id));
+        await db.update(installmentPlans).set({ status: "completed" })
+          .where(and(eq(installmentPlans.id, plan.id), sql`${installmentPlans.amountPaid} >= ${installmentPlans.totalAmount}`));
       }
     }
   }
@@ -3485,18 +3517,17 @@ export async function aplicarAbono(orderId: number, monto: number) {
   const db = await getDb();
   if (!db) throw new Error("DB not available");
 
+  // La suma la hace la base: con dos abonos aprobados a la vez, antes uno de
+  // los dos se perdía porque ambos partían del mismo saldo.
+  const [previo] = await db.select({ paymentStatus: orders.paymentStatus }).from(orders).where(eq(orders.id, orderId)).limit(1);
+  if (!previo) throw new Error("El pedido no existe");
+  await db.update(orders).set({ amountPaid: sql`COALESCE(${orders.amountPaid}, 0) + ${monto.toFixed(2)}` }).where(eq(orders.id, orderId));
+
   const [pedido] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
-  if (!pedido) throw new Error("El pedido no existe");
-
   const total = parseFloat(pedido.total as any) || 0;
-  const yaPagado = parseFloat((pedido.amountPaid as any) ?? "0") || 0;
-  const nuevoPagado = Math.round((yaPagado + monto) * 100) / 100;
+  const nuevoPagado = parseFloat((pedido.amountPaid as any) ?? "0") || 0;
   const completo = nuevoPagado >= total - 0.01;
-  const yaEstabaAprobado = pedido.paymentStatus === "approved";
-
-  await db.update(orders).set({
-    amountPaid: nuevoPagado.toFixed(2),
-  }).where(eq(orders.id, orderId));
+  const yaEstabaAprobado = previo.paymentStatus === "approved";
 
   await marcarPedidoPagado(orderId, { montoPagado: nuevoPagado });
 
@@ -3523,16 +3554,21 @@ export async function aprobarAbono(abonoId: number) {
 
   const [abono] = await db.select().from(orderPayments).where(eq(orderPayments.id, abonoId)).limit(1);
   if (!abono) throw new Error("El abono no existe");
-  if (abono.status === "approved") throw new Error("Ese abono ya fue aprobado");
-
-  await db.update(orderPayments).set({ status: "approved" }).where(eq(orderPayments.id, abonoId));
+  // Solo se suma si ESTE toque es el que lo aprueba (dos toques seguidos, o dos
+  // paneles abiertos, lo sumaban dos veces)
+  const [res] = await db.update(orderPayments).set({ status: "approved" })
+    .where(and(eq(orderPayments.id, abonoId), sql`${orderPayments.status} <> 'approved'`)) as any;
+  if (!filasAfectadas(res)) throw new Error("Ese abono ya fue aprobado");
   return aplicarAbono(abono.orderId, parseFloat(abono.amount as any));
 }
 
 export async function rechazarAbono(abonoId: number) {
   const db = await getDb();
   if (!db) return;
-  await db.update(orderPayments).set({ status: "rejected" }).where(eq(orderPayments.id, abonoId));
+  // Un abono aprobado ya se sumó al pedido: rechazarlo después dejaba el dinero contado
+  const [res] = await db.update(orderPayments).set({ status: "rejected" })
+    .where(and(eq(orderPayments.id, abonoId), sql`${orderPayments.status} <> 'approved'`)) as any;
+  if (!filasAfectadas(res)) throw new Error("Ese abono ya fue aprobado y está sumado al pedido");
 }
 
 /** Abonos de un pedido, para ver el historial completo */
@@ -4092,12 +4128,19 @@ export async function movimientosDelMes(mes: string) {
  * mismo código en varios enlaces a la vez.
  */
 export async function aplicarCuponACotizacion(token: string, codigo: string) {
+  // De uno en uno: el mismo código en dos enlaces a la vez (o dos toques) daba el descuento dos veces
+  const { conCandado } = await import("./candado");
+  return conCandado("cupones-cotizacion", () => aplicarCupon(token, codigo));
+}
+async function aplicarCupon(token: string, codigo: string) {
   const db = await getDb();
   if (!db) throw new Error("DB no disponible");
 
   const [cot] = await db.select().from(quotes).where(eq(quotes.token, token)).limit(1);
   if (!cot) throw new Error("Ese enlace no existe");
   if (cot.status === "paid") throw new Error("Este pedido ya está pagado");
+  // Con un pedido ya creado, el descuento cambiaba la cotización pero no lo que se cobra
+  if (cot.orderId) throw new Error("Ya hiciste un pago de este pedido: el cupón se aplica antes del primer pago");
   if (cot.couponCode) throw new Error("Ya se aplicó un cupón a este pedido");
 
   const limpio = codigo.trim().toUpperCase();
@@ -4117,15 +4160,13 @@ export async function aplicarCuponACotizacion(token: string, codigo: string) {
     const pct = dcto.discountPercent;
     const nuevo = Math.round(total * (1 - pct / 100) * 100) / 100;
 
+    // Se aparta como en la tienda, por si a la vez lo usan en el checkout
+    if (!(await reservarCodigo({ tipo: 'cosplay', id: dcto.id, code: limpio }))) throw new Error("Ese descuento ya se usó");
     await db.update(quotes).set({
       couponCode: limpio,
       couponPercent: pct,
       total: nuevo.toFixed(2),
     }).where(eq(quotes.id, cot.id));
-
-    await db.update(cosplayDiscountCodes)
-      .set({ used: true, usedAt: new Date() })
-      .where(eq(cosplayDiscountCodes.id, dcto.id));
 
     return {
       totalAnterior: total,
@@ -4160,17 +4201,12 @@ export async function aplicarCuponACotizacion(token: string, codigo: string) {
   const porcentaje = parseFloat(card.discountPercent as any) || 0;
   const nuevoTotal = Math.round(total * (1 - porcentaje / 100) * 100) / 100;
 
+  if (!(await reservarCodigo({ tipo: 'tarjeta', id: card.id, code: limpio }))) throw new Error("Ese cupón ya se usó");
   await db.update(quotes).set({
     couponCode: limpio,
     couponPercent: Math.round(porcentaje),
     total: nuevoTotal.toFixed(2),
   }).where(eq(quotes.id, cot.id));
-
-  // Se consume el uso
-  await db.update(giftCards).set({
-    currentUses: (card.currentUses ?? 0) + 1,
-    status: (card.currentUses ?? 0) + 1 >= (card.maxUses ?? 1) ? "used" : "active",
-  }).where(eq(giftCards.id, card.id));
 
   const abono = Math.round(nuevoTotal * ((cot.depositPercent ?? 100) / 100) * 100) / 100;
 
