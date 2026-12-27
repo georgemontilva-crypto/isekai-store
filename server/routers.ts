@@ -1573,6 +1573,19 @@ export const appRouter = router({
         try { return await (await import("./stands")).registrarPagoAdmin(input.reservaId, input.monto, input.metodo, input.referencia); }
         catch (e: any) { throw new TRPCError({ code: "CONFLICT", message: e.message }); }
       }),
+    /** Corregir negocio, contacto, correo o WhatsApp de una reserva */
+    editarContacto: adminProcedure
+      .input(z.object({
+        reservaId: z.number().int().positive(),
+        negocio: z.string().trim().min(2).max(150),
+        contacto: z.string().trim().min(2).max(150),
+        email: z.string().trim().toLowerCase().email().max(200),
+        whatsapp: z.string().trim().max(40),
+      }))
+      .mutation(async ({ input: { reservaId, ...datos } }) => {
+        try { return await (await import("./stands")).editarContacto(reservaId, datos); }
+        catch (e: any) { throw new TRPCError({ code: "CONFLICT", message: e.message }); }
+      }),
     /** Venta registrada a mano (ya pagó, por ejemplo en efectivo) */
     ventaDirecta: adminProcedure
       .input(z.object({

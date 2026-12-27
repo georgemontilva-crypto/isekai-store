@@ -434,6 +434,17 @@ export async function registrarPagoAdmin(reservaId: number, monto: number, metod
   return aprobarPago(pagoId);
 }
 
+/** Corregir los datos de contacto de una reserva. El correo es con el que la tienda recibe sus accesos. */
+export async function editarContacto(reservaId: number, d: { negocio: string; contacto: string; email: string; whatsapp: string }) {
+  const db = await getDb();
+  if (!db) throw new Error("Base de datos no disponible");
+  const [r] = filas<any>(await db.execute(sql`SELECT id FROM festStandReservas WHERE id = ${reservaId}`));
+  if (!r) throw new Error("Reserva no encontrada");
+  await db.execute(sql`UPDATE festStandReservas SET negocio = ${d.negocio}, contacto = ${d.contacto}, email = ${d.email}, whatsapp = ${d.whatsapp} WHERE id = ${reservaId}`);
+  avisarCambio();
+  return { ok: true };
+}
+
 /** Cambiar la mesa de una solicitud (si la que pidió ya la tomó otro) */
 export async function cambiarMesa(reservaId: number, standId: number) {
   const db = await getDb();
