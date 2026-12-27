@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { ENV } from "./_core/env";
+import { ipReal } from "./_core/ip";
 
 /**
  * Antispam para formularios públicos.
@@ -122,11 +123,7 @@ export async function guardPublicForm(
 }
 
 /** Saca la IP real del cliente detrás del proxy de Railway */
-export function clientIp(req: any): string {
-  const fwd = req?.headers?.["x-forwarded-for"];
-  if (typeof fwd === "string" && fwd.length > 0) return fwd.split(",")[0].trim();
-  return req?.ip ?? req?.socket?.remoteAddress ?? "desconocida";
-}
+export const clientIp = ipReal;
 
 /**
  * Límite de intentos por usuario, sin honeypot ni tiempo mínimo.
