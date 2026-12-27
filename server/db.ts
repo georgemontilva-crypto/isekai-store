@@ -57,7 +57,9 @@ let _db: ReturnType<typeof drizzle> | null = null;
 export async function getDb() {
   if (!_db && process.env.DATABASE_URL) {
     try {
-      _db = drizzle(process.env.DATABASE_URL);
+      // MySQL 8 y 9 piden su clave pública al conectar sin TLS, y mysql2 ya no la
+      // acepta sin permiso. La conexión va por la red privada de Railway.
+      _db = drizzle({ connection: { uri: process.env.DATABASE_URL, allowPublicKeyRetrieval: true } });
     } catch (error) {
       console.warn("[Database] Failed to connect:", error);
       _db = null;
