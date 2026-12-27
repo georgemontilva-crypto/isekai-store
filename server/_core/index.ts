@@ -15,6 +15,7 @@ import { iniciarTasaAutomatica } from "../binanceRate";
 import { iniciarRevisionComisiones } from "../db";
 import { iniciarCorreosRaid, registerRaidCorreos } from "../raidCorreos";
 import { registerBajaCampanas, recuperarCampanasInterrumpidas } from "../campanas";
+import { registerBoleteriaEnlace } from "../boleteriaEnlace";
 import { iniciarOptimizacionImagenes } from "../reprocesarImagenes";
 import { createServer } from "http";
 import net from "net";
@@ -246,6 +247,9 @@ async function startServer() {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ app: appDeHost(req) });
   });
+
+  // La app de Boletería consulta aquí los stands pagados (firmado, solo lectura)
+  registerBoleteriaEnlace(app);
 
   // Factura de un stand pagado: página lista para imprimir o guardar en PDF
   app.get('/api/factura-stand/:clave', async (req, res) => {

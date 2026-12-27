@@ -5,6 +5,7 @@ import { getDb } from "./db";
 import { stores, users, levelActivities, eventTickets, events } from "../drizzle/schema";
 import { conCandado } from "./candado";
 import { io } from "./_core/socket";
+import { boleteriaConectada } from "./boleteriaEnlace";
 
 /**
  * Tiendas con stand en el Fest.
@@ -129,7 +130,8 @@ export async function sincronizarTiendasDeStands() {
 }
 
 async function avisarBienvenida(r: any, p: (typeof PLANES)[Plan], plan: Plan) {
-  if (!r.email) return;
+  // Con la app de Boletería conectada, la invitación la envía ella cuando se aprueba el acceso
+  if (!r.email || boleteriaConectada()) return;
   // Notificación de la app, si esa cuenta ya la tiene activada en su teléfono
   try {
     const db = await getDb();
@@ -155,6 +157,7 @@ async function avisarBienvenida(r: any, p: (typeof PLANES)[Plan], plan: Plan) {
 
 /** El admin vuelve a mandar el aviso de acceso (correo + notificación) */
 export async function reenviarAviso(storeId: number) {
+  if (boleteriaConectada()) throw new Error("Las invitaciones ahora se envían desde la app de Boletería, en «Personas».");
   const db = await getDb();
   if (!db) throw new Error("Base de datos no disponible");
   const [t] = await db.select().from(stores).where(eq(stores.id, storeId)).limit(1);
