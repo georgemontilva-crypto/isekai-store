@@ -139,7 +139,7 @@ export async function cargarPlantilla2027(eventId: number) {
     const ya = existentes.find(e => e.name.trim().toLowerCase() === t.name.toLowerCase());
     const datos = { ...t, active: true };
     if (ya) {
-      await db.update(ticketTypes).set(datos as any).where(eq(ticketTypes.id, ya.id));
+      await (await import("./tickets")).editarTipo(ya.id, datos);
       actualizados++;
     } else {
       await db.insert(ticketTypes).values({ eventId, ...datos } as any);

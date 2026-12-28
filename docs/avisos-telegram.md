@@ -89,7 +89,17 @@ La transacción se anota en `pagosBinanceUsados` al aprobar, en la misma transac
 
 La transacción, el estado de la compra y sus boletos se guardan juntos o no se guarda nada. Las compras que el código anterior dejó aprobadas sin boletos salen en el panel como «Aprobada sin boletos», con un botón para emitirlos una sola vez.
 
-**Cupo (VIP, FanBox).** La venta en tienda y la compra por la web bloquean la misma fila de `ticketTypes` en MySQL antes de contar lo vendido, así que el último boleto no se vende dos veces aunque haya varios servidores. El tope de boletos de cada tienda con stand (`cupoBoletos`) todavía se ordena solo dentro de cada servidor.
+**Cupos.** Hay dos: el de cada tipo (VIP, FanBox) y el de cada tienda con stand (`cupoBoletos`). La venta en tienda, la compra por la web, el cambio de tipo y la reactivación de un anulado pasan por los mismos topes, dentro de una transacción de MySQL (`server/tickets.ts`), así que valen aunque haya varios servidores.
+
+- **Orden de los candados, siempre el mismo:** compra de la web → tienda → tipos de menor a mayor id → boleto. Con eso no se bloquean entre sí. Si aun así MySQL rompe un interbloqueo, la operación se deshace entera y se intenta de nuevo, hasta 5 veces en total.
+- **No hay contadores.** Lo vendido se cuenta en `eventTickets` cada vez: repetir algo no suma dos veces y devolver un boleto no deja números negativos.
+- **Cambiar el tipo de un boleto vendido** ocupa un lugar del tipo nuevo. Si no hay, se queda como estaba, con su precio. No cambia el cupo de la tienda: sigue siendo un boleto suyo.
+- **Reactivar un anulado** ocupa un lugar de su tipo y otro de su tienda.
+- **Con el kit entregado o un bono usado**, no se puede cambiar el tipo ni deshacer la venta: ese lugar ya se gastó.
+- **El cupo de un tipo** no se puede poner por debajo de lo vendido.
+- **Si un stand baja de plan** y la tienda ya vendió más que su cupo nuevo, sus boletos no se tocan. La tienda queda cerrada y muestra cero.
+- **Mientras conviven dos versiones** en un despliegue, la anterior todavía vende sin estos candados. Se publica con las ventas cerradas.
+- **Anular** siempre libera el lugar, también si la caja ya se entregó. Antes de anular un FanBox entregado, cuenta las cajas que quedan.
 
 ## Conexión con Binance
 
@@ -107,7 +117,7 @@ En el panel, con acceso completo: Stands → Mesas y ajustes → Conexión con B
 `server/esquemaStands.ts` prepara las tablas y comprueba tablas, columnas, claves únicas y motor **antes** de aceptar visitas.
 
 - Un solo servidor migra a la vez. Los pasos se pueden repetir y completan lo que otro dejó a medias.
-- Comprueba también `eventTickets` y `ticketTypes`, que no crea: tienen que ser InnoDB y conservar sus claves únicas para que la compra y sus boletos se guarden juntos.
+- Comprueba también `eventTickets`, `ticketTypes` y `stores`, que no crea: tienen que ser InnoDB y conservar sus claves únicas para que la compra y sus boletos se guarden juntos.
 - Si la base no queda lista, los pagos de stands y sus avisos responden 503 y no arranca ningún envío. La portada, la tienda y la lista de mesas siguen abiertas.
 - Se reintenta solo, de 5 s a 5 min. Si el usuario de la base pierde un permiso o desaparece una tabla en marcha, también se cierra.
 - **Correo, apagado por defecto.** Solo se envía si `SCHEMA_ALERTS_ENV` es igual al nombre del entorno en Railway (`RAILWAY_ENVIRONMENT_NAME`), así que una copia del entorno no lo manda. Sale uno al segundo fallo y otro al volver, aunque haya varios servidores. En las pruebas no sale nunca.
@@ -131,9 +141,9 @@ Para comprobar una base antes de publicar, sin leer datos:
 
 ```sql
 SELECT table_name, engine FROM information_schema.tables
- WHERE table_schema = DATABASE() AND table_name IN ('eventTickets','ticketTypes','festBoletoOrdenes','festStandPagos','festStandReservas','festStands');
+ WHERE table_schema = DATABASE() AND table_name IN ('eventTickets','ticketTypes','stores','festBoletoOrdenes','festStandPagos','festStandReservas','festStands');
 SELECT table_name, index_name, column_name FROM information_schema.statistics
- WHERE table_schema = DATABASE() AND non_unique = 0 AND table_name IN ('eventTickets','ticketTypes','festBoletoOrdenes');
+ WHERE table_schema = DATABASE() AND non_unique = 0 AND table_name IN ('eventTickets','ticketTypes','stores','festBoletoOrdenes');
 ```
 
 Todas tienen que decir InnoDB, y `eventTickets` tener claves únicas en `id`, `token` y `code`.

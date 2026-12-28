@@ -34,6 +34,7 @@ const COLUMNAS: Record<string, string> = {
   festBinanceConciliaciones: "id pagoId adminId referenciaAntes referenciaDespues usoAntes motivo creadoEn",
   festBoletoOrdenes: "id clave eventId ticketTypeId cantidad monto metodo referencia estado verificacion lote revisadoEn",
   // Las de la boletería ya existían: no se crean aquí, solo se comprueba que emitir y aprobar puedan ir juntos
+  stores: "id name active cupoBoletos vendeBoletos standReservaId",
   ticketTypes: "id eventId name priceUsd active cupo",
   eventTickets: "id eventId token code status ticketTypeId storeId buyerName buyerLastName buyerPhone buyerEmail priceUsd rateBs priceBs cashea soldAt batch",
   festMisionExtras: "id metodo referencia estado",

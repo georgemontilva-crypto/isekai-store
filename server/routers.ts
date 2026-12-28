@@ -2384,11 +2384,11 @@ export const appRouter = router({
         color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
         archivado: z.boolean().optional(),
       }))
-      .mutation(({ input }) => { const { id, ...d } = input; return editarTipo(id, d); }),
+      .mutation(({ input }) => { const { id, ...d } = input; return editarTipo(id, d).catch(e => { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }); }),
     /** Carga en un toque los cuatro boletos del Isekai World Fest 2027 */
     plantilla2027: adminProcedure
       .input(z.object({ eventId: z.number() }))
-      .mutation(({ input }) => cargarPlantilla2027(input.eventId)),
+      .mutation(({ input }) => cargarPlantilla2027(input.eventId).catch(e => { throw new TRPCError({ code: "BAD_REQUEST", message: mensajeSeguro(e) }); })),
     /** Reinicio: borra todos los eventos y deja solo el Fest 2027 con sus boletos */
     conteoReinicio: adminProcedure.query(async () => (await import("./beneficios")).conteoReinicio()),
     reiniciar2027: adminProcedure
@@ -2586,9 +2586,8 @@ export const appRouter = router({
         if (!tienda) throw new TRPCError({ code: "FORBIDDEN", message: "Tu usuario no está asociado a una tienda" });
         if (!tienda.active) throw new TRPCError({ code: "FORBIDDEN", message: "Esta tienda está desactivada" });
 
-        const { venderDentroDelCupo } = await import("./standTiendas");
         let r: Awaited<ReturnType<typeof venderBoleto>>;
-        try { r = await venderDentroDelCupo(tienda, () => venderBoleto({ ...input, storeId: tienda.id, userId: ctx.user.id })); }
+        try { r = await venderBoleto({ ...input, storeId: tienda.id, userId: ctx.user.id }); }
         catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
 
         // Aviso en vivo al panel: la venta aparece sin recargar

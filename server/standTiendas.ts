@@ -4,7 +4,7 @@ import { nanoid } from "nanoid";
 import { getDb } from "./db";
 import { stores, users, levelActivities, eventTickets, events } from "../drizzle/schema";
 import { conCandado } from "./candado";
-import type { Ejecutor } from "./conexion";
+import { conCandadoDb, type Ejecutor } from "./conexion";
 import { enTransaccion } from "./transaccion";
 import { reclamarReferencia, type Evidencia } from "./binancePay";
 import { resumenDe } from "./errores";
@@ -72,7 +72,8 @@ export async function asegurarTablasStandTiendas(db: Ejecutor) {
 export async function sincronizarTiendasDeStands() {
   const db = await getDb();
   if (!db) return;
-  await conCandado("stand-tiendas", async () => {
+  // El candado de la base evita que dos servidores creen dos tiendas, cada una con su cupo, para el mismo stand
+  await conCandado("stand-tiendas", () => conCandadoDb("stand-tiendas", 30, async () => {
     const reservas = filas<any>(await db.execute(sql`SELECT r.*, s.numero FROM festStandReservas r JOIN festStands s ON s.id = r.standId AND s.reservaId = r.id WHERE r.estado = 'pagado'`));
     const todas = await db.select().from(stores);
     const { limpiarPermisos } = await import("./permisos");
@@ -125,7 +126,7 @@ export async function sincronizarTiendasDeStands() {
       }
     }
     if (cambios) limpiarPermisos();
-  });
+  }));
 }
 
 async function avisarBienvenida(r: any, p: (typeof PLANES)[Plan], plan: Plan) {
@@ -169,6 +170,7 @@ export async function reenviarAviso(storeId: number) {
 }
 
 // ─── Cupo y comisión ─────────────────────────────────────────────────────────
+// Aquí solo se muestra. El tope lo hace cumplir la venta, con la tienda bloqueada (tickets.ts)
 
 /** Boletos vendidos (no anulados) por una tienda */
 async function vendidosDe(storeId: number) {
@@ -195,17 +197,6 @@ export async function estadoCupo(t: { id: number; plan: string | null; cupoBolet
     ganancia: conComision ? Math.min(vendidos, cupo ?? vendidos) * COMISION_USD : 0,
     gananciaMaxima: conComision && cupo !== null ? cupo * COMISION_USD : 0,
   };
-}
-
-/** Vende dentro del cupo: dos ventas a la vez no pueden pasarse del tope */
-export async function venderDentroDelCupo<T>(t: { id: number; name: string; plan: string | null; cupoBoletos: number | null; vendeBoletos: boolean }, vender: () => Promise<T>): Promise<T> {
-  if (!t.vendeBoletos) throw new Error("Tu plan no incluye venta de boletos");
-  if (t.cupoBoletos === null) return vender();
-  return conCandado(`cupo-tienda:${t.id}`, async () => {
-    const vendidos = await vendidosDe(t.id);
-    if (vendidos >= (t.cupoBoletos as number)) throw new Error(`${t.name} ya vendió sus ${t.cupoBoletos} boletos asignados: la venta en este punto está cerrada`);
-    return vender();
-  });
 }
 
 /** Para el admin: lo vendido y la comisión de cada tienda con stand */

@@ -86,6 +86,8 @@ describe.skipIf(!URL_PRUEBAS)("esquema de los pagos de stands (base de datos)", 
       ["ALTER TABLE eventTickets DROP INDEX eventTickets_token_unique", "ALTER TABLE eventTickets ADD UNIQUE KEY eventTickets_token_unique (token)", "eventTickets.token (clave única)"],
       ["ALTER TABLE eventTickets DROP INDEX eventTickets_code_unique", "ALTER TABLE eventTickets ADD UNIQUE KEY eventTickets_code_unique (code)", "eventTickets.code (clave única)"],
       ["ALTER TABLE ticketTypes MODIFY id int NOT NULL, DROP PRIMARY KEY", "ALTER TABLE ticketTypes ADD PRIMARY KEY (id), MODIFY id int NOT NULL AUTO_INCREMENT", "ticketTypes.id (clave única)"],
+      ["ALTER TABLE stores ENGINE = MyISAM", "ALTER TABLE stores ENGINE = InnoDB", "stores"],
+      ["ALTER TABLE stores RENAME COLUMN cupoBoletos TO cupoX", "ALTER TABLE stores RENAME COLUMN cupoX TO cupoBoletos", "stores.cupoBoletos"],
       ["ALTER TABLE ticketTypes RENAME COLUMN cupo TO cupoX", "ALTER TABLE ticketTypes RENAME COLUMN cupoX TO cupo", "ticketTypes.cupo"],
     ]) {
       await db.execute(sql.raw(romper));
