@@ -55,7 +55,7 @@ export async function emitirFactura(reservaId: number) {
 const esc = (v: unknown) => String(v ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
 const fecha = (d: any) => new Intl.DateTimeFormat("es-VE", { timeZone: "America/Caracas", day: "numeric", month: "long", year: "numeric" }).format(new Date(d));
 const usd = (n: number) => `US$ ${n.toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const METODO: Record<string, string> = { pago_movil: "Pago Móvil", crypto: "Binance Pay", efectivo: "Efectivo" };
+const METODO: Record<string, string> = { pago_movil: "Pago Móvil", crypto: "Binance Pay", efectivo: "Efectivo", cashea: "Cashea", transferencia: "Transferencia", zelle: "Zelle", otro: "Otro" };
 
 /** La factura como página lista para imprimir o guardar en PDF */
 export async function htmlFactura(clave: string): Promise<string | null> {

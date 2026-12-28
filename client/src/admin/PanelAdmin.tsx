@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearch } from "wouter";
 import {
-  ArrowLeft, Bell, Briefcase, CalendarDays, ChevronRight, FileText, FolderTree, Gift, Globe, HelpCircle, Image, Inbox, LayoutGrid, Link as IcoLink,
+  ArrowLeft, Bell, Briefcase, CalendarDays, ChevronDown, ChevronRight, FileText, FolderTree, Gift, Globe, HelpCircle, Image, Inbox, LayoutGrid, Link as IcoLink,
   LogOut, Mail, Megaphone, Menu, MessageSquare, Newspaper, Package, Percent, ScanLine, Settings, ShoppingBag, SquareCheck, Sparkles, Store, Target,
   Ticket, Trophy, UserCog, UserPlus, Users, Wallet, X, Handshake, type LucideIcon,
 } from "lucide-react";
@@ -44,6 +44,7 @@ import "@/styles/panel.css";
  * te saca de ahí. Las direcciones viejas (?tab=… y ?area=… sin app) se pasan
  * a las nuevas.
  */
+/** barra: lo de todos los días, siempre a la vista. Lo demás queda detrás de «Más» */
 type Seccion = { id: string; texto: string; Icono: LucideIcon; barra?: true };
 type DefApp = { texto: string; corto: string; Icono: LucideIcon; lead: string; secciones: Seccion[] };
 const APPS: Record<AppAdmin, DefApp> = {
@@ -53,12 +54,12 @@ const APPS: Record<AppAdmin, DefApp> = {
     { id: "colecciones", texto: "Colecciones", Icono: FolderTree }, { id: "regalos", texto: "Tarjetas de regalo", Icono: Gift },
     { id: "finanzas", texto: "Finanzas", Icono: Wallet }, { id: "portada", texto: "Portada de la tienda", Icono: Store },
   ] },
-  fest: { texto: "World Fest", corto: "Fest", Icono: Ticket, lead: "Boletería, stands, equipo y Level Pass del evento.", secciones: [
-    { id: "hoy", texto: "Hoy", Icono: LayoutGrid, barra: true }, { id: "boletos", texto: "Boletería", Icono: Ticket, barra: true },
-    { id: "stands", texto: "Stands", Icono: Store, barra: true }, { id: "equipo", texto: "Equipo", Icono: Users, barra: true },
-    { id: "evento", texto: "Configurar evento", Icono: CalendarDays }, { id: "dia", texto: "El día del evento", Icono: ScanLine },
-    { id: "levelpass", texto: "Level Pass", Icono: Trophy }, { id: "patrocinantes", texto: "Patrocinantes", Icono: Handshake },
-    { id: "rueda", texto: "Rueda de negocios", Icono: Briefcase },
+  fest: { texto: "World Fest", corto: "Fest", Icono: Ticket, lead: "Stands, boletos y todo lo del evento.", secciones: [
+    { id: "hoy", texto: "Hoy", Icono: LayoutGrid, barra: true }, { id: "stands", texto: "Stands", Icono: Store, barra: true },
+    { id: "boletos", texto: "Boletos", Icono: Ticket, barra: true },
+    { id: "equipo", texto: "Equipo y tiendas", Icono: Users }, { id: "patrocinantes", texto: "Patrocinantes", Icono: Handshake },
+    { id: "evento", texto: "Fechas y precios", Icono: CalendarDays }, { id: "dia", texto: "El día del evento", Icono: ScanLine },
+    { id: "levelpass", texto: "Level Pass", Icono: Trophy }, { id: "rueda", texto: "Rueda de negocios", Icono: Briefcase },
   ] },
   guild: { texto: "Cosplay Guild", corto: "Guild", Icono: Sparkles, lead: "Solicitudes, misiones, retiros y comisiones de los cosplayers.", secciones: [
     { id: "solicitudes", texto: "Solicitudes", Icono: Inbox, barra: true }, { id: "entregas", texto: "Entregas", Icono: SquareCheck, barra: true },
@@ -139,11 +140,11 @@ function BotonAvisos({ alAbrir }: { alAbrir: () => void }) {
 }
 
 
-type Avisos = { tienda: Record<string, number>; fest: Record<string, number>; guild: Record<string, number>; web: Record<string, number>; general: Record<string, number> };
+type Avisos = { tienda: Record<string, number>; fest: Record<string, number>; festStands: { pagos: number; cashea: number; vencidos: number }; guild: Record<string, number>; web: Record<string, number>; general: Record<string, number> };
 const suma = (r: Record<string, number>) => Object.values(r).reduce((a, b) => a + (b || 0), 0);
 
 /** Lo pendiente de cada app y de cada sección (solo de las apps que la persona gestiona) */
-function useAvisos(apps: AppAdmin[]): { avisos: Avisos; resumen: { pagos: number; empezar: number; encargos: number; solicitudes: number } | undefined; cargando: boolean } {
+function useAvisos(apps: AppAdmin[]): { avisos: Avisos; resumen: ResumenTienda; cargando: boolean } {
   const t = apps.includes("tienda"), f = apps.includes("fest"), g = apps.includes("guild"), w = apps.includes("web");
   const resumen = trpc.orders.resumenPendientes.useQuery(undefined, { enabled: t, refetchInterval: 30_000 });
   const fest = useAvisosFest(f);
@@ -156,6 +157,7 @@ function useAvisos(apps: AppAdmin[]): { avisos: Avisos; resumen: { pagos: number
     avisos: {
       tienda: { pedidos: (r?.pagos ?? 0) + (r?.empezar ?? 0), encargos: (r?.encargos ?? 0) + (r?.solicitudes ?? 0) },
       fest: f ? { boletos: fest.boletos, stands: fest.stands, equipo: fest.equipo, patrocinantes: fest.patrocinantes } : {},
+      festStands: { pagos: fest.pagosStand, cashea: fest.cashea, vencidos: fest.vencidos },
       guild: g ? { solicitudes: guild.solicitudes, entregas: guild.entregas, retiros: guild.retiros } : {},
       web: w ? { sugerencias } : {},
       general: {},
@@ -165,6 +167,35 @@ function useAvisos(apps: AppAdmin[]): { avisos: Avisos; resumen: { pagos: number
 
 const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
 type Pendiente = { n: number; titulo: string; detalle: string; ir: () => void };
+type ResumenTienda = { pagos: number; empezar: number; encargos: number; solicitudes: number } | undefined;
+/** Lo que espera una decisión en cada app. Lo usan la entrada del panel y el «Hoy» de cada app */
+function pendientesDe(app: AppAdmin, avisos: Avisos, r: ResumenTienda, ir: (l: Lugar) => void): Pendiente[] {
+  const a = (area: string) => () => ir({ app, area });
+  const fila = (n: number | undefined, uno: string, varios: string, detalle: string, area: string): Pendiente => ({ n: n ?? 0, titulo: plural(n ?? 0, uno, varios), detalle, ir: a(area) });
+  switch (app) {
+    case "tienda": return [
+      fila(r?.pagos, "pago por revisar", "pagos por revisar", "Comprobantes y abonos que enviaron los clientes: apruébalos o recházalos", "pedidos"),
+      fila(r?.empezar, "pedido pagado por preparar", "pedidos pagados por preparar", "Ya pagados, todavía sin empezar a preparar", "pedidos"),
+      fila(r?.solicitudes, "solicitud de encargo sin precio", "solicitudes de encargo sin precio", "Las pidieron desde la tienda: ponles precio", "encargos"),
+      fila(r?.encargos, "encargo por producir", "encargos por producir", "Ya pagaron la inicial: mándalos a producción", "encargos"),
+    ];
+    case "fest": return [
+      fila(avisos.festStands.pagos, "pago de stand por revisar", "pagos de stands por revisar", "Lo reportaron en la web: confirma que llegó", "stands"),
+      fila(avisos.festStands.cashea, "tienda pide Cashea", "tiendas piden Cashea", "Quieren pagar en cuotas: envía el enlace por WhatsApp", "stands"),
+      fila(avisos.festStands.vencidos, "stand con el plazo vencido", "stands con el plazo vencido", "No pagaron el resto a tiempo: cóbrales, dales más días o anula", "stands"),
+      fila(avisos.fest.boletos, "compra de boletos por revisar", "compras de boletos por revisar", "Pagos de boletos hechos por la web", "boletos"),
+      fila(avisos.fest.equipo, "misión de tienda por revisar", "misiones de tiendas por revisar", "Lo que entregaron las tiendas con stand", "equipo"),
+      fila(avisos.fest.patrocinantes, "beneficio de marca por aprobar", "beneficios de marcas por aprobar", "Propuestas de los patrocinantes desde su portal", "patrocinantes"),
+    ];
+    case "guild": return [
+      fila(avisos.guild.solicitudes, "solicitud para entrar al Guild", "solicitudes para entrar al Guild", "Acéptalas o recházalas", "solicitudes"),
+      fila(avisos.guild.entregas, "entrega de misión por revisar", "entregas de misiones por revisar", "Lo que subieron los cosplayers", "entregas"),
+      fila(avisos.guild.retiros, "retiro por pagar", "retiros por pagar", "Cosplayers que pidieron su dinero", "retiros"),
+    ];
+    case "web": return [fila(avisos.web.sugerencias, "sugerencia sin leer", "sugerencias sin leer", "Lo que escribe tu comunidad", "sugerencias")];
+    default: return [];
+  }
+}
 /** Lista de lo que espera una decisión; cada fila lleva a donde se resuelve */
 function Pendientes({ filas, vacio, cargando }: { filas: Pendiente[]; vacio: string; cargando?: boolean }) {
   const hay = filas.filter(f => f.n > 0);
@@ -182,24 +213,19 @@ function Pendientes({ filas, vacio, cargando }: { filas: Pendiente[]; vacio: str
   );
 }
 
-/** La entrada: una tarjeta por app con lo que tiene pendiente */
-function Entrada({ apps, avisos, ir }: { apps: AppAdmin[]; avisos: Avisos; ir: (l: Lugar) => void }) {
-  const detalle: Record<AppAdmin, string> = {
-    tienda: [avisos.tienda.pedidos && plural(avisos.tienda.pedidos, "pedido por atender", "pedidos por atender"), avisos.tienda.encargos && plural(avisos.tienda.encargos, "encargo por atender", "encargos por atender")].filter(Boolean).join(" · "),
-    fest: [avisos.fest.boletos && plural(avisos.fest.boletos, "compra de boletos", "compras de boletos"), avisos.fest.stands && plural(avisos.fest.stands, "pago de stand", "pagos de stands"), avisos.fest.equipo && plural(avisos.fest.equipo, "misión de tienda", "misiones de tiendas"), avisos.fest.patrocinantes && plural(avisos.fest.patrocinantes, "beneficio de marca", "beneficios de marcas")].filter(Boolean).join(" · "),
-    guild: [avisos.guild.solicitudes && plural(avisos.guild.solicitudes, "solicitud", "solicitudes"), avisos.guild.entregas && plural(avisos.guild.entregas, "entrega", "entregas"), avisos.guild.retiros && plural(avisos.guild.retiros, "retiro", "retiros")].filter(Boolean).join(" · "),
-    web: avisos.web.sugerencias ? plural(avisos.web.sugerencias, "sugerencia sin leer", "sugerencias sin leer") : "",
-    general: "",
-  };
+/** La entrada: primero lo pendiente de todo el panel, con enlace directo; después, las apps */
+function Entrada({ apps, avisos, resumen, cargando, ir }: { apps: AppAdmin[]; avisos: Avisos; resumen: ResumenTienda; cargando: boolean; ir: (l: Lugar) => void }) {
   return (
     <>
-      <Panel title="¿Qué vas a gestionar?" lead="Cada app tiene su propio menú y lo pendiente de ella.">
+      <Pendientes cargando={cargando} vacio="Todo al día: no hay nada esperando por ti."
+        filas={apps.flatMap(x => pendientesDe(x, avisos, resumen, ir).map(f => ({ ...f, detalle: `${APPS[x].texto} · ${f.detalle}` })))} />
+      <Panel title="Ir a">
         <ul className="pa-apps">
           {apps.map(id => { const a = APPS[id]; const n = suma(avisos[id]); return (
             <li key={id}>
               <button type="button" className="pa-app" onClick={() => ir({ app: id, area: null })}>
                 <a.Icono aria-hidden size={26} className="pa-app__ico" />
-                <span className="pa-app__texto"><strong>{a.texto}</strong><small>{detalle[id] || a.lead}</small></span>
+                <span className="pa-app__texto"><strong>{a.texto}</strong><small>{a.lead}</small></span>
                 {n > 0 ? <span className="pa-nav__n" aria-label={`${n} pendientes`}>{n > 99 ? "99+" : n}</span> : <ChevronRight size={20} aria-hidden className="pa-app__ir" />}
               </button>
             </li>); })}
@@ -216,19 +242,14 @@ function seccionInicial(app: AppAdmin, avisos: Avisos): string {
 }
 
 function Cuerpo({ lugar, ir, avisos, resumen, cargando, buscarPedido, setBuscarPedido, abrirEncargo, setAbrirEncargo }: {
-  lugar: { app: AppAdmin; area: string }; ir: (l: Lugar) => void; avisos: Avisos; resumen: { pagos: number; empezar: number; encargos: number; solicitudes: number } | undefined; cargando: boolean;
+  lugar: { app: AppAdmin; area: string }; ir: (l: Lugar) => void; avisos: Avisos; resumen: ResumenTienda; cargando: boolean;
   buscarPedido: string; setBuscarPedido: (v: string) => void; abrirEncargo: number | null; setAbrirEncargo: (v: number | null) => void;
 }) {
   const { app, area } = lugar;
   const a = (x: string) => () => ir({ app, area: x });
   if (app === "tienda") {
     switch (area) {
-      case "hoy": return <Pendientes cargando={cargando} vacio="Todo al día: no hay pagos por revisar, pedidos o encargos pagados sin empezar, ni solicitudes sin precio." filas={[
-        { n: resumen?.pagos ?? 0, titulo: plural(resumen?.pagos ?? 0, "pago por revisar", "pagos por revisar"), detalle: "Comprobantes y abonos que enviaron los clientes: apruébalos o recházalos", ir: a("pedidos") },
-        { n: resumen?.empezar ?? 0, titulo: plural(resumen?.empezar ?? 0, "pedido pagado por preparar", "pedidos pagados por preparar"), detalle: "Ya pagados, todavía sin empezar a preparar", ir: a("pedidos") },
-        { n: resumen?.solicitudes ?? 0, titulo: plural(resumen?.solicitudes ?? 0, "solicitud de encargo sin precio", "solicitudes de encargo sin precio"), detalle: "Las pidieron desde la tienda: ponles precio", ir: a("encargos") },
-        { n: resumen?.encargos ?? 0, titulo: plural(resumen?.encargos ?? 0, "encargo por producir", "encargos por producir"), detalle: "Ya pagaron la inicial: mándalos a producción", ir: a("encargos") },
-      ]} />;
+      case "hoy": return <Pendientes cargando={cargando} vacio="Todo al día: no hay pagos por revisar, pedidos o encargos pagados sin empezar, ni solicitudes sin precio." filas={pendientesDe("tienda", avisos, resumen, ir)} />;
       case "pedidos": return <><NuevaVenta alPedido={n => setBuscarPedido(n)} alEncargo={id => { setAbrirEncargo(id); ir({ app, area: "encargos" }); }} /><Pedidos key={buscarPedido} buscar={buscarPedido} /></>;
       case "encargos": return <><NuevaVenta alPedido={n => { setBuscarPedido(n); ir({ app, area: "pedidos" }); }} alEncargo={id => setAbrirEncargo(id)} /><Cotizaciones verPedidos={a("pedidos")} abrir={abrirEncargo} /></>;
       case "productos": return <Tienda vista="productos" />;
@@ -240,12 +261,7 @@ function Cuerpo({ lugar, ir, avisos, resumen, cargando, buscarPedido, setBuscarP
   }
   if (app === "fest") {
     if (area === "hoy") return <>
-      <Pendientes vacio="Todo al día en el Fest: no hay compras ni pagos de stands por revisar." filas={[
-        { n: avisos.fest.boletos ?? 0, titulo: plural(avisos.fest.boletos ?? 0, "compra de boletos por revisar", "compras de boletos por revisar"), detalle: "Pagos de boletos hechos por la web", ir: a("boletos") },
-        { n: avisos.fest.stands ?? 0, titulo: plural(avisos.fest.stands ?? 0, "pago de stand por revisar", "pagos de stands por revisar"), detalle: "Abonos y órdenes de Cashea de las tiendas", ir: a("stands") },
-        { n: avisos.fest.equipo ?? 0, titulo: plural(avisos.fest.equipo ?? 0, "misión de tienda por revisar", "misiones de tiendas por revisar"), detalle: "Lo que entregaron las tiendas con stand", ir: a("equipo") },
-        { n: avisos.fest.patrocinantes ?? 0, titulo: plural(avisos.fest.patrocinantes ?? 0, "beneficio de marca por aprobar", "beneficios de marcas por aprobar"), detalle: "Propuestas de los patrocinantes desde su portal", ir: a("patrocinantes") },
-      ]} />
+      <Pendientes vacio="Todo al día en el Fest: no hay pagos por revisar, ni tiendas esperando su Cashea, ni plazos vencidos." filas={pendientesDe("fest", avisos, resumen, ir)} />
       <Fest vista="hoy" ir={v => ir({ app, area: v })} />
     </>;
     return <Fest vista={area as VistaFest} ir={v => ir({ app, area: v })} />;
@@ -280,6 +296,7 @@ export default function PanelAdmin() {
   const puede = isAuthenticated && apps.length > 0;
   const [lugarUrl, setLugarUrl] = useState<Lugar>(() => leerLugar(new URLSearchParams(window.location.search)));
   const [mas, setMas] = useState(false);
+  const [menuAbierto, setMenuAbierto] = useState(false);
   // Pedido a buscar al abrir Pedidos (desde un aviso, o el que se acaba de crear a mano)
   const [buscarPedido, setBuscarPedido] = useState(() => new URLSearchParams(window.location.search).get("orden") ?? "");
   const [avisosAbiertos, setAvisosAbiertos] = useState(false);
@@ -333,6 +350,14 @@ export default function PanelAdmin() {
   const varias = apps.length > 1;
   const seccion = def?.secciones.find(s => s.id === area);
   const avisosApp = app ? avisos[app] : {};
+  const resto = def ? def.secciones.filter(s => !s.barra) : [];
+  // Si se está en una de las de «Más», el grupo se queda abierto
+  const verResto = menuAbierto || Boolean(seccion && !seccion.barra);
+  const enMenu = (s: Seccion) => (
+    <button key={s.id} type="button" aria-current={area === s.id ? "page" : undefined} onClick={() => app && ir({ app, area: s.id })}>
+      <s.Icono aria-hidden size={19} /><span>{s.texto}</span><Numero n={avisosApp[s.id]} />
+    </button>
+  );
   const fueraDeBarra = def ? def.secciones.filter(s => !s.barra).reduce((n, s) => n + (avisosApp[s.id] ?? 0), 0) + (varias ? ORDEN_APPS.filter(x => x !== app && apps.includes(x)).reduce((n, x) => n + suma(avisos[x]), 0) : 0) : 0;
 
   return (
@@ -358,17 +383,21 @@ export default function PanelAdmin() {
           </Panel>
         </main>
       ) : !app || !def || !area ? (
-        <main className="eq__main pa__main pa-entrada"><div className="pa__cuerpo" key={vuelta}><Entrada apps={apps} avisos={avisos} ir={ir} /></div></main>
+        <main className="eq__main pa__main pa-entrada"><div className="pa__cuerpo" key={vuelta}><Entrada apps={apps} avisos={avisos} resumen={resumen} cargando={cargando} ir={ir} /></div></main>
       ) : (
         <div className="pa-marco">
           <nav className="pa-nav pa-solo-pc" aria-label={`Menú de ${def.texto}`}>
             {varias && <button type="button" className="pa-nav__volver" onClick={() => ir({ app: null, area: null })}><ArrowLeft aria-hidden size={17} /><span>Todas las apps</span></button>}
             <p className="pa-nav__app"><def.Icono aria-hidden size={18} />{def.texto}</p>
-            {def.secciones.map(s => (
-              <button key={s.id} type="button" aria-current={area === s.id ? "page" : undefined} onClick={() => ir({ app, area: s.id })}>
-                <s.Icono aria-hidden size={19} /><span>{s.texto}</span><Numero n={avisosApp[s.id]} />
-              </button>
-            ))}
+            {def.secciones.filter(s => s.barra).map(enMenu)}
+            {resto.length > 0 && (
+              <>
+                <button type="button" className="pa-nav__mas" aria-expanded={verResto} onClick={() => setMenuAbierto(v => !v)} disabled={!seccion?.barra}>
+                  <ChevronDown aria-hidden size={18} /><span>Más</span>{!verResto && <Numero n={resto.reduce((n, s) => n + (avisosApp[s.id] ?? 0), 0)} />}
+                </button>
+                {verResto && resto.map(enMenu)}
+              </>
+            )}
           </nav>
           <main className="pa__main pa-contenido">
             <div className="pa__cuerpo" ref={cuerpo} key={`${vuelta}-${app}-${area}`}>

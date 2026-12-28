@@ -53,7 +53,7 @@ export function appsDeClave(clave: string): AppGestor[] {
   if (CLAVES_GENERALES.test(clave)) return [];
   if (/^(hero_slide_\d_(title|subtitle|cta|cta_url)|showcase_|video_banner_)/.test(clave)) return ["tienda"];
   if (clave === "cosplay_kit_product_id") return ["guild"];
-  if (clave === "lp_demo") return ["fest"];
+  if (clave === "lp_demo" || clave === "stands_whatsapp") return ["fest"]; // el número al que las tiendas escriben para pagar
   return ["web"];
 }
 

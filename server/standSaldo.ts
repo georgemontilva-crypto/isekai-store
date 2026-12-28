@@ -4,6 +4,7 @@ import { getDb } from "./db";
 import { ENV } from "./_core/env";
 import { RECARGO_CASHEA_PCT, aceptaCashea, precioCashea } from "../shared/payment";
 import { TIPOS_STAND, aprobarPago, avisarCambio, type TipoStand } from "./stands";
+import { fechaLimite } from "../shared/stands";
 
 /**
  * Saldo de un stand: la página donde cada tienda paga lo que le falta.
@@ -120,16 +121,16 @@ function asegurarTabla(): Promise<void> {
   return tabla;
 }
 
-type Reserva = { id: number; standId: number; tipo: TipoStand; precio: number; negocio: string; contacto: string; email: string; estado: string; pagado: number; modalidad: string };
+type Reserva = { id: number; standId: number; tipo: TipoStand; precio: number; negocio: string; contacto: string; email: string; estado: string; pagado: number; modalidad: string; casheaPedidaEn: string | null; vence: Date | null };
 type Orden = { id: number; reservaId: number; cedula: string; total: number; inicial: number; orderId: string | null; estado: string; detalle: string | null; creadoEn: string };
 
 async function reservaDe(clave: string): Promise<{ r: Reserva; numero: string }> {
   const id = reservaDeClave(clave);
   const db = await getDb();
   if (!id || !db) throw new Error("Este enlace no es válido. Pídenos uno nuevo a ventas@isekaiworld.co.");
-  const [f] = filas<any>(await db.execute(sql`SELECT r.*, s.numero FROM festStandReservas r JOIN festStands s ON s.id = r.standId WHERE r.id = ${id} LIMIT 1`));
+  const [f] = filas<any>(await db.execute(sql`SELECT r.*, s.numero, UNIX_TIMESTAMP(r.venceEn) AS venceTs FROM festStandReservas r JOIN festStands s ON s.id = r.standId WHERE r.id = ${id} LIMIT 1`));
   if (!f) throw new Error("Este enlace no es válido. Pídenos uno nuevo a ventas@isekaiworld.co.");
-  return { r: { ...f, precio: Number(f.precio), pagado: Number(f.pagado) }, numero: String(f.numero) };
+  return { r: { ...f, precio: Number(f.precio), pagado: Number(f.pagado), vence: f.venceTs ? new Date(Number(f.venceTs) * 1000) : null }, numero: String(f.numero) };
 }
 
 /**
@@ -169,7 +170,12 @@ export async function estadoSaldo(clave: string) {
   // a las tiendas que ya apartaron (preventa) y a las que reservan pagando con Cashea
   const casheaDisponible = c.activo && (r.estado === "apartado" || (r.estado === "pendiente" && mesaLibre)) && saldo > 0
     && Number(enRevision) === 0 && aceptaCashea(plan.total) && plan.financiado > 0 && !orden;
+  // Cashea a mano: sin la integración, la tienda nos escribe por WhatsApp
+  const { whatsappDeVentas } = await import("./standCashea");
+  const porWhatsapp = !c.activo && r.estado === "apartado" && saldo > 0 && Number(enRevision) === 0 && Boolean(await whatsappDeVentas());
   return {
+    vence: r.vence && saldo > 0 ? r.vence.toISOString() : null,
+    casheaWhatsapp: { disponible: porWhatsapp, pedida: Boolean(r.casheaPedidaEn), recargoPct: RECARGO_CASHEA_PCT },
     numero, plan: TIPOS_STAND[r.tipo]?.nombre ?? r.tipo, negocio: r.negocio, modalidad: r.modalidad, mesaLibre,
     precio: r.precio, pagado: r.pagado, saldo, estado: r.estado, enRevision: Number(enRevision) || 0,
     cashea: { activo: c.activo, disponible: casheaDisponible, ...plan },
@@ -262,7 +268,7 @@ export async function buscarReservas(email: string, whatsapp: string): Promise<R
 export async function enviarEnlacesDeSaldo(): Promise<{ enviados: number; sinCorreo: number; fallidos: number }> {
   const db = await getDb();
   if (!db) throw new Error("Base de datos no disponible");
-  const rs = filas<any>(await db.execute(sql`SELECT r.id, r.tipo, r.precio, r.pagado, r.negocio, r.contacto, r.email, s.numero
+  const rs = filas<any>(await db.execute(sql`SELECT r.id, r.tipo, r.precio, r.pagado, r.negocio, r.contacto, r.email, s.numero, UNIX_TIMESTAMP(r.venceEn) AS venceTs
     FROM festStandReservas r JOIN festStands s ON s.id = r.standId
     WHERE r.estado = 'apartado' AND r.precio > r.pagado ORDER BY r.id`));
   const { sendEmail } = await import("./_core/notification");
@@ -273,9 +279,9 @@ export async function enviarEnlacesDeSaldo(): Promise<{ enviados: number; sinCor
     const saldo = Math.round((Number(r.precio) - Number(r.pagado)) * 100) / 100;
     try {
       const ok = await sendEmail(String(r.email), `Paga el saldo de tu stand ${r.numero} · Isekai World Fest 2027`, `
-        <h2>Ya puedes pagar el saldo de tu stand</h2>
+        <h2>Paga el saldo de tu stand</h2>
         <p>Hola, ${r.contacto}. El stand <strong>${r.numero}</strong> de <strong>${r.negocio}</strong> está apartado a tu nombre. Te falta por pagar <strong>$${saldo.toFixed(2)}</strong>.</p>
-        <p>Desde tu enlace personal puedes pagarlo cuando quieras${conCashea ? ", de contado o en cuotas con Cashea" : " por Pago Móvil, Binance Pay o efectivo"}. Puedes pagar todo o una parte.</p>
+        <p>${r.venceTs ? `La fecha límite es el <strong>${fechaLimite(new Date(Number(r.venceTs) * 1000))}</strong>. ` : ""}Desde tu enlace personal puedes pagarlo${conCashea ? ", de contado o en cuotas con Cashea" : " por Pago Móvil, Binance Pay o efectivo"}. Puedes pagar todo o una parte.</p>
         <div style="text-align:center;margin:24px 0"><a href="${enlaceDeSaldo(Number(r.id))}" class="btn">Pagar el saldo de tu stand →</a></div>
         <p style="color:#9a93a6">Este enlace es personal: no lo compartas. ¿Dudas? Escríbenos a <a href="mailto:ventas@isekaiworld.co">ventas@isekaiworld.co</a>.</p>`,
         `Te falta por pagar $${saldo.toFixed(2)} de tu stand ${r.numero}`);
@@ -293,7 +299,7 @@ export async function ordenCasheaDe(reservaId: number): Promise<{ orderId: strin
   } catch { return null; }
 }
 
-async function avisarAdmin(titulo: string, cuerpo: string, etiqueta: string) {
+export async function avisarAdmin(titulo: string, cuerpo: string, etiqueta: string) {
   try {
     const { insertAdminNotification } = await import("./db");
     await insertAdminNotification({ type: "new_order", title: titulo.replace(/^\S+\s/, ""), body: cuerpo });
