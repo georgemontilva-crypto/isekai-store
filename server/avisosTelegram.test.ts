@@ -4,7 +4,7 @@ import { PANEL_STANDS, configAvisos, llamarTelegram, segundosDeEspera, textoAvis
 
 vi.mock("./_core/notification", async original => ({ ...(await original<object>()), sendEmail: vi.fn(async () => true) }));
 const binance = vi.hoisted(() => ({ ok: false }));
-vi.mock("./binancePay", () => ({ MENSAJE_BINANCE: {}, verificarPagoBinance: vi.fn(async () => (binance.ok ? { ok: true } : { ok: false, motivo: "no_encontrado" })) }));
+vi.mock("./binancePay", async original => ({ ...(await original<object>()), MENSAJE_BINANCE: {}, verificarPagoBinance: vi.fn(async () => (binance.ok ? { ok: true } : { ok: false, motivo: "no_encontrado" })) }));
 
 // Valores inventados: ningún mensaje sale de aquí, Telegram está simulado
 const TOKEN = "123456789:PRUEBA_inventada_abcdefghijklmnopqrs", CHAT = "700000001";
@@ -55,7 +55,7 @@ describe("mensaje", () => {
   const a: AvisoGuardado = { id: 7, tipo: "reportado", stand: "M-01", monto: 149.5, saldo: 1299, moneda: "USD", conComprobante: true, ocurrioEn: new Date("2026-12-28T03:05:00Z") };
   it("un reporte nunca dice que el pago se recibió o se confirmó", () => {
     const t = textoAviso(a);
-    expect(t).toContain("Comprobante por validar");
+    expect(t).toContain("Reportaron un pago con comprobante");
     expect(t).toContain("149,50 USD"); expect(t).toContain("1.299,00 USD");
     expect(t).toContain("27/12/2026"); expect(t).toContain("23:05");
     expect(t).toContain(PANEL_STANDS);
@@ -67,7 +67,7 @@ describe("mensaje", () => {
     expect(textoAviso({ ...a, repetido: true })).toContain("Aviso n.º 7 (reenvío: puede que ya te haya llegado)");
   });
   it("distingue abono, liquidación y rechazo", () => {
-    expect(textoAviso({ ...a, tipo: "abono" })).toMatch(/Abono validado[\s\S]*Saldo restante: 1\.299,00 USD/);
+    expect(textoAviso({ ...a, tipo: "abono" })).toMatch(/Abono validado[\s\S]*Saldo en ese momento: 1\.299,00 USD/);
     expect(textoAviso({ ...a, tipo: "liquidado", saldo: 0 })).toMatch(/Stand liquidado[\s\S]*0,00 USD[\s\S]*pagado por completo/);
     expect(textoAviso({ ...a, tipo: "rechazado" })).toContain("Pago rechazado");
   });
@@ -91,6 +91,7 @@ describe("llamadas a Telegram", () => {
 
 const URL_PRUEBAS = process.env.TEST_DATABASE_URL;
 describe.skipIf(!URL_PRUEBAS)("avisos de pagos (base de datos)", () => {
+  let esquema: typeof import("./esquemaStands"), estado: typeof import("./esquemaEstado");
   let enlace: typeof import("./telegramEnlace"), george = 0, otroAdmin = 0;
   let stands: typeof import("./stands"), saldo: typeof import("./standSaldo"), av: typeof import("./avisosTelegram"), tr: typeof import("./transaccion"), db: any;
   let mesa = 0, otra = 0;
@@ -103,7 +104,7 @@ describe.skipIf(!URL_PRUEBAS)("avisos de pagos (base de datos)", () => {
   const pagoDe = async (id: number) => Number((await una(sql`SELECT id FROM festStandPagos WHERE reservaId = ${id} ORDER BY id DESC LIMIT 1`)).id);
   const quieto = async () => { for (let i = 0; i < 5; i++) { await new Promise(r => setTimeout(r, 10)); await av.despacharAvisos(0); } };
   /** Pasa el tiempo: se cumplen la pausa común y la espera de Binance */
-  const yaMismo = async () => { await db.execute(sql`UPDATE festAvisosTurno SET pausaHasta = NULL`); await db.execute(sql`UPDATE festAvisosTelegram SET proximoEn = NOW() - INTERVAL 1 SECOND WHERE estado = 'pendiente'`); };
+  const yaMismo = async () => { await db.execute(sql`UPDATE festAvisosTurno SET pausaHasta = NULL`); await tr.escribir(sql`UPDATE festAvisosTelegram SET proximoEn = NOW() - INTERVAL 1 SECOND WHERE estado = 'pendiente'`); };
   const pausa = async () => Number((await una(sql`SELECT GREATEST(0, TIMESTAMPDIFF(SECOND, NOW(3), pausaHasta)) AS s FROM festAvisosTurno`)).s ?? 0);
   const emparejar = (admin = george, token = TOKEN, chat = CHAT) => db.execute(sql`INSERT INTO festAvisosEnlaces (adminId, codigoHuella, tokenHuella, venceEn, chatId, nombre, verificadoEn) VALUES (${admin}, SHA2(UUID(), 256), ${av.huellaToken(token)}, NOW(), ${chat}, 'George', NOW())`);
   const usuario = async (openId: string, role: string) => { await db.execute(sql`INSERT INTO users (openId, name, role) VALUES (${openId}, ${openId}, ${role}) ON DUPLICATE KEY UPDATE role = ${role}`); return Number((await una(sql`SELECT id FROM users WHERE openId = ${openId}`)).id); };
@@ -113,15 +114,13 @@ describe.skipIf(!URL_PRUEBAS)("avisos de pagos (base de datos)", () => {
     process.env.DATABASE_URL = URL_PRUEBAS;
     db = await (await import("./db")).getDb();
     [stands, saldo, av, tr] = await Promise.all([import("./stands"), import("./standSaldo"), import("./avisosTelegram"), import("./transaccion")]);
-    await stands.asegurarTablasStands();
-    await (await import("./facturaStand")).asegurarColumnasFactura();
-    await av.asegurarTablaAvisos();
+    esquema = await import("./esquemaStands"); estado = await import("./esquemaEstado"); await esquema.prepararEsquema();
     enlace = await import("./telegramEnlace");
     av.ritmo.ms = 0;                              // sin el segundo entre mensajes
   });
   beforeEach(async () => {
     await quieto();
-    for (const t of ["festAvisosTelegram", "festAvisosEnlaces", "festStandPagos", "festStandReservas", "festStandCashea"]) await db.execute(sql.raw(`DELETE FROM ${t}`));
+    for (const t of ["festAvisosTelegram", "festAvisosEnlaces", "pagosBinanceUsados", "festStandPagos", "festStandReservas", "festStandCashea"]) await db.execute(sql.raw(`DELETE FROM ${t}`));
     await db.execute(sql`UPDATE festStands SET estado = 'libre', reservaId = NULL`);
     mesa = Number((await una(sql`SELECT id FROM festStands WHERE numero = 'M-01'`)).id);
     otra = Number((await una(sql`SELECT id FROM festStands WHERE numero = 'M-02'`)).id);
@@ -134,21 +133,21 @@ describe.skipIf(!URL_PRUEBAS)("avisos de pagos (base de datos)", () => {
   it("reporte, abono y liquidación avisan cada uno con lo que quedó guardado", async () => {
     const s = await solicitar(); await quieto();
     expect(enviados()).toHaveLength(1);
-    expect(enviados()[0].cuerpo.text).toMatch(/Comprobante por validar\nStand: M-01\nMonto reportado: 149,50 USD\nSaldo actual, sin contar este reporte: 299,00 USD/);
+    expect(enviados()[0].cuerpo.text).toMatch(/Reportaron un pago con comprobante\nStand: M-01\nMonto reportado: 149,50 USD\nSaldo en ese momento, sin contar este reporte: 299,00 USD/);
     await stands.aprobarPago(await pagoDe(s.reservaId)); await quieto();
-    expect(enviados()[1].cuerpo.text).toMatch(/Abono validado\nStand: M-01\nMonto validado: 149,50 USD\nSaldo restante: 149,50 USD/);
+    expect(enviados()[1].cuerpo.text).toMatch(/Abono validado\nStand: M-01\nMonto validado: 149,50 USD\nSaldo en ese momento: 149,50 USD/);
     await saldo.reportarPagoSaldo(saldo.claveDeReserva(s.reservaId), { monto: 149.5, metodo: "pago_movil", referencia: REF });
     await quieto();
-    expect(enviados()[2].cuerpo.text).toContain("sin comprobante, por validar");
+    expect(enviados()[2].cuerpo.text).toContain("Reportaron un pago sin comprobante");
     await stands.aprobarPago(await pagoDe(s.reservaId)); await quieto();
-    expect(enviados()[3].cuerpo.text).toMatch(/Stand liquidado[\s\S]*Saldo restante: 0,00 USD/);
+    expect(enviados()[3].cuerpo.text).toMatch(/Stand liquidado[\s\S]*Saldo en ese momento: 0,00 USD/);
     expect(enviados()).toHaveLength(4);
     expect((await avisos()).map(a => [a.tipo, a.estado])).toEqual([["reportado", "enviado"], ["abono", "enviado"], ["reportado", "enviado"], ["liquidado", "enviado"]]);
   });
 
   it("si el administrador corrige el monto, el aviso lleva el validado", async () => {
     const s = await solicitar(); await stands.aprobarPago(await pagoDe(s.reservaId), 100); await quieto();
-    expect(enviados().at(-1)!.cuerpo.text).toMatch(/Monto validado: 100,00 USD\nSaldo restante: 199,00 USD/);
+    expect(enviados().at(-1)!.cuerpo.text).toMatch(/Monto validado: 100,00 USD\nSaldo en ese momento: 199,00 USD/);
   });
 
   it("un pago que registra el administrador avisa validado, nunca «por validar»", async () => {
@@ -235,7 +234,7 @@ describe.skipIf(!URL_PRUEBAS)("avisos de pagos (base de datos)", () => {
   });
 
   const juntar = async (...mesas: number[]) => { process.env.TELEGRAM_BOT_TOKEN = ""; const r = []; for (const m of mesas) r.push(await solicitar(m)); await quieto(); encender(); return r; };
-  const gemelo = async () => { vi.resetModules(); return import("./avisosTelegram"); };  // otro servidor: otra memoria y otra conexión
+  const gemelo = async () => { vi.resetModules(); const m = await import("./avisosTelegram"); (await import("./esquemaEstado")).ponerEsquema({ estado: "listo", paso: null, codigo: null }); return m; };  // otro servidor: otra memoria y otra conexión
 
   it("429: la pausa es de todos los avisos y de todos los servidores, y no gasta intentos", async () => {
     await juntar(mesa, otra);
@@ -311,7 +310,7 @@ describe.skipIf(!URL_PRUEBAS)("avisos de pagos (base de datos)", () => {
     const s = await solicitar(); await quieto();
     responder = () => bien(); await stands.aprobarPago(await pagoDe(s.reservaId));
     await yaMismo(); await quieto();
-    expect(enviados().map(l => l.cuerpo.text.split("\n")[0])).toEqual(["🧾 Comprobante por validar", "✅ Abono validado"]);
+    expect(enviados().map(l => l.cuerpo.text.split("\n")[0])).toEqual(["🧾 Reportaron un pago con comprobante", "✅ Abono validado"]);
     expect((await avisos()).map(a => a.estado)).toEqual(["omitido", "enviado"]);
   });
 
@@ -328,10 +327,10 @@ describe.skipIf(!URL_PRUEBAS)("avisos de pagos (base de datos)", () => {
     binance.ok = true;
     await solicitar(mesa, { metodo: "crypto" }); await quieto();
     expect(enviados().map(l => l.cuerpo.text.split("\n")[0])).toEqual(["✅ Abono validado"]);
-    binance.ok = false; await solicitar(otra, { metodo: "crypto" }); await quieto();
+    binance.ok = false; await solicitar(otra, { metodo: "crypto", referencia: "REF112233" }); await quieto();
     expect(enviados()).toHaveLength(1);
     await yaMismo(); await quieto();
-    expect(enviados()[1].cuerpo.text).toContain("Comprobante por validar");
+    expect(enviados()[1].cuerpo.text).toContain("Reportaron un pago con comprobante");
   });
 
   it("apagado no anota ni envía, y al encenderlo no salen los de antes", async () => {
@@ -359,7 +358,7 @@ describe.skipIf(!URL_PRUEBAS)("avisos de pagos (base de datos)", () => {
       expect(enviados()).toHaveLength(1);
     });
     it("si Telegram dice que el token es de otro bot, no se le manda nada", async () => {
-      vi.resetModules(); const b = await import("./avisosTelegram");     // sin identidad recordada
+      const b = await gemelo();                    // sin identidad recordada
       quienSoy = true;
       for (const yo of [{ ...YO, username: "otrobot" }, { ...YO, id: 5 }, { ...YO, is_bot: false }, null]) {
         responder = () => bien(yo);
@@ -436,6 +435,44 @@ describe.skipIf(!URL_PRUEBAS)("avisos de pagos (base de datos)", () => {
       await enlace.iniciarEnlace(george); process.env.TELEGRAM_BOT_TOKEN = TOKEN.replace("abc", "xyz");
       await expect(enlace.comprobarEnlace(george)).rejects.toThrow("enlace nuevo");
     });
+    it("dos servidores leen a la vez: Telegram nunca recibe dos lecturas juntas y nadie pierde su código", async () => {
+      const a = codigoDe(await enlace.iniciarEnlace(george)), b = codigoDe(await enlace.iniciarEnlace(otroAdmin));
+      mensaje(`/start ${a}`); mensaje(`/start ${b}`, de(800000001));
+      let dentro = 0, choques = 0; const falso = globalThis.fetch;
+      // Como Telegram: dos getUpdates a la vez dan 409
+      vi.stubGlobal("fetch", async (u: any, i: any) => {
+        if (!String(u).endsWith("getUpdates")) return falso(u, i);
+        if (dentro) { choques++; return new Response(JSON.stringify({ ok: false, error_code: 409 }), { status: 409 }); }
+        dentro++; await new Promise(r => setTimeout(r, 40)); try { return await falso(u, i); } finally { dentro--; }
+      });
+      vi.resetModules(); const otro = await import("./telegramEnlace");
+      const r = await Promise.all([enlace.comprobarEnlace(george), otro.comprobarEnlace(otroAdmin), enlace.comprobarEnlace(george), otro.comprobarEnlace(otroAdmin)]);
+      expect(choques).toBe(0);
+      expect(r.map((x: any) => x.chatId)).toEqual([CHAT, "800000001", CHAT, "800000001"]);
+    });
+    it("si otro programa ajeno está leyendo el bot (409), se avisa y el código sigue sirviendo", async () => {
+      const c = codigoDe(await enlace.iniciarEnlace(george)); mensaje(`/start ${c}`);
+      const normal = responder; responder = l => (l.metodo === "getUpdates" ? mal(409) : normal(l));
+      await expect(enlace.comprobarEnlace(george)).rejects.toThrow("otro programa");
+      responder = normal;
+      expect(await enlace.comprobarEnlace(george)).toMatchObject({ encontrado: true, chatId: CHAT });
+    });
+    it("un error de la base no le muestra a nadie la consulta, el código ni el chat, ni quedan en el registro", async () => {
+      const { appRouter } = await import("./routers"); const express = (await import("express")).default; const { createExpressMiddleware } = await import("@trpc/server/adapters/express");
+      (await import("./esquemaEstado")).ponerEsquema({ estado: "listo", paso: null, codigo: null });
+      const { esDeBase, resumenDe } = await import("./errores");
+      const c = codigoDe(await enlace.iniciarEnlace(george)); mensaje(`/start ${c}`);
+      const app = express(); app.use(express.json());
+      app.use("/t", createExpressMiddleware({ router: appRouter, createContext: ({ req, res }: any) => ({ req, res, user: { id: george, role: "admin" } }) as any, onError: ({ error, path }) => console.error(path, esDeBase(error) || esDeBase(error.cause) ? resumenDe(error.cause ?? error) : error) }));
+      const s = app.listen(0); const real = (await vi.importActual<any>("http"));
+      const pedir = (ruta: string, metodo = "POST") => new Promise<string>((ok, no) => { const q = real.request({ port: (s.address() as any).port, path: `/t/${ruta}`, method: metodo, headers: { "content-type": "application/json" } }, (r: any) => { let t = ""; r.on("data", (d: any) => (t += d)); r.on("end", () => ok(t)); }); q.on("error", no); q.end(metodo === "POST" ? "{}" : undefined); });
+      await db.execute(sql`ALTER TABLE festAvisosEnlaces RENAME COLUMN chatId TO chatIdX`);
+      let salida = "";
+      try { for (const r of ["avisosPagos.comprobar", "avisosPagos.enlazar", "avisosPagos.probar"]) salida += await pedir(r); salida += await pedir("avisosPagos.estado", "GET"); }
+      finally { await db.execute(sql`ALTER TABLE festAvisosEnlaces RENAME COLUMN chatIdX TO chatId`); s.close(); }
+      expect(salida).toContain("No se pudo completar");
+      for (const t of [salida, registro.join("\n")]) for (const x of [/Failed query/, /params:/, /SELECT|UPDATE|INSERT/, /chatId/, new RegExp(CHAT), new RegExp(c), new RegExp(TOKEN)]) expect(t).not.toMatch(x);
+    });
     it("rechaza el token de otro bot; en la base no quedan ni el token ni el código, y los errores no los dicen", async () => {
       const c = codigoDe(await enlace.iniciarEnlace(george));
       const guardado = JSON.stringify(await todas(sql`SELECT * FROM festAvisosEnlaces`));
@@ -449,13 +486,41 @@ describe.skipIf(!URL_PRUEBAS)("avisos de pagos (base de datos)", () => {
     });
   });
 
-  it("si faltara la tabla de avisos, el pago se aprueba igual", async () => {
-    await db.execute(sql`RENAME TABLE festAvisosTelegram TO festAvisosTelegram_x`);
-    try {
-      const s = await solicitar(); await stands.aprobarPago(await pagoDe(s.reservaId));
-      expect((await una(sql`SELECT estado FROM festStandReservas WHERE id = ${s.reservaId}`)).estado).toBe("apartado");
-    } finally { await db.execute(sql`RENAME TABLE festAvisosTelegram_x TO festAvisosTelegram`); }
-    expect(registro.join("\n")).toContain("no se pudo anotar");
+  it("un interbloqueo al anotar que ya se envió no hace que se repita", async () => {
+    await juntar(mesa);
+    // Otra conexión toma el turno y la fila en el orden contrario justo después del envío
+    const falso = globalThis.fetch; let otra1: Promise<any> | null = null;
+    vi.stubGlobal("fetch", async (u: any, i: any) => {
+      const r = await falso(u, i);
+      if (String(u).endsWith("sendMessage") && !otra1) {
+        let lista!: () => void; const tomada = new Promise<void>(x => { lista = x; });
+        otra1 = db.transaction(async (tx: any) => { await tx.execute(sql`SELECT * FROM festAvisosTelegram WHERE id > 0 FOR UPDATE`); lista(); await new Promise(x => setTimeout(x, 150)); await tx.execute(sql`INSERT INTO festAvisosTelegram (evento, tipo, stand, monto, saldo, estado) VALUES ('otro', 'prueba', '-', 0, 0, 'omitido')`); }).catch(() => {});
+        await tomada;
+      }
+      return r;
+    });
+    await av.despacharAvisos(0); await otra1;
+    vi.stubGlobal("fetch", falso); await yaMismo(); await quieto();
+    expect(enviados()).toHaveLength(1);
+    expect((await avisos()).find(a => a.tipo === "reportado")!.estado).toBe("enviado");
+  });
+
+  it("si la tabla de avisos desaparece, no se pierde ninguno en silencio: el pago no se guarda, se cierra, se repara y entonces entra con su aviso", async () => {
+    let cerrado = 0; estado.alCerrarse(() => { cerrado++; });
+    await db.execute(sql`DROP TABLE festAvisosTelegram`);
+    await expect(solicitar()).rejects.toThrow("no quedó nada a medias");
+    expect(Number((await una(sql`SELECT COUNT(*) AS n FROM festStandReservas`)).n)).toBe(0);
+    expect([cerrado, estado.esquemaListo()]).toEqual([1, false]);
+    await esquema.prepararEsquema();
+    await solicitar(); await quieto();
+    expect(enviados()).toHaveLength(1);
+  });
+
+  it("con los avisos apagados, los pagos no dependen de su tabla", async () => {
+    process.env.PAYMENTS_ALERTS_ENABLED = "false";
+    await db.execute(sql`DROP TABLE festAvisosTelegram`);
+    try { const s = await solicitar(); await stands.aprobarPago(await pagoDe(s.reservaId)); expect((await una(sql`SELECT estado FROM festStandReservas`)).estado).toBe("apartado"); }
+    finally { await esquema.prepararEsquema(); }
   });
 
   it("todo va al chat fijo, y no se filtran el token ni datos de la tienda", async () => {

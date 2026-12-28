@@ -4,7 +4,7 @@ El servidor manda a **un solo chat privado** un aviso cuando un pago de stand ca
 
 | Suceso | Aviso |
 |---|---|
-| La tienda reporta un pago | 🧾 Comprobante por validar (o «reportado sin comprobante»). Nunca dice que se recibió |
+| La tienda reporta un pago | 🧾 Reportaron un pago con comprobante (o sin él), por validar. Nunca dice que se recibió |
 | Se valida y queda saldo | ✅ Abono validado |
 | Se valida y completa el precio | 🎉 Stand liquidado |
 | Se rechaza, o se anula la reserva con un pago en revisión | ❌ Pago rechazado |
@@ -22,7 +22,7 @@ Lleva el código del stand, monto y moneda, saldo, fecha, estado y el enlace al 
 - **Un servidor a la vez.** El turno para enviar está en la base (`festAvisosTurno`) y vence en 60 s si quien lo tenía se cae.
 - **Una pausa para todos.** Si Telegram pide esperar o falla, no sale ningún aviso, de ningún servidor, hasta que se cumpla. Por eso salen en orden.
 - **Reintentos.** Hasta 8, de 30 s a 1 h entre ellos. El límite de Telegram (429) y un token o chat mal puesto no gastan intentos. Un aviso de más de 48 h ya no se envía.
-- **«Por validar» no sale después de decidido.** Aprobar o rechazar lo quita de la cola en la misma transacción. Si ya iba en camino, llega antes que el de la decisión.
+- **«Por validar» no sale después de decidido.** Aprobar o rechazar lo quita de la cola en la misma transacción. Si ya iba en camino, llega antes que el de la decisión: por eso cada mensaje cuenta cómo estaba todo a esa hora, no cómo está ahora.
 - Con el interruptor apagado no se anota nada, así que al encenderlo no llegan avisos atrasados.
 - **Al menos una vez, no exactamente una.** Telegram no ofrece una clave para evitar repetidos. Si no sabemos si uno llegó, se reenvía con el mismo «Aviso n.º» y lo dice.
 - El registro guarda número de aviso, tipo, intento y un código. Nunca el token, el chat ni la dirección de la llamada.
@@ -73,9 +73,35 @@ Todo lo que mueve dinero de un stand bloquea primero la fila de su reserva, y de
 - Cada cobro del panel lleva una clave: enviarlo dos veces no cobra dos veces.
 - Confirmar una orden de Cashea pasa por `confirmando` → `aceptada` → `confirmada` (`server/standCasheaTabla.ts`). Si se corta sin respuesta, el panel pide mirar el portal de Cashea; no se repite a ciegas.
 
-Al arrancar se crean tres tablas de avisos y la de órdenes de Cashea, si falta, y se agregan dos columnas que pueden ir vacías: `festStandPagos.clave` y `festStandCashea.pagoId`. No se modifica ninguna fila. La versión anterior del código funciona sobre la base ya migrada.
+### Una transacción de Binance paga una sola cosa
 
-Antes de volver a una versión anterior, revisa que no haya órdenes de Cashea en `confirmando` o `aceptada`: esa versión no las sabe terminar.
+La transacción se anota en `pagosBinanceUsados` al aprobar, en la misma transacción de la base que guarda el pago. Vale para la aprobación automática y para la manual, en stands, boletos y misiones extra.
+
+- Si la aprobación se deshace, la transacción queda libre para ese mismo pago.
+- El número se compara sin espacios, guiones ni mayúsculas, y también contra los pagos aprobados antes de este cambio.
+- Si dos tiendas reportan la misma, el panel lo dice. Sola solo se aprueba la primera que llegó.
+- Un número mal escrito lo corrige un administrador con acceso completo, con motivo. Lo que reportó la tienda no se borra y el cambio queda en `festBinanceConciliaciones`.
+
+## Arranque y base de datos
+
+`server/esquemaStands.ts` prepara las tablas y comprueba tablas, columnas, claves únicas y motor **antes** de aceptar visitas.
+
+- Un solo servidor migra a la vez. Los pasos se pueden repetir y completan lo que otro dejó a medias.
+- Si la base no queda lista, los pagos de stands y sus avisos responden 503 y no arranca ningún envío. La portada, la tienda y la lista de mesas siguen abiertas.
+- Se reintenta solo, de 5 s a 5 min. Al segundo fallo llega un correo a `OWNER_EMAIL`, y otro cuando vuelve. Llevan el paso y un código, nunca datos ni consultas.
+- `GET /api/salud/stands` responde 200 o 503, para un vigilante externo.
+- Con los avisos encendidos, si un aviso no se puede anotar en la base, el pago tampoco se guarda: se intenta de nuevo. Que falle Telegram no afecta a los pagos.
+
+Solo agrega: cuatro tablas de avisos y conciliación, las que falten de stands, y tres columnas que pueden ir vacías (`festStandPagos.clave`, `festStandPagos.referenciaRevisada` y `festStandCashea.pagoId`). No modifica ninguna fila de pagos, reservas ni mesas.
+
+## Volver atrás
+
+1. Pon `PAYMENTS_ALERTS_ENABLED=false` y aplica. Los pagos siguen y dejan de salir avisos.
+2. En el panel, termina o cancela las órdenes de Cashea en «Sin respuesta», «Falta anotar el pago» o «Cancelación a medias»: la versión anterior no las sabe terminar.
+3. En Railway, vuelve al despliegue anterior del servicio `isekai-store`.
+4. **No borres tablas ni columnas.** La versión anterior funciona con ellas y ahí queda la evidencia.
+
+La versión anterior vuelve a permitir los fallos corregidos (saldo, Cashea y transacciones de Binance repetidas): mientras esté puesta, aprueba los pagos de a uno y revisa cada número de transacción. Al volver a esta versión, los pagos aprobados mientras tanto también cuentan como usados.
 
 ## Pruebas
 

@@ -14,6 +14,7 @@ import { io } from "./_core/socket";
 import { ENV } from "./_core/env";
 import { storagePut, storageDelete } from "./storage";
 import { PAYMENT_METHOD_LABELS } from "@shared/payment";
+import { mensajeSeguro } from "./errores";
 import { antiSpamSchema, guardPublicForm, clientIp, limitarPorUsuario } from "./antiSpam";
 import { validarPedido, descontarStock, devolverStock } from "./orderValidation";
 import { consultarTasaBinance, actualizarTasaAutomatica } from "./binanceRate";
@@ -1494,16 +1495,16 @@ export const appRouter = router({
     enlazar: adminProcedure.mutation(async ({ ctx }) => {
       if (!limitarPorUsuario(`telegram-enlace:${ctx.user.id}`, 10, 60 * 60 * 1000)) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Demasiados intentos. Intenta más tarde." });
       try { return await (await import("./telegramEnlace")).iniciarEnlace(ctx.user.id); }
-      catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
+      catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: mensajeSeguro(e) }); }
     }),
     comprobar: adminProcedure.mutation(async ({ ctx }) => {
       try { return await (await import("./telegramEnlace")).comprobarEnlace(ctx.user.id); }
-      catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
+      catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: mensajeSeguro(e) }); }
     }),
     probar: adminProcedure.mutation(async ({ ctx }) => {
       if (!limitarPorUsuario(`telegram-prueba:${ctx.user.id}`, 5, 60 * 60 * 1000)) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Demasiadas pruebas. Intenta más tarde." });
       try { return await (await import("./avisosTelegram")).enviarPrueba(); }
-      catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
+      catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: mensajeSeguro(e) }); }
     }),
   }),
 
@@ -1597,6 +1598,14 @@ export const appRouter = router({
       }),
     rechazarPago: adminProcedure.input(z.object({ pagoId: z.number().int().positive() }))
       .mutation(async ({ input }) => (await import("./stands")).rechazarPago(input.pagoId)),
+    /** Corregir el número de transacción de un pago de Binance que no se puede aprobar. Queda anotado quién y por qué */
+    conciliarBinance: adminProcedure
+      .input(z.object({ pagoId: z.number().int().positive(), referencia: z.string().trim().min(8).max(120).optional(), motivo: z.string().trim().min(5).max(300) }))
+      .mutation(async ({ input: { pagoId, ...d }, ctx }) => {
+        if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN", message: "Solo el administrador puede corregir una transacción de Binance" });
+        try { return await (await import("./stands")).conciliarBinance(pagoId, d, ctx.user.id); }
+        catch (e: any) { throw new TRPCError({ code: "CONFLICT", message: e.message }); }
+      }),
     registrarPago: adminProcedure
       .input(z.object({ reservaId: z.number().int().positive(), monto: z.number().positive().max(100000), metodo: z.string().trim().min(2).max(30), referencia: z.string().trim().max(120).default(""), clave: z.string().uuid().optional() }))
       .mutation(async ({ input }) => {

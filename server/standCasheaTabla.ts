@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { getDb } from "./db";
+import type { Ejecutor } from "./conexion";
 import type { Tx } from "./transaccion";
 
 /**
@@ -14,30 +14,21 @@ import type { Tx } from "./transaccion";
  *   confirmada   el pago del stand quedó anotado (pagoId), en la misma transacción
  *   cancelando   se está cancelando en Cashea; se puede repetir
  */
-let tabla: Promise<void> | null = null;
-export function asegurarTablaCashea(): Promise<void> {
-  tabla ??= (async () => {
-    const db = await getDb();
-    if (!db) throw new Error("Base de datos no disponible");
-    await db.execute(sql`CREATE TABLE IF NOT EXISTS festStandCashea (
-      id int AUTO_INCREMENT PRIMARY KEY,
-      reservaId int NOT NULL,
-      cedula varchar(20) NOT NULL,
-      total decimal(10,2) NOT NULL,
-      inicial decimal(10,2) NOT NULL,
-      orderId varchar(40) NULL,
-      estado varchar(20) NOT NULL DEFAULT 'creada',
-      detalle varchar(300) NULL,
-      creadoEn timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      actualizadoEn timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-      INDEX idx_cashea_reserva (reservaId),
-      INDEX idx_cashea_estado (estado)
-    )`);
-    const [ya] = await db.execute(sql`SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'festStandCashea' AND COLUMN_NAME = 'pagoId'`) as unknown as [unknown[]];
-    if (!ya.length) await db.execute(sql`ALTER TABLE festStandCashea ADD COLUMN pagoId int NULL`)
-      .catch((e: any) => { if ((e?.errno ?? e?.cause?.errno) !== 1060) throw e; }); // la añadió otro servidor a la vez
-  })().catch(e => { tabla = null; throw e; });
-  return tabla;
+export async function crearTablaCashea(ex: Ejecutor) {
+  await ex.execute(sql`CREATE TABLE IF NOT EXISTS festStandCashea (
+    id int AUTO_INCREMENT PRIMARY KEY,
+    reservaId int NOT NULL,
+    cedula varchar(20) NOT NULL,
+    total decimal(10,2) NOT NULL,
+    inicial decimal(10,2) NOT NULL,
+    orderId varchar(40) NULL,
+    estado varchar(20) NOT NULL DEFAULT 'creada',
+    detalle varchar(300) NULL,
+    creadoEn timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    actualizadoEn timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_cashea_reserva (reservaId),
+    INDEX idx_cashea_estado (estado)
+  )`);
 }
 
 /**

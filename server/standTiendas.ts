@@ -4,6 +4,10 @@ import { nanoid } from "nanoid";
 import { getDb } from "./db";
 import { stores, users, levelActivities, eventTickets, events } from "../drizzle/schema";
 import { conCandado } from "./candado";
+import type { Ejecutor } from "./conexion";
+import { enTransaccion } from "./transaccion";
+import { reclamarReferencia } from "./binancePay";
+import { resumenDe } from "./errores";
 import { io } from "./_core/socket";
 import { boleteriaConectada } from "./boleteriaEnlace";
 
@@ -44,11 +48,8 @@ function avisar() {
   try { io?.to("stands").emit("stands:cambio"); io?.to("admin").emit("stands:cambio"); } catch { /* */ }
 }
 
-export async function asegurarTablasStandTiendas() {
-  const db = await getDb();
-  if (!db) return;
-  try {
-    await db.execute(sql`CREATE TABLE IF NOT EXISTS festMisionExtras (
+export async function asegurarTablasStandTiendas(db: Ejecutor) {
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS festMisionExtras (
       id int AUTO_INCREMENT PRIMARY KEY,
       storeId int NOT NULL,
       cantidad int NOT NULL,
@@ -61,8 +62,6 @@ export async function asegurarTablasStandTiendas() {
       revisadoEn timestamp NULL,
       INDEX idx_extra_tienda (storeId)
     )`);
-    await sincronizarTiendasDeStands();
-  } catch (e) { console.error("[StandTiendas] preparación:", e); }
 }
 
 /**
@@ -328,9 +327,9 @@ export async function comprarMisionesExtra(t: TiendaPlan, d: { cantidad: number;
       try {
         const idExtra = Number((ins as any)?.[0]?.insertId);
         const { verificarPagoBinance } = await import("./binancePay");
-        const v = await verificarPagoBinance({ transactionId: d.referencia, montoUsd: monto, uso: `mision-extra:${idExtra}` });
+        const v = await verificarPagoBinance({ transactionId: d.referencia, montoUsd: monto, usos: [`mision-extra:${idExtra}`] });
         if (v.ok) { await revisarExtra(idExtra, true); return { ok: true, monto, aprobado: true }; }
-      } catch (e: any) { console.warn("[StandTiendas] verificación Binance:", e?.message ?? e); }
+      } catch (e: any) { console.warn(`[StandTiendas] verificación Binance: ${resumenDe(e)}`); }
     }
     try {
       const { insertAdminNotification } = await import("./db");
@@ -357,8 +356,13 @@ export async function revisarExtra(id: number, aprobar: boolean) {
   const [c] = filas<any>(await db.execute(sql`SELECT * FROM festMisionExtras WHERE id = ${id} LIMIT 1`));
   if (!c) throw new Error("Compra no encontrada");
   if (c.estado !== "pendiente") return { ok: true, yaEstaba: true };
-  const [res] = await db.execute(sql`UPDATE festMisionExtras SET estado = ${aprobar ? "aprobado" : "rechazado"}, revisadoEn = NOW() WHERE id = ${id} AND estado = 'pendiente'`) as any;
-  if (!res?.affectedRows) return { ok: true, yaEstaba: true };
+  const cambiada = await enTransaccion(async tx => {
+    // Una transacción de Binance paga una sola cosa, la apruebe quien la apruebe
+    if (aprobar) await reclamarReferencia(tx, { metodo: c.metodo, referencia: c.referencia, monto: Number(c.monto), usos: [`mision-extra:${id}`] });
+    const [res] = await tx.execute(sql`UPDATE festMisionExtras SET estado = ${aprobar ? "aprobado" : "rechazado"}, revisadoEn = NOW() WHERE id = ${id} AND estado = 'pendiente'`) as any;
+    return Boolean(res?.affectedRows);
+  });
+  if (!cambiada) return { ok: true, yaEstaba: true };
   try {
     const [t] = await db.select().from(stores).where(eq(stores.id, Number(c.storeId))).limit(1);
     if (t?.email) {

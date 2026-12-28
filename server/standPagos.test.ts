@@ -42,8 +42,7 @@ describe.skipIf(!URL_PRUEBAS)("pagos de stands (base de datos)", () => {
     db = await (await import("./db")).getDb();
     [stands, cashea, saldo] = await Promise.all([import("./stands"), import("./standCashea"), import("./standSaldo")]);
     correo = (await import("./_core/notification")).sendEmail;
-    await stands.asegurarTablasStands();
-    await (await import("./facturaStand")).asegurarColumnasFactura();
+    await (await import("./esquemaStands")).prepararEsquema();
   });
   beforeEach(async () => {
     for (const t of ["festStandPagos", "festStandReservas"]) await db.execute(sql.raw(`DELETE FROM ${t}`));

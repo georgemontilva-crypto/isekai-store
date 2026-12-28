@@ -2,7 +2,10 @@ import { sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { io } from "./_core/socket";
 import { enTransaccion, type Tx } from "./transaccion";
-import { AVISO_CERRANDOSE, asegurarTablaCashea, ordenCerrandose } from "./standCasheaTabla";
+import type { Ejecutor } from "./conexion";
+import { claveBinance, conflictoDeReferencia, reclamarReferencia, usosDeStand } from "./binancePay";
+import { resumenDe } from "./errores";
+import { AVISO_CERRANDOSE, ordenCerrandose } from "./standCasheaTabla";
 import { ESPERA_VERIFICACION_S, anotarAviso, pedirDespacho } from "./avisosTelegram";
 import { DIAS_SALDO, finDelPlazo, fechaLimite } from "../shared/stands";
 
@@ -153,88 +156,78 @@ const filas = <T>(r: unknown): T[] => ((r as [T[]])?.[0] ?? []) as T[];
 /** Los TIMESTAMP crudos llegan como texto sin zona horaria: se piden en segundos y se mandan en ISO */
 const iso = (segundos: unknown): string | null => (segundos == null ? null : new Date(Number(segundos) * 1000).toISOString());
 
-export async function asegurarTablasStands() {
-  const db = await getDb();
-  if (!db) return;
-  try {
-    await db.execute(sql`CREATE TABLE IF NOT EXISTS festStands (
-      id int AUTO_INCREMENT PRIMARY KEY,
-      numero varchar(10) NOT NULL,
-      tipo varchar(20) NOT NULL,
-      x decimal(6,3) NULL,
-      y decimal(6,3) NULL,
-      estado varchar(20) NOT NULL DEFAULT 'libre',
-      reservaId int NULL,
-      actualizadoEn timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-      UNIQUE KEY uniq_stand_numero (numero)
-    )`);
-    await db.execute(sql`CREATE TABLE IF NOT EXISTS festStandReservas (
-      id int AUTO_INCREMENT PRIMARY KEY,
-      standId int NOT NULL,
-      tipo varchar(20) NOT NULL,
-      precio decimal(10,2) NOT NULL,
-      negocio varchar(150) NOT NULL,
-      contacto varchar(150) NOT NULL,
-      email varchar(320) NOT NULL,
-      whatsapp varchar(40) NOT NULL,
-      rif varchar(40) NULL,
-      modalidad varchar(20) NOT NULL,
-      estado varchar(20) NOT NULL DEFAULT 'pendiente',
-      pagado decimal(10,2) NOT NULL DEFAULT 0,
-      notas text NULL,
-      creadoEn timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      confirmadaEn timestamp NULL,
-      INDEX idx_reserva_stand (standId),
-      INDEX idx_reserva_estado (estado)
-    )`);
-    await db.execute(sql`CREATE TABLE IF NOT EXISTS festStandPagos (
-      id int AUTO_INCREMENT PRIMARY KEY,
-      reservaId int NOT NULL,
-      monto decimal(10,2) NOT NULL,
-      metodo varchar(30) NOT NULL,
-      referencia varchar(120) NULL,
-      comprobanteUrl varchar(600) NULL,
-      estado varchar(20) NOT NULL DEFAULT 'pendiente',
-      creadoEn timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      revisadoEn timestamp NULL,
-      INDEX idx_pago_reserva (reservaId)
-    )`);
-    // Plazo para pagar el resto y solicitudes de Cashea por WhatsApp
-    const columnas = new Set(filas<{ c: string }>(await db.execute(sql`SELECT COLUMN_NAME AS c FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'festStandReservas'`)).map(x => x.c));
-    for (const [c, tipo] of [["plazoDias", "int NULL"], ["venceEn", "timestamp NULL"], ["casheaPedidaEn", "timestamp NULL"]] as const) {
-      if (!columnas.has(c)) await db.execute(sql.raw(`ALTER TABLE festStandReservas ADD COLUMN \`${c}\` ${tipo}`));
-    }
-    // Identificador que manda el panel con cada cobro: repetir el envío no lo cobra dos veces
-    const [conClave] = await db.execute(sql`SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'festStandPagos' AND COLUMN_NAME = 'clave'`) as unknown as [unknown[]];
-    if (!conClave.length) await db.execute(sql`ALTER TABLE festStandPagos ADD COLUMN clave varchar(64) NULL, ADD UNIQUE KEY uniq_pago_clave (clave)`);
-    await asegurarTablaCashea();
-    // Las mesas se crean la primera vez con su numeración
-    const [[{ n }]] = await db.execute(sql`SELECT COUNT(*) AS n FROM festStands`) as unknown as [[{ n: number }]];
-    if (Number(n) === 0) {
-      for (const [tipo, t] of Object.entries(TIPOS_STAND) as [TipoStand, (typeof TIPOS_STAND)[TipoStand]][]) {
-        for (let i = 1; i <= t.cantidad; i++) {
-          const numero = `${t.prefijo}-${String(i).padStart(2, "0")}`;
-          await db.execute(sql`INSERT IGNORE INTO festStands (numero, tipo) VALUES (${numero}, ${tipo})`);
-        }
+export async function asegurarTablasStands(db: Ejecutor) {
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS festStands (
+    id int AUTO_INCREMENT PRIMARY KEY,
+    numero varchar(10) NOT NULL,
+    tipo varchar(20) NOT NULL,
+    x decimal(6,3) NULL,
+    y decimal(6,3) NULL,
+    estado varchar(20) NOT NULL DEFAULT 'libre',
+    reservaId int NULL,
+    actualizadoEn timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_stand_numero (numero)
+  )`);
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS festStandReservas (
+    id int AUTO_INCREMENT PRIMARY KEY,
+    standId int NOT NULL,
+    tipo varchar(20) NOT NULL,
+    precio decimal(10,2) NOT NULL,
+    negocio varchar(150) NOT NULL,
+    contacto varchar(150) NOT NULL,
+    email varchar(320) NOT NULL,
+    whatsapp varchar(40) NOT NULL,
+    rif varchar(40) NULL,
+    modalidad varchar(20) NOT NULL,
+    estado varchar(20) NOT NULL DEFAULT 'pendiente',
+    pagado decimal(10,2) NOT NULL DEFAULT 0,
+    notas text NULL,
+    creadoEn timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    confirmadaEn timestamp NULL,
+    INDEX idx_reserva_stand (standId),
+    INDEX idx_reserva_estado (estado)
+  )`);
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS festStandPagos (
+    id int AUTO_INCREMENT PRIMARY KEY,
+    reservaId int NOT NULL,
+    monto decimal(10,2) NOT NULL,
+    metodo varchar(30) NOT NULL,
+    referencia varchar(120) NULL,
+    comprobanteUrl varchar(600) NULL,
+    estado varchar(20) NOT NULL DEFAULT 'pendiente',
+    creadoEn timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    revisadoEn timestamp NULL,
+    INDEX idx_pago_reserva (reservaId)
+  )`);
+  // Plazo para pagar el resto y solicitudes de Cashea por WhatsApp
+  const columnas = new Set(filas<{ c: string }>(await db.execute(sql`SELECT COLUMN_NAME AS c FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'festStandReservas'`)).map(x => x.c));
+  for (const [c, tipo] of [["plazoDias", "int NULL"], ["venceEn", "timestamp NULL"], ["casheaPedidaEn", "timestamp NULL"]] as const) {
+    if (!columnas.has(c)) await db.execute(sql.raw(`ALTER TABLE festStandReservas ADD COLUMN \`${c}\` ${tipo}`));
+  }
+  // Las mesas se crean la primera vez con su numeración
+  const [[{ n }]] = await db.execute(sql`SELECT COUNT(*) AS n FROM festStands`) as unknown as [[{ n: number }]];
+  if (Number(n) === 0) {
+    for (const [tipo, t] of Object.entries(TIPOS_STAND) as [TipoStand, (typeof TIPOS_STAND)[TipoStand]][]) {
+      for (let i = 1; i <= t.cantidad; i++) {
+        const numero = `${t.prefijo}-${String(i).padStart(2, "0")}`;
+        await db.execute(sql`INSERT IGNORE INTO festStands (numero, tipo) VALUES (${numero}, ${tipo})`);
       }
-      console.log("[Stands] Mesas creadas: 60 Mercader, 12 Gremio, 8 Gran Gremio");
     }
-    // Cada mesa en su lugar del plano. Cuando cambia la versión del plano se
-    // reubican todas una vez; después solo las que no tienen punto, así se
-    // respetan los cambios que haga el admin.
-    await db.execute(sql`CREATE TABLE IF NOT EXISTS festStandsMeta (clave varchar(40) PRIMARY KEY, valor varchar(100) NOT NULL)`);
-    const [[meta]] = await db.execute(sql`SELECT valor FROM festStandsMeta WHERE clave = 'plano'`) as unknown as [[{ valor: string } | undefined]];
-    const forzar = meta?.valor !== VERSION_PLANO;
-    for (const [numero, , x, y] of PLANO_STANDS) {
-      if (forzar) await db.execute(sql`UPDATE festStands SET x = ${x}, y = ${y} WHERE numero = ${numero}`);
-      else await db.execute(sql`UPDATE festStands SET x = ${x}, y = ${y} WHERE numero = ${numero} AND x IS NULL`);
-    }
-    if (forzar) {
-      await db.execute(sql`INSERT INTO festStandsMeta (clave, valor) VALUES ('plano', ${VERSION_PLANO}) ON DUPLICATE KEY UPDATE valor = ${VERSION_PLANO}`);
-      console.log(`[Stands] Plano ${VERSION_PLANO}: mesas reubicadas`);
-    }
-  } catch (e) {
-    console.error("[Stands] No se pudieron preparar las tablas:", e);
+    console.log("[Stands] Mesas creadas: 60 Mercader, 12 Gremio, 8 Gran Gremio");
+  }
+  // Cada mesa en su lugar del plano. Cuando cambia la versión del plano se
+  // reubican todas una vez; después solo las que no tienen punto, así se
+  // respetan los cambios que haga el admin.
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS festStandsMeta (clave varchar(40) PRIMARY KEY, valor varchar(100) NOT NULL)`);
+  const [[meta]] = await db.execute(sql`SELECT valor FROM festStandsMeta WHERE clave = 'plano'`) as unknown as [[{ valor: string } | undefined]];
+  const forzar = meta?.valor !== VERSION_PLANO;
+  for (const [numero, , x, y] of PLANO_STANDS) {
+    if (forzar) await db.execute(sql`UPDATE festStands SET x = ${x}, y = ${y} WHERE numero = ${numero}`);
+    else await db.execute(sql`UPDATE festStands SET x = ${x}, y = ${y} WHERE numero = ${numero} AND x IS NULL`);
+  }
+  if (forzar) {
+    await db.execute(sql`INSERT INTO festStandsMeta (clave, valor) VALUES ('plano', ${VERSION_PLANO}) ON DUPLICATE KEY UPDATE valor = ${VERSION_PLANO}`);
+    console.log(`[Stands] Plano ${VERSION_PLANO}: mesas reubicadas`);
   }
 }
 
@@ -294,13 +287,13 @@ export async function crearSolicitud(d: DatosSolicitud) {
   if (d.metodo === "crypto") {
     try {
       const { verificarPagoBinance, MENSAJE_BINANCE } = await import("./binancePay");
-      const v = await verificarPagoBinance({ transactionId: d.referencia, montoUsd: monto, uso: `stand:${reservaId}` });
+      const v = await verificarPagoBinance({ transactionId: d.referencia, montoUsd: monto, usos: [`stand-pago:${pagoId}`] });
       if (v.ok) {
-        await aprobarPago(pagoId);
+        await aprobarPago(pagoId, undefined, true);
         return { ok: true, reservaId, numero: stand.numero, monto, tipo: t.nombre, aprobado: true, aviso: null as string | null };
       }
       avisoBinance = MENSAJE_BINANCE[v.motivo] ?? null;
-    } catch (e: any) { console.warn("[Stands] verificación Binance:", e?.message ?? e); }
+    } catch (e: any) { console.warn(`[Stands] verificación Binance: ${resumenDe(e)}`); }
   }
   // Aviso al admin (no frena la solicitud si falla)
   try {
@@ -327,7 +320,11 @@ export async function panelStands() {
       creadoEn: iso(creadoTs), confirmadaEn: iso(confirmadaTs), venceEn: iso(venceTs), casheaPedidaEn: iso(casheaTs),
     }));
   const pagos = filas<any>(await db.execute(sql`SELECT *, UNIX_TIMESTAMP(creadoEn) AS creadoTs FROM festStandPagos ORDER BY creadoEn DESC`))
-    .map(({ creadoTs, ...p }) => ({ ...p, monto: Number(p.monto), creadoEn: iso(creadoTs) }));
+    .map(({ creadoTs, ...p }) => ({ ...p, monto: Number(p.monto), creadoEn: iso(creadoTs), binance: null as Awaited<ReturnType<typeof conflictoDeReferencia>> }));
+  // Los de Binance por revisar: si esa transacción ya pagó otra cosa, o si otra tienda reportó la misma
+  for (const p of pagos) if (p.estado === "pendiente" && p.metodo === "crypto") {
+    p.binance = await conflictoDeReferencia(db, { referencia: p.referenciaRevisada ?? p.referencia, usos: await usosDeStand(db, p), pagoId: Number(p.id) });
+  }
   // Enlace personal de cada tienda para pagar su saldo, y las órdenes de Cashea
   const saldo = await import("./standSaldo");
   const { whatsappDeVentas } = await import("./standCashea");
@@ -343,9 +340,8 @@ export async function panelStands() {
  * momento SOLO si sigue libre (o ya es suya): así nadie más puede quedarse con
  * ella. Devuelve error claro si otra persona la confirmó antes.
  */
-export async function aprobarPago(pagoId: number, montoReal?: number) {
-  await asegurarTablaCashea();
-  return despuesDeAprobar(await enTransaccion(tx => aprobarEnTx(tx, pagoId, { monto: montoReal })));
+export async function aprobarPago(pagoId: number, montoReal?: number, automatica = false) {
+  return despuesDeAprobar(await enTransaccion(tx => aprobarEnTx(tx, pagoId, { monto: montoReal, automatica })));
 }
 
 const centimos = (n: unknown) => Math.round(Number(n) * 100);
@@ -362,7 +358,7 @@ export async function bloquearReserva(tx: Tx, reservaId: number) {
 
 type Aprobado = { yaEstaba: boolean; reserva: any; monto: number; pagado: number; completo: boolean };
 /** Aprueba un pago dentro de una transacción: pago, saldo, mesa y aviso, juntos o ninguno */
-export async function aprobarEnTx(tx: Tx, pagoId: number, op: { monto?: number; cierraCashea?: boolean } = {}): Promise<Aprobado> {
+export async function aprobarEnTx(tx: Tx, pagoId: number, op: { monto?: number; cierraCashea?: boolean; automatica?: boolean } = {}): Promise<Aprobado> {
   const [de] = filas<{ reservaId: number }>(await tx.execute(sql`SELECT reservaId FROM festStandPagos WHERE id = ${pagoId}`));
   if (!de) throw new Error("Pago no encontrado");
   const reserva = await bloquearReserva(tx, de.reservaId);
@@ -379,6 +375,8 @@ export async function aprobarEnTx(tx: Tx, pagoId: number, op: { monto?: number; 
   if (!(cent > 0)) throw new Error("El monto debe ser mayor que cero");
   if (falta <= 0) throw new Error("Este stand ya está pagado por completo. Si este pago llegó de más, recházalo aquí y devuélvelo a la tienda.");
   if (cent > falta) throw new Error(`Son más de los $${(falta / 100).toFixed(2)} que faltan por pagar. Aprueba solo lo que falta o rechaza el pago.`);
+  // Una transacción de Binance paga una sola cosa, la apruebe quien la apruebe
+  await reclamarReferencia(tx, { metodo: pago.metodo, referencia: pago.referenciaRevisada ?? pago.referencia, monto: cent / 100, usos: await usosDeStand(tx, pago), pagoId, automatica: op.automatica });
   const monto = cent / 100, pagado = (centimos(reserva.pagado) + cent) / 100, completo = cent === falta;
   const estadoMesa = completo ? "pagado" : "apartado";
 
@@ -488,7 +486,6 @@ export async function ventaDirecta(d: {
   standId: number; negocio: string; contacto: string; email?: string; whatsapp?: string;
   monto: number; metodo: string; referencia?: string;
 }) {
-  await asegurarTablaCashea();
   // La reserva, el pago y la mesa quedan juntos: si algo falla no queda una reserva fantasma
   return despuesDeAprobar(await enTransaccion(async tx => {
     const [stand] = filas<{ id: number; numero: string; tipo: TipoStand; estado: string }>(
@@ -507,7 +504,6 @@ export async function ventaDirecta(d: {
 
 /** El admin registra un pago recibido (abono siguiente o el resto) */
 export async function registrarPagoAdmin(reservaId: number, monto: number | "todo", metodo: string, referencia: string, op: { clave?: string; sinPendientes?: boolean } = {}) {
-  await asegurarTablaCashea();
   return despuesDeAprobar(await enTransaccion(async tx => {
     const r = await bloquearReserva(tx, reservaId);
     if (!r) throw new Error("Reserva no encontrada");
@@ -558,7 +554,6 @@ export async function editarContacto(reservaId: number, d: { negocio: string; co
 
 /** Cambiar la mesa de una solicitud (si la que pidió ya la tomó otro) */
 export async function cambiarMesa(reservaId: number, standId: number) {
-  await asegurarTablaCashea();
   await enTransaccion(async tx => {
     const r = await bloquearReserva(tx, reservaId);
     if (!r) throw new Error("Solicitud no encontrada");
@@ -584,7 +579,6 @@ export async function cambiarMesa(reservaId: number, standId: number) {
 
 /** Anular una reserva: libera la mesa (lo pagado queda registrado) */
 export async function anularReserva(reservaId: number) {
-  await asegurarTablaCashea();
   await enTransaccion(async tx => {
     const r = await bloquearReserva(tx, reservaId);
     if (r && r.estado !== "pagado" && await ordenCerrandose(tx, reservaId)) throw new Error(AVISO_CERRANDOSE);
@@ -615,6 +609,37 @@ export async function bloquearStand(standId: number, bloquear: boolean) {
   if (!db) throw new Error("Base de datos no disponible");
   if (bloquear) await db.execute(sql`UPDATE festStands SET estado = 'bloqueado' WHERE id = ${standId} AND estado = 'libre'`);
   else await db.execute(sql`UPDATE festStands SET estado = 'libre' WHERE id = ${standId} AND estado = 'bloqueado'`);
+  avisarCambio();
+  return { ok: true };
+}
+
+/**
+ * Un pago de Binance que no se puede aprobar por su número: el administrador escribe
+ * el correcto, o confirma que la transacción se había quedado en un pago ya rechazado.
+ *
+ * No aprueba nada ni borra nada: lo que reportó la tienda queda igual en `referencia`,
+ * y cada cambio se anota con quién, cuándo y por qué. Una transacción que ya pagó algo
+ * aprobado no se le quita a nadie.
+ */
+export async function conciliarBinance(pagoId: number, d: { referencia?: string; motivo: string }, adminId: number) {
+  const motivo = d.motivo.trim().slice(0, 300);
+  if (motivo.length < 5) throw new Error("Escribe el motivo del cambio");
+  await enTransaccion(async tx => {
+    const [de] = filas<{ reservaId: number }>(await tx.execute(sql`SELECT reservaId FROM festStandPagos WHERE id = ${pagoId}`));
+    if (!de) throw new Error("Pago no encontrado");
+    await bloquearReserva(tx, de.reservaId);
+    const [pago] = filas<any>(await tx.execute(sql`SELECT * FROM festStandPagos WHERE id = ${pagoId} FOR UPDATE`));
+    if (pago.metodo !== "crypto") throw new Error("Este pago no es de Binance");
+    if (pago.estado !== "pendiente") throw new Error("Solo se puede corregir un pago por revisar");
+    const antes = String(pago.referenciaRevisada ?? pago.referencia ?? ""), despues = (d.referencia ?? antes).trim().slice(0, 120);
+    if (!claveBinance(despues)) throw new Error("Escribe el número de transacción completo, como sale en el comprobante de Binance");
+    const c = await conflictoDeReferencia(tx, { referencia: despues, usos: await usosDeStand(tx, pago), pagoId, bloquear: true });
+    if (c?.tipo === "usada" && !c.liberable) throw new Error(`Esa transacción ya pagó otra cosa: ${c.por}. No se puede usar aquí.`);
+    if (!c?.liberable && claveBinance(despues) === claveBinance(antes)) throw new Error("No hay nada que corregir: esa referencia está libre");
+    if (c?.liberable) await tx.execute(sql`UPDATE pagosBinanceUsados SET uso = ${`stand-pago:${pagoId}`} WHERE transactionId = ${c.liberable.transactionId} AND uso = ${c.liberable.uso}`);
+    await tx.execute(sql`UPDATE festStandPagos SET referenciaRevisada = ${despues} WHERE id = ${pagoId}`);
+    await tx.execute(sql`INSERT INTO festBinanceConciliaciones (pagoId, adminId, referenciaAntes, referenciaDespues, usoAntes, motivo) VALUES (${pagoId}, ${adminId}, ${antes}, ${despues}, ${c?.liberable?.uso ?? null}, ${motivo})`);
+  });
   avisarCambio();
   return { ok: true };
 }

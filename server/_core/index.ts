@@ -27,6 +27,7 @@ import { initSocket, io } from "./socket";
 import { ENV } from "./env";
 import { claveDeLimite } from "./ip";
 import * as db from "../db";
+import { esDeBase, resumenDe } from "../errores";
 import { notifyCustomerOrderStatus } from "./notification";
 
 function isPortAvailable(port: number): Promise<boolean> {
@@ -72,14 +73,17 @@ async function startServer() {
     const { asegurarColumnasGuild } = await import("../guildAvisos");
     await asegurarColumnasGuild();
   } catch (e) { console.error("[Arranque] Esquema del Guild:", e); }
-  // Tablas de la venta de stands del Fest (se crean solas)
-  void import("../stands").then(m => m.asegurarTablasStands())
-    .then(() => import("../facturaStand")).then(m => m.asegurarColumnasFactura())
-    .then(() => import("../standTiendas")).then(m => m.asegurarTablasStandTiendas())
-    .then(() => import("../boletosOnline")).then(m => m.asegurarTablasBoletosOnline())
-    .then(() => import("../bossKoi")).then(m => m.asegurarBossKoi())
-    .then(() => import("../accesoApp")).then(m => m.asegurarTablasAcceso())
-    .catch(e => console.error("[Arranque] Stands:", e));
+  // Pagos de stands y sus avisos: se preparan y se comprueban ANTES de atender. Si la base
+  // no queda lista, esas rutas responden 503 y se reintenta solo; el resto de la web abre
+  const { arrancarEsquema, estadoEsquema } = await import("../esquemaStands");
+  await arrancarEsquema([
+    async () => (await import("../facturaStand")).emitirFacturasPendientes(),
+    async () => (await import("../standTiendas")).sincronizarTiendasDeStands(),
+    // Avisos privados por Telegram (apagados salvo PAYMENTS_ALERTS_ENABLED=true)
+    async () => (await import("../avisosTelegram")).iniciarAvisos(),
+  ]);
+  void import("../bossKoi").then(m => m.asegurarBossKoi()).catch(e => console.error("[Arranque] Boss:", e));
+  void import("../accesoApp").then(m => m.asegurarTablasAcceso()).catch(e => console.error("[Arranque] Acceso:", e));
   // Índices para la puerta y las estaciones de EXP (en segundo plano)
   void import("../indices").then(m => m.asegurarIndices()).catch(e => console.error("[Arranque] Índices:", e));
   const app = express();
@@ -117,7 +121,8 @@ async function startServer() {
     return res.redirect(301, `${direccionDeApp('tienda')}${rutaEnTienda(ruta)}${consulta}`);
   });
   const server = createServer(app);
-
+  // Para un vigilante externo: 503 mientras los pagos de stands estén cerrados
+  app.get("/api/salud/stands", (_req, res) => { const { estado } = estadoEsquema(); res.setHeader("Cache-Control", "no-store"); res.status(estado === "listo" ? 200 : 503).json({ stands: estado }); });
 
   // Security headers
   app.use(helmet({
@@ -553,7 +558,7 @@ async function startServer() {
       router: appRouter,
       createContext,
       // Los fallos inesperados quedan en los registros (los avisos normales a la persona, no)
-      onError: ({ error, path }) => { if (error.code === "INTERNAL_SERVER_ERROR") console.error(`[API] ${path}:`, error.cause ?? error); },
+      onError: ({ error, path }) => { if (error.code === "INTERNAL_SERVER_ERROR") console.error(`[API] ${path}:`, esDeBase(error) || esDeBase(error.cause) ? resumenDe(error.cause ?? error) : error.cause ?? error); },
     })
   );
   // development mode uses Vite, production mode uses static files
@@ -582,8 +587,6 @@ async function startServer() {
     void recuperarCampanasInterrumpidas();
     // Reduce poco a poco las imágenes que se subieron sin optimizar
     iniciarOptimizacionImagenes();
-    // Avisos privados de pagos de stands por Telegram (apagados salvo PAYMENTS_ALERTS_ENABLED=true)
-    void import("../avisosTelegram").then(m => m.iniciarAvisos()).catch(() => console.error("[Avisos] no se pudo iniciar"));
     // Apps aparte: revisa si ya responden en su dirección
     vigilarApps();
     // Reinicio único del jefe del raid (2.000.000 de vida, todos en cero)

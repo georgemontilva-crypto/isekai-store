@@ -3,7 +3,9 @@ import { getDb } from "./db";
 import { COMPRAR_BOLETOS } from "../shared/boleteria";
 import { io } from "./_core/socket";
 import { emitirBoletosVendidos, tiendaEnLinea } from "./tickets";
-import { verificarPagoBinance, MENSAJE_BINANCE } from "./binancePay";
+import { verificarPagoBinance, reclamarReferencia, MENSAJE_BINANCE } from "./binancePay";
+import { enTransaccion } from "./transaccion";
+import type { Ejecutor } from "./conexion";
 
 /**
  * Compras de boletos hechas en esta web antes de pasar la venta a la app de
@@ -25,11 +27,8 @@ function avisar() {
   try { io?.to("stands").emit("stands:cambio"); io?.to("admin").emit("stands:cambio"); } catch { /* */ }
 }
 
-export async function asegurarTablasBoletosOnline() {
-  const db = await getDb();
-  if (!db) return;
-  try {
-    await db.execute(sql`CREATE TABLE IF NOT EXISTS festBoletoOrdenes (
+export async function asegurarTablasBoletosOnline(db: Ejecutor) {
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS festBoletoOrdenes (
       id int AUTO_INCREMENT PRIMARY KEY,
       clave varchar(40) NOT NULL,
       eventId int NOT NULL,
@@ -52,14 +51,11 @@ export async function asegurarTablasBoletosOnline() {
       UNIQUE KEY uniq_orden_clave (clave),
       INDEX idx_orden_estado (estado)
     )`);
-    const { asegurarTablaBinance } = await import("./binancePay");
-    await asegurarTablaBinance();
-  } catch (e) { console.error("[BoletosOnline] preparación:", e); }
 }
 
 /** Verifica contra Binance y, si coincide, aprueba la orden */
 async function intentarBinance(id: number, transactionId: string, monto: number) {
-  const r = await verificarPagoBinance({ transactionId, montoUsd: monto, uso: `boleto:${id}` });
+  const r = await verificarPagoBinance({ transactionId, montoUsd: monto, usos: [`boleto:${id}`] });
   const db = await getDb();
   await db?.execute(sql`UPDATE festBoletoOrdenes SET verificacion = ${r.ok ? "binance_ok" : `binance_${r.motivo}`} WHERE id = ${id}`);
   if (!r.ok) return { aprobada: false, mensaje: MENSAJE_BINANCE[r.motivo] ?? MENSAJE_BINANCE.error };
@@ -86,9 +82,16 @@ export async function aprobarOrden(id: number, automatica = false) {
   const db = await getDb();
   if (!db) throw new Error("Base de datos no disponible");
   const lote = `WEB${id}`;
-  const [res] = await db.execute(sql`UPDATE festBoletoOrdenes SET estado = 'aprobado', lote = ${lote}, revisadoEn = NOW(),
-    verificacion = COALESCE(verificacion, ${automatica ? "binance_ok" : "manual"}) WHERE id = ${id} AND estado = 'pendiente'`) as any;
-  if (!res?.affectedRows) return { ok: true, yaEstaba: true };
+  const aprobada = await enTransaccion(async tx => {
+    const [p] = filas<any>(await tx.execute(sql`SELECT metodo, referencia, monto, estado FROM festBoletoOrdenes WHERE id = ${id}`));
+    if (p?.estado !== "pendiente") return false;
+    // Una transacción de Binance paga una sola cosa, la apruebe quien la apruebe
+    await reclamarReferencia(tx, { metodo: p.metodo, referencia: p.referencia, monto: Number(p.monto), usos: [`boleto:${id}`] });
+    const [res] = await tx.execute(sql`UPDATE festBoletoOrdenes SET estado = 'aprobado', lote = ${lote}, revisadoEn = NOW(),
+      verificacion = COALESCE(verificacion, ${automatica ? "binance_ok" : "manual"}) WHERE id = ${id} AND estado = 'pendiente'`) as any;
+    return Boolean(res?.affectedRows);
+  });
+  if (!aprobada) return { ok: true, yaEstaba: true };
   const [o] = filas<any>(await db.execute(sql`SELECT * FROM festBoletoOrdenes WHERE id = ${id}`));
   try {
     const tienda = await tiendaEnLinea();

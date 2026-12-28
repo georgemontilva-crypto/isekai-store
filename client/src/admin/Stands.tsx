@@ -24,7 +24,7 @@ const aMonto = (t: string) => { const n = parseFloat(t.trim().replace(",", "."))
 
 type Mesa = { id: number; numero: string; tipo: string; estado: string; reservaId: number | null; x: number | null; y: number | null };
 type Reserva = { id: number; standId: number; numero: string; tipo: string; negocio: string; contacto: string; email: string; whatsapp: string; rif?: string | null; precio: number; pagado: number; estado: string; modalidad: string; notas?: string | null; creadoEn: string; venceEn: string | null; casheaPedidaEn: string | null; facturaClave?: string | null; facturaNumero?: number | null; enlaceSaldo?: string };
-type Pago = { id: number; reservaId: number; monto: number; metodo: string; referencia: string | null; comprobanteUrl: string | null; estado: string; creadoEn: string };
+type Pago = { binance: { tipo: "invalida" | "usada" | "repetida"; por: string; liberable?: unknown } | null; referenciaRevisada: string | null; id: number; reservaId: number; monto: number; metodo: string; referencia: string | null; comprobanteUrl: string | null; estado: string; creadoEn: string };
 /** Órdenes que esperan algo de nosotros. Una confirmada con el stand sin pagar se quedó a medias: hay que terminarla */
 const ordenPorHacer = (o: OrdenCashea) => ["por_confirmar", "error", "confirmando", "aceptada", "cancelando"].includes(o.estado) || sinAnotar(o);
 const sinAnotar = (o: OrdenCashea) => o.estado === "aceptada" || (o.estado === "confirmada" && o.estadoReserva === "apartado");
@@ -165,6 +165,29 @@ function OtraMesa({ r, mesas, alCambiar }: { r: Reserva; mesas: Mesa[]; alCambia
 }
 const laTomoOtra = (r: Reserva, mesas: Mesa[]) => { const m = mesas.find(x => x.id === r.standId); return Boolean(r.estado === "pendiente" && m && m.estado !== "libre" && m.reservaId !== r.id); };
 
+/** Un pago de Binance cuyo número no sirve, ya pagó otra cosa o lo reportó también otra tienda */
+function TransaccionBinance({ p, alCambiar }: { p: Pago; alCambiar: () => void }) {
+  const { user } = useAuth();
+  const [ref, setRef] = useState(""), [motivo, setMotivo] = useState("");
+  const corregir = trpc.stands.conciliarBinance.useMutation({ onSuccess: () => { toast.success("Corregido. Ahora revisa el pago y apruébalo"); alCambiar(); }, onError: e => toast.error(e.message, { duration: 8000 }) });
+  const b = p.binance!, libera = Boolean(b.liberable);
+  return (
+    <div className="notice" role="alert">
+      <p>{b.tipo === "invalida" ? "El número de transacción de Binance falta o está incompleto. Así no se puede aprobar."
+        : b.tipo === "repetida" ? `Otra tienda reportó la misma transacción: ${b.por}. Solo se puede aprobar una: comprueba en Binance de quién es.`
+        : libera ? `Esta transacción quedó anotada en un pago rechazado: ${b.por}. Si de verdad es de esta tienda, pásala aquí.`
+        : `Esta transacción ya pagó otra cosa: ${b.por}. No se puede aprobar otra vez.`}</p>
+      {b.tipo !== "repetida" && user?.role === "admin" && (
+        <form className="form form--inline" onSubmit={(e: FormEvent) => { e.preventDefault(); if (!libera && ref.trim().length < 8) { toast.error("Escribe el número de transacción completo"); return; } if (motivo.trim().length < 5) { toast.error("Escribe el motivo"); return; } corregir.mutate({ pagoId: p.id, referencia: ref.trim() || undefined, motivo: motivo.trim() }); }}>
+          <label className="field"><span className="field__label">Número de transacción correcto</span><input value={ref} onChange={e => setRef(e.target.value)} placeholder={libera ? "Déjalo vacío si es el mismo" : "Como sale en Binance"} maxLength={120} /></label>
+          <label className="field"><span className="field__label">Motivo</span><input value={motivo} onChange={e => setMotivo(e.target.value)} placeholder="Queda anotado con tu nombre" maxLength={300} /></label>
+          <button className="btn btn--ghost btn--small" type="submit" disabled={corregir.isPending}>{libera ? "Pasarla a este pago" : "Corregir"}</button>
+        </form>
+      )}
+    </div>
+  );
+}
+
 /** Un pago que la tienda reportó en la web */
 function FilaPago({ p, r, mesas, orden, alCambiar }: { p: Pago; r: Reserva; mesas: Mesa[]; orden: string | null; alCambiar: () => void }) {
   const [abierto, setAbierto] = useState(false);
@@ -172,7 +195,7 @@ function FilaPago({ p, r, mesas, orden, alCambiar }: { p: Pago; r: Reserva; mesa
   const alFallar = (e: { message: string }) => toast.error(e.message, { duration: 8000 });
   const aprobar = trpc.stands.aprobarPago.useMutation({ onSuccess: x => { toast.success(x.completo ? "Pago aprobado: el stand quedó pagado" : "Pago aprobado: el stand quedó apartado"); alCambiar(); }, onError: alFallar });
   const rechazar = trpc.stands.rechazarPago.useMutation({ onSuccess: () => { toast.success("Pago rechazado"); alCambiar(); }, onError: alFallar });
-  const tomada = laTomoOtra(r, mesas), otro = aMonto(otroMonto);
+  const tomada = laTomoOtra(r, mesas), otro = aMonto(otroMonto), noVale = p.binance?.tipo === "usada" || p.binance?.tipo === "invalida";
   return (
     <li className={abierto ? "is-open" : undefined}>
       <button type="button" className="ped__fila" aria-expanded={abierto} onClick={() => setAbierto(v => !v)}>
@@ -187,13 +210,15 @@ function FilaPago({ p, r, mesas, orden, alCambiar }: { p: Pago; r: Reserva; mesa
             {orden && <p className="pa-tenue">Esta tienda paga con Cashea (orden {orden}). Este pago es su inicial: después de aprobarlo, confirma la orden.</p>}
             {p.comprobanteUrl ? <a className="ped__comprobante" href={p.comprobanteUrl} target="_blank" rel="noreferrer"><img src={p.comprobanteUrl} alt="Comprobante de pago" loading="lazy" /><span>Abrir comprobante</span></a> : <span className="pa-tenue">Sin comprobante</span>}
             {tomada && <OtraMesa r={r} mesas={mesas} alCambiar={alCambiar} />}
+            {p.referenciaRevisada && <p className="pa-tenue">Número corregido por el administrador: <strong>{p.referenciaRevisada}</strong>.</p>}
+            {p.binance && <TransaccionBinance p={p} alCambiar={alCambiar} />}
             <div className="eq-acciones">
-              <button className="btn btn--small" type="button" disabled={aprobar.isPending || tomada} onClick={() => aprobar.mutate({ pagoId: p.id })}>Aprobar {dinero(p.monto)}</button>
+              <button className="btn btn--small" type="button" disabled={aprobar.isPending || tomada || noVale} onClick={() => aprobar.mutate({ pagoId: p.id })}>Aprobar {dinero(p.monto)}</button>
               <Confirmar texto="Rechazar" pregunta={`¿Rechazar el pago de ${r.negocio}?`} si="Sí, rechazar" disabled={rechazar.isPending} onSi={() => rechazar.mutate({ pagoId: p.id })} />
             </div>
             <form className="form form--inline" onSubmit={e => { e.preventDefault(); if (otro) aprobar.mutate({ pagoId: p.id, monto: otro }); else toast.error("Escribe el monto que llegó"); }}>
               <label className="field"><span className="field__label">¿Llegó otro monto? (USD)</span><input value={otroMonto} onChange={e => setOtroMonto(e.target.value)} inputMode="decimal" placeholder={String(p.monto)} /></label>
-              <button className="btn btn--ghost btn--small" type="submit" disabled={aprobar.isPending || tomada || !otro}>Aprobar con ese monto</button>
+              <button className="btn btn--ghost btn--small" type="submit" disabled={aprobar.isPending || tomada || noVale || !otro}>Aprobar con ese monto</button>
             </form>
           </div>
           <Contacto r={r} />
@@ -246,7 +271,7 @@ function FilaReserva({ r, mesas, enRevision, alCambiar }: { r: Reserva; mesas: M
               <form className="form form--inline" onSubmit={(e: FormEvent) => { e.preventDefault(); if (!monto) { toast.error("Escribe el monto"); return; } registrar.mutate({ reservaId: r.id, monto, metodo: cobro.metodo, referencia: cobro.ref.trim(), clave }); }}>
                 <label className="field"><span className="field__label">Monto (USD)</span><input value={cobro.monto} onChange={e => setCobro({ ...cobro, monto: e.target.value })} inputMode="decimal" /></label>
                 <label className="field"><span className="field__label">Cómo pagó</span><select value={cobro.metodo} onChange={e => setCobro({ ...cobro, metodo: e.target.value })}>{Object.entries(METODO).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
-                <label className="field"><span className="field__label">Referencia</span><input value={cobro.ref} onChange={e => setCobro({ ...cobro, ref: e.target.value })} placeholder="Opcional" maxLength={120} /></label>
+                <label className="field"><span className="field__label">Referencia</span><input value={cobro.ref} onChange={e => setCobro({ ...cobro, ref: e.target.value })} placeholder={cobro.metodo === "crypto" ? "N.º de transacción" : "Opcional"} maxLength={120} /></label>
                 <button className="btn btn--small" type="submit" disabled={registrar.isPending}>Registrar pago</button>
               </form>
             </div>

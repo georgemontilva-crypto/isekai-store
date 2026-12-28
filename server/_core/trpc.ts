@@ -2,13 +2,23 @@ import { NOT_ADMIN_ERR_MSG, UNAUTHED_ERR_MSG } from '@shared/const';
 import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 import type { TrpcContext } from "./context";
+import { ERROR_GENERICO, esDeBase } from "../errores";
+import { AVISO_CERRADO, esquemaListo, necesitaEsquema } from "../esquemaEstado";
 
 const t = initTRPC.context<TrpcContext>().create({
   transformer: superjson,
+  // Un error de la base trae la consulta con sus datos: a la persona le llega un mensaje sin eso
+  errorFormatter: ({ shape, error }) => (esDeBase(error) || esDeBase(error.cause) ? { ...shape, message: ERROR_GENERICO, data: { ...shape.data, stack: undefined } } : shape),
+});
+
+/** Los pagos de stands esperan a que su base esté comprobada (esquemaStands.ts) */
+const conEsquema = t.middleware(({ path, next }) => {
+  if (necesitaEsquema(path) && !esquemaListo()) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: AVISO_CERRADO });
+  return next();
 });
 
 export const router = t.router;
-export const publicProcedure = t.procedure;
+export const publicProcedure = t.procedure.use(conEsquema);
 
 const requireUser = t.middleware(async opts => {
   const { ctx, next } = opts;
@@ -25,7 +35,7 @@ const requireUser = t.middleware(async opts => {
   });
 });
 
-export const protectedProcedure = t.procedure.use(requireUser);
+export const protectedProcedure = t.procedure.use(requireUser).use(conEsquema);
 
 export const adminProcedure = t.procedure.use(
   t.middleware(async opts => {

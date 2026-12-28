@@ -36,9 +36,7 @@ describe.skipIf(!URL_PRUEBAS)("pagos de stands con varios servidores (base de da
     Object.assign(process.env, { DATABASE_URL: URL_PRUEBAS, PAYMENTS_ALERTS_ENABLED: "true", TELEGRAM_BOT_TOKEN: "", CASHEA_PUBLIC_API_KEY: "p", CASHEA_PRIVATE_API_KEY: "k", CASHEA_EXTERNAL_CLIENT_ID: "c", CASHEA_STORE_ID: "1", CASHEA_STORE_NAME: "s", CASHEA_API_URL: "http://cashea.prueba" });
     db = await (await import("./db")).getDb();
     S.push(await abrir());
-    await S[0].stands.asegurarTablasStands();
-    await (await import("./facturaStand")).asegurarColumnasFactura();
-    await (await import("./avisosTelegram")).asegurarTablaAvisos();
+    await (await import("./esquemaStands")).prepararEsquema();
     for (let i = 0; i < 3; i++) { vi.resetModules(); S.push(await abrir()); }
   });
   beforeEach(async () => {
@@ -291,43 +289,158 @@ describe.skipIf(!URL_PRUEBAS)("pagos de stands con varios servidores (base de da
   describe("Binance", () => {
     beforeEach(async () => {
       Object.assign(process.env, { BINANCE_API_KEY: "k", BINANCE_API_SECRET: "s", BINANCE_API_BASE: "http://binance.prueba" });
-      await (await import("./binancePay")).asegurarTablaBinance();
-      await db.execute(sql`DELETE FROM pagosBinanceUsados WHERE transactionId LIKE 'PRUEBA%'`);
+      await db.execute(sql`DELETE FROM pagosBinanceUsados`); await db.execute(sql`DELETE FROM festBinanceConciliaciones`);
       vi.stubGlobal("fetch", vi.fn(async (u: any) => { if (!String(u).startsWith("http://binance.prueba/")) throw new Error("salida no permitida");
         return new Response(JSON.stringify({ data: ["PRUEBA0001", "PRUEBA0002"].map(transactionId => ({ transactionId, amount: "149.5", currency: "USDT", transactionTime: Date.now() })) }), { status: 200 }); }));
     });
     afterEach(() => { for (const k of ["BINANCE_API_KEY", "BINANCE_API_SECRET", "BINANCE_API_BASE"]) delete process.env[k]; });
     const cripto = (s: Servidor, id: number, referencia: string) => s.saldo.reportarPagoSaldo(s.saldo.claveDeReserva(id), { monto: 149.5, metodo: "crypto", referencia });
 
-    it("la misma transacción enviada varias veces paga un solo saldo", async () => {
-      const a = await apartada();
-      const { reservaId: b } = await solicitar(otra); await S[0].stands.aprobarPago((await pagos(b))[0]);
+    const apartadaEn = async (standId: number) => { const { reservaId } = await solicitar(standId); await S[0].stands.aprobarPago((await pagos(reservaId))[0]); return reservaId; };
+    const reclamos = async () => (await todas(sql`SELECT transactionId AS t, uso FROM pagosBinanceUsados ORDER BY t`)).map(u => `${u.t}=${u.uso}`);
+    const panel = async (id: number) => (await S[0].stands.panelStands()).pagos.find((p: any) => Number(p.id) === id)?.binance as any;
+    /** Como hoy en producción: sin claves de Binance todo se revisa a mano */
+    const sinVerificar = () => { delete process.env.BINANCE_API_KEY; };
+
+    it("la misma transacción enviada varias veces a la vez paga un solo saldo", async () => {
+      const a = await apartada(), b = await apartadaEn(otra);
       const r = await Promise.allSettled([cripto(S[0], a, "PRUEBA0001"), cripto(S[1], a, "PRUEBA0001"), cripto(S[2], b, "PRUEBA0001"), cripto(S[3], b, "PRUEBA0001")]);
       expect(r.filter((x: any) => x.value?.aprobado)).toHaveLength(1);
       expect([(await reserva(a)).estado, (await reserva(b)).estado].sort()).toEqual(["apartado", "pagado"]);
       expect((await avisos()).filter(t => t === "liquidado")).toHaveLength(1);
+      expect(await reclamos()).toHaveLength(1);
+      // El que perdió queda por revisar, y a mano tampoco pasa: ni desde otro servidor, ni con otro monto
+      const [pierde] = [...await pagos(a), ...await pagos(b)];
+      for (const s of S) await expect(s.stands.aprobarPago(pierde)).rejects.toThrow("ya pagó otra cosa: stand");
+      await expect(S[0].stands.aprobarPago(pierde, 1)).rejects.toThrow("ya pagó otra cosa");
+      expect(await panel(pierde)).toMatchObject({ tipo: "usada" });
     });
-    it("verificada pero la aprobación falla: queda por revisar, sin perder el pago, y se aprueba a mano una vez", async () => {
-      const id = await apartada();
-      await fallando("festStandReservas", "UPDATE", async () => expect((await cripto(S[0], id, "PRUEBA0002")).aprobado).toBe(false));
-      expect(await suma(id, "pendiente")).toBe(149.5);
-      await expect(cripto(S[1], id, "PRUEBA0002")).rejects.toThrow("Ya reportaste");
-      const [p] = await pagos(id);
-      await Promise.all(S.map(s => s.stands.aprobarPago(p)));
-      expect(await reserva(id)).toMatchObject({ estado: "pagado", pagado: "299.00" });
+    it("revisión a mano de dos comprobantes con la misma transacción: el panel lo dice y, aprobados a la vez, pasa uno", async () => {
+      sinVerificar();
+      const a = await apartada(), b = await apartadaEn(otra);
+      await cripto(S[0], a, "PRUEBA0001"); await cripto(S[1], b, "prueba-0001 ");
+      const [pa] = await pagos(a), [pb] = await pagos(b);
+      expect([(await panel(pa)).tipo, (await panel(pb)).tipo]).toEqual(["repetida", "repetida"]);
+      expect((await panel(pb)).por).toContain("M-01");
+      const r = await Promise.allSettled(Array.from({ length: 8 }, (_, i) => S[i % 4].stands.aprobarPago(i % 2 ? pa : pb)));
+      expect(r.filter((x: any) => x.status === "fulfilled" && !x.value.yaEstaba)).toHaveLength(1);
+      expect([(await reserva(a)).estado, (await reserva(b)).estado].sort()).toEqual(["apartado", "pagado"]);
+      expect(await reclamos()).toHaveLength(1);
     });
-  });
+    it("no se esquiva escribiendo el número de otra forma, con otro método, ni por la venta directa", async () => {
+      sinVerificar();
+      const a = await apartada(); await cripto(S[0], a, "PRUEBA0001"); await S[0].stands.aprobarPago((await pagos(a))[0]);
+      const b = await apartadaEn(otra);
+      for (const ref of ["prueba0001", "PRUEBA 0001", "PRUEBA_0001", "ID: PRUEBA0001", "ＰＲＵＥＢＡ０００１", "PRUEBA\u200b0001", "PRUEBA0001/pago"]) {
+        await cripto(S[1], b, ref); const [p] = await pagos(b);
+        await expect(S[1].stands.aprobarPago(p), ref).rejects.toThrow("ya pagó otra cosa");
+        await S[1].stands.rechazarPago(p);
+      }
+      await expect(S[0].stands.registrarPagoAdmin(b, 149.5, "crypto", "PRUEBA0001")).rejects.toThrow("ya pagó otra cosa");
+      await expect(S[0].stands.registrarPagoAdmin(b, 149.5, "transferencia", "PRUEBA0001")).rejects.toThrow("ya pagó otra cosa");
+      await expect(S[0].stands.registrarPagoAdmin(b, 149.5, "crypto", "")).rejects.toThrow("Falta el número");
+      const m3 = Number((await una(sql`SELECT id FROM festStands WHERE numero = 'M-03'`)).id);
+      await expect(S[0].stands.ventaDirecta({ standId: m3, negocio: "X", contacto: "Y", monto: 299, metodo: "crypto", referencia: "PRUEBA0001" })).rejects.toThrow("ya pagó otra cosa");
+      expect(await suma(b, "aprobado")).toBe(149.5); expect(await reclamos()).toHaveLength(1);
+    });
+    it("un pago aprobado antes de que se anotaran las transacciones también cuenta como usado", async () => {
+      sinVerificar();
+      const a = await apartada(), b = await apartadaEn(otra);
+      await db.execute(sql`INSERT INTO festStandPagos (reservaId, monto, metodo, referencia, estado) VALUES (${a}, 1, 'crypto', 'VIEJA-12345', 'aprobado')`);
+      await cripto(S[0], b, "vieja12345");
+      await expect(S[0].stands.aprobarPago((await pagos(b))[0])).rejects.toThrow("ya pagó otra cosa: stand M-01");
+    });
+    it("verificada, pero la aprobación se deshace: la transacción no se pierde, nadie se la quita y el legítimo la recupera", async () => {
+      const a = await apartada(), b = await apartadaEn(otra);
+      await fallando("festStandReservas", "UPDATE", async () => expect((await cripto(S[0], a, "PRUEBA0002")).aprobado).toBe(false));
+      expect(await suma(a, "pendiente")).toBe(149.5);
+      expect(await reclamos()).toEqual([]);                                        // no quedó gastada a medias
+      // Otra tienda la reporta después: sola no se aprueba, porque hay un reporte anterior
+      expect((await cripto(S[1], b, "PRUEBA0002")).aprobado).toBe(false);
+      const [p] = await pagos(a), [q] = await pagos(b);
+      const r = await Promise.all(S.map(s => s.stands.aprobarPago(p)));
+      expect(r.filter((x: any) => !x.yaEstaba)).toHaveLength(1);
+      expect(await reserva(a)).toMatchObject({ estado: "pagado", pagado: "299.00" });
+      expect(await reclamos()).toEqual([`PRUEBA0002=stand-pago:${p}`]);
+      expect((await una(sql`SELECT monto FROM pagosBinanceUsados`)).monto).toBe("149.50");
+      await expect(S[3].stands.aprobarPago(q)).rejects.toThrow("ya pagó otra cosa");
+    });
+    it("lo que el código anterior dejó anotado sigue siendo de su pago, y solo de ese", async () => {
+      sinVerificar();
+      const a = await apartada(), b = await apartadaEn(otra); await cripto(S[0], a, "PRUEBA0001"); await cripto(S[0], b, "PRUEBA0001");
+      const [p] = await pagos(a), [q] = await pagos(b);
+      await db.execute(sql`INSERT INTO pagosBinanceUsados (transactionId, uso, monto) VALUES ('PRUEBA0001', ${`stand:${a}:saldo:${p}`}, 149.5)`);
+      await expect(S[0].stands.aprobarPago(q)).rejects.toThrow("ya pagó otra cosa");
+      await S[1].stands.aprobarPago(p);
+      expect((await reserva(a)).estado).toBe("pagado");
+    });
 
-  it("migración: agrega lo nuevo sin tocar los datos, y se puede repetir", async () => {
-    const id = await apartada();
-    await db.execute(sql`INSERT INTO festStandCashea (reservaId, cedula, total, inicial, orderId, estado) VALUES (${id}, 'V1', 322.92, 149.5, 'VIEJA', 'por_confirmar')`);
-    // Las tablas como están hoy en producción
-    await db.execute(sql`ALTER TABLE festStandPagos DROP COLUMN clave`); await db.execute(sql`ALTER TABLE festStandCashea DROP COLUMN pagoId`);
-    const foto = async () => JSON.stringify([await todas(sql`SELECT id, reservaId, monto, metodo, referencia, comprobanteUrl, estado, creadoEn, revisadoEn FROM festStandPagos`), await todas(sql`SELECT * FROM festStandReservas`), await todas(sql`SELECT id, reservaId, cedula, total, inicial, orderId, estado, detalle, creadoEn, actualizadoEn FROM festStandCashea`), await todas(sql`SELECT * FROM festStands`)]);
-    const previa = await foto();
-    for (let i = 0; i < 2; i++) { vi.resetModules(); await (await import("./stands")).asegurarTablasStands(); }
-    expect(await foto()).toBe(previa);
-    const columnas = (await todas(sql`SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME) AS c FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND COLUMN_NAME IN ('clave', 'pagoId') AND TABLE_NAME IN ('festStandPagos', 'festStandCashea') ORDER BY 1`)).map(x => x.c);
-    expect(columnas).toEqual(["festStandCashea.pagoId", "festStandPagos.clave"]);
+    describe("corregir una transacción", () => {
+      beforeEach(sinVerificar);
+      const bitacora = () => todas(sql`SELECT pagoId, adminId, referenciaAntes, referenciaDespues, usoAntes, motivo FROM festBinanceConciliaciones ORDER BY id`);
+      it("un número incompleto se corrige con motivo; lo que reportó la tienda no se borra", async () => {
+        const a = await apartada(); await cripto(S[0], a, "abc"); const [p] = await pagos(a);
+        expect(await panel(p)).toMatchObject({ tipo: "invalida" });
+        await expect(S[0].stands.aprobarPago(p)).rejects.toThrow("Falta el número de transacción");
+        await expect(S[0].stands.conciliarBinance(p, { referencia: "PRUEBA0001", motivo: " " }, 7)).rejects.toThrow("motivo");
+        await S[0].stands.conciliarBinance(p, { referencia: "PRUEBA0001", motivo: "Lo mandó por WhatsApp" }, 7);
+        expect((await pagos(a))).toEqual([p]);                                     // corregir no aprueba
+        expect(await una(sql`SELECT referencia, referenciaRevisada FROM festStandPagos WHERE id = ${p}`)).toEqual({ referencia: "abc", referenciaRevisada: "PRUEBA0001" });
+        expect(await bitacora()).toEqual([{ pagoId: p, adminId: 7, referenciaAntes: "abc", referenciaDespues: "PRUEBA0001", usoAntes: null, motivo: "Lo mandó por WhatsApp" }]);
+        await S[0].stands.aprobarPago(p); expect((await reserva(a)).estado).toBe("pagado");
+        await expect(S[0].stands.conciliarBinance(p, { referencia: "PRUEBA0002", motivo: "otro intento" }, 7)).rejects.toThrow("por revisar");
+      });
+      it("no le quita a nadie una transacción que ya pagó algo aprobado", async () => {
+        const a = await apartada(), b = await apartadaEn(otra);
+        await cripto(S[0], a, "PRUEBA0001"); await S[0].stands.aprobarPago((await pagos(a))[0]);
+        await cripto(S[0], b, "PRUEBA0009"); const [q] = await pagos(b);
+        await expect(S[0].stands.conciliarBinance(q, { referencia: "prueba 0001", motivo: "es de esta tienda" }, 7)).rejects.toThrow("No se puede usar aquí");
+        expect(await bitacora()).toEqual([]);
+      });
+      it("si quedó anotada en un pago rechazado, se pasa al correcto y se guarda de quién era", async () => {
+        const a = await apartada(), b = await apartadaEn(otra);
+        await cripto(S[0], a, "PRUEBA0001"); const [p] = await pagos(a);
+        await db.execute(sql`INSERT INTO pagosBinanceUsados (transactionId, uso, monto) VALUES ('PRUEBA0001', ${`stand-pago:${p}`}, 149.5)`);
+        await cripto(S[0], b, "PRUEBA0001"); const [q] = await pagos(b);
+        await expect(S[0].stands.conciliarBinance(q, { motivo: "era de esta tienda" }, 7)).rejects.toThrow("ya pagó otra cosa");   // el otro sigue por revisar
+        await S[0].stands.rechazarPago(p);
+        expect((await panel(q)).liberable).toBeTruthy();
+        await expect(S[0].stands.aprobarPago(q)).rejects.toThrow("ya pagó otra cosa");   // nunca sola: primero la corrige una persona
+        await S[0].stands.conciliarBinance(q, { motivo: "era de esta tienda" }, 7);
+        expect((await bitacora())[0]).toMatchObject({ pagoId: q, usoAntes: `stand-pago:${p}` });
+        await S[0].stands.aprobarPago(q);
+        expect(await reclamos()).toEqual([`PRUEBA0001=stand-pago:${q}`]);
+      });
+      it("solo el administrador con acceso completo", async () => {
+        const { appRouter } = await import("./routers"); (await import("./esquemaEstado")).ponerEsquema({ estado: "listo", paso: null, codigo: null });
+        const como = (user: any) => appRouter.createCaller({ user, req: { headers: {} }, res: {} } as any).stands.conciliarBinance({ pagoId: 1, motivo: "prueba de permiso" });
+        await expect(como({ id: 6, role: "user", adminApps: "tienda,fest,guild,web" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+        await expect(como(null)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+        await expect(como({ id: 1, role: "admin" })).rejects.toThrow("Pago no encontrado");
+      });
+    });
+
+    it("boletos y misiones extra comparten la regla, en los dos sentidos", async () => {
+      sinVerificar();
+      const boletos = await import("./boletosOnline"), tiendas = await import("./standTiendas");
+      const orden = async (ref: string, estado: string) => { const r: any = await db.execute(sql`INSERT INTO festBoletoOrdenes (clave, eventId, ticketTypeId, tipoNombre, cantidad, monto, nombre, apellido, telefono, email, metodo, referencia, estado) VALUES (LEFT(REPLACE(UUID(), '-', ''), 24), 0, 0, 'X', 1, 10, 'N', 'A', '0', 'n@a.test', 'crypto', ${ref}, ${estado})`); return Number(r[0].insertId); };
+      const extra = async (ref: string, estado = "pendiente") => { const r: any = await db.execute(sql`INSERT INTO festMisionExtras (storeId, cantidad, monto, metodo, referencia, estado) VALUES (0, 1, 20, 'crypto', ${ref}, ${estado})`); return Number(r[0].insertId); };
+      try {
+        await orden("BOLETO0001", "aprobado"); await extra("MISION0001", "aprobado");
+        const a = await apartada();
+        for (const [ref, por] of [["BOLETO0001", "compra de boletos"], ["MISION0001", "misión extra"]]) {
+          await cripto(S[0], a, ref); const [p] = await pagos(a);
+          await expect(S[0].stands.aprobarPago(p)).rejects.toThrow(por); await S[0].stands.rechazarPago(p);
+        }
+        await cripto(S[0], a, "PRUEBA0001"); await S[0].stands.aprobarPago((await pagos(a))[0]);
+        const o = await orden("PRUEBA0001", "pendiente"), e = await extra("PRUEBA0001"), e2 = await extra("PRUEBA0002");
+        await expect(boletos.aprobarOrden(o)).rejects.toThrow("ya pagó otra cosa: stand M-01");
+        await expect(tiendas.revisarExtra(e, true)).rejects.toThrow("ya pagó otra cosa: stand M-01");
+        expect([(await una(sql`SELECT estado FROM festBoletoOrdenes WHERE id = ${o}`)).estado, (await una(sql`SELECT estado FROM festMisionExtras WHERE id = ${e}`)).estado]).toEqual(["pendiente", "pendiente"]);
+        expect(await tiendas.revisarExtra(e, false)).toMatchObject({ ok: true });   // rechazar sí
+        await Promise.all([tiendas.revisarExtra(e2, true), tiendas.revisarExtra(e2, true)]);
+        expect(await reclamos()).toContain(`PRUEBA0002=mision-extra:${e2}`);
+      } finally { await db.execute(sql`DELETE FROM festBoletoOrdenes WHERE email = 'n@a.test'`); await db.execute(sql`DELETE FROM festMisionExtras WHERE storeId = 0`); }
+    });
   });
 });

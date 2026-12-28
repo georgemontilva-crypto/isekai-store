@@ -3,6 +3,7 @@ import { nanoid } from "nanoid";
 import { getDb } from "./db";
 import { siteSettings } from "../drizzle/schema";
 import { conCandado } from "./candado";
+import type { Ejecutor } from "./conexion";
 import { TIPOS_STAND, type TipoStand } from "./stands";
 
 /**
@@ -22,14 +23,17 @@ const filas = <T,>(r: unknown) => ((r as any)?.[0] ?? []) as T[];
 export const numeroFactura = (n: number) => `IWF-${String(n).padStart(4, "0")}`;
 export const urlFactura = (clave: string) => `${SITIO}/api/factura-stand/${clave}`;
 
-export async function asegurarColumnasFactura() {
-  const db = await getDb();
-  if (!db) return;
+export async function asegurarColumnasFactura(db: Ejecutor) {
   const ya = new Set(filas<{ c: string }>(await db.execute(sql`SELECT COLUMN_NAME AS c FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'festStandReservas'`)).map(x => x.c));
   for (const [c, tipo] of [["facturaNumero", "int NULL"], ["facturaClave", "varchar(40) NULL"], ["pagadoEn", "timestamp NULL"]] as const) {
     if (!ya.has(c)) await db.execute(sql.raw(`ALTER TABLE festStandReservas ADD COLUMN \`${c}\` ${tipo}`));
   }
-  // Stands que ya estaban pagados completos antes de existir la factura
+}
+
+/** Stands pagados completos que se quedaron sin factura (de antes de existir, o por un corte justo después de pagar) */
+export async function emitirFacturasPendientes() {
+  const db = await getDb();
+  if (!db) return;
   const sin = filas<{ id: number }>(await db.execute(sql`SELECT id FROM festStandReservas WHERE estado = 'pagado' AND facturaNumero IS NULL ORDER BY COALESCE(confirmadaEn, creadoEn), id`));
   for (const r of sin) await emitirFactura(r.id);
 }

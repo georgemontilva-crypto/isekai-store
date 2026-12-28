@@ -1,11 +1,12 @@
+import type { SQL } from "drizzle-orm";
 import { getDb } from "./db";
+import { errnoDe } from "./errores";
+import { sospechar } from "./esquemaEstado";
 
 type Base = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 /** Conexión con una transacción abierta */
 export type Tx = Parameters<Parameters<Base["transaction"]>[0]>[0];
 
-/** Número de error de MySQL, venga directo o envuelto por Drizzle. Nunca se registra el mensaje: trae la consulta con sus datos */
-export const errnoDe = (e: any): number | undefined => e?.errno ?? e?.cause?.errno;
 const INTERBLOQUEO = 1213;
 
 /**
@@ -26,9 +27,13 @@ export async function enTransaccion<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
       if (n !== INTERBLOQUEO || intento >= 5) {
         // El error de MySQL trae la consulta con los datos de la tienda: ni al navegador ni al registro
         console.error(`[Base] transacción deshecha: mysql=${n}`);
-        throw Object.assign(new Error("No se pudo guardar y no quedó nada a medias. Intenta de nuevo."), { errno: n });
+        if (n === 1146 || n === 1054) sospechar(`mysql=${n}`); // falta una tabla o una columna
+        throw Object.assign(new Error("No se pudo guardar y no quedó nada a medias. Intenta de nuevo."), { errno: n, seguro: true });
       }
       await new Promise(r => setTimeout(r, Math.random() * 40 * intento));
     }
   }
 }
+
+/** Una sola escritura que no se puede perder por un interbloqueo (anotar que algo ya se envió o ya se aceptó fuera) */
+export const escribir = (q: SQL) => enTransaccion(tx => tx.execute(q));

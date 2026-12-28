@@ -1,0 +1,123 @@
+/** El arranque: migrar, comprobar, cerrar lo que no esté listo, avisar y recuperarse */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { sql } from "drizzle-orm";
+
+const correo = vi.hoisted(() => ({ enviados: [] as { title: string; content: string }[] }));
+vi.mock("./_core/notification", async original => ({ ...(await original<object>()), sendEmail: vi.fn(async () => true), notifyOwner: vi.fn(async (p: any) => { correo.enviados.push(p); return true; }) }));
+
+const URL_PRUEBAS = process.env.TEST_DATABASE_URL;
+describe.skipIf(!URL_PRUEBAS)("esquema de los pagos de stands (base de datos)", () => {
+  type E = typeof import("./esquemaStands");
+  let db: any, registro: string[] = [];
+  const TABLAS_NUEVAS = ["festAvisosTelegram", "festAvisosTurno", "festAvisosEnlaces", "festBinanceConciliaciones"];
+  const todas = async (q: any) => ((await db.execute(q)) as any)[0] as any[];
+  const existe = async (tabla: string, columna?: string) => (await todas(sql`SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ${tabla} AND (${columna ?? null} IS NULL OR COLUMN_NAME = ${columna ?? null}) LIMIT 1`)).length > 0;
+  const servidor = async () => { vi.resetModules(); const e: E = await import("./esquemaStands"); return { e, estado: await import("./esquemaEstado"), trpc: (await import("./routers")).appRouter.createCaller({ user: null, req: { headers: {} }, res: {} } as any) }; };
+  /** Las tablas como están hoy en producción, antes de este cambio */
+  const comoEnMain = async () => {
+    for (const t of TABLAS_NUEVAS) await db.execute(sql.raw(`DROP TABLE IF EXISTS ${t}`));
+    for (const [t, c] of [["festStandPagos", "clave"], ["festStandPagos", "referenciaRevisada"], ["festStandCashea", "pagoId"]]) if (await existe(t, c)) await db.execute(sql.raw(`ALTER TABLE ${t} DROP COLUMN ${c}`));
+    await db.execute(sql`DELETE FROM festStandsMeta WHERE clave IN ('esquema', 'binance')`);
+  };
+  const foto = async () => JSON.stringify([await todas(sql`SELECT id, reservaId, monto, metodo, referencia, comprobanteUrl, estado, creadoEn, revisadoEn FROM festStandPagos ORDER BY id`), await todas(sql`SELECT * FROM festStandReservas ORDER BY id`), await todas(sql`SELECT id, reservaId, cedula, total, inicial, orderId, estado, detalle, creadoEn, actualizadoEn FROM festStandCashea ORDER BY id`), await todas(sql`SELECT * FROM festStands ORDER BY id`), await todas(sql`SELECT * FROM pagosBinanceUsados ORDER BY 1`)]);
+  /** Deja una lectura abierta sobre una tabla: MySQL no permite cambiarla mientras tanto */
+  const ocupando = async <T,>(tabla: string, fn: () => Promise<T>) => db.transaction(async (tx: any) => { await tx.execute(sql.raw(`SELECT COUNT(*) FROM ${tabla}`)); return fn(); }) as Promise<T>;
+
+  beforeAll(async () => {
+    if (!/test/.test(new URL(URL_PRUEBAS!).pathname)) throw new Error("TEST_DATABASE_URL debe apuntar a una base de pruebas");
+    process.env.DATABASE_URL = URL_PRUEBAS;
+    db = await (await import("./db")).getDb();
+    await (await import("./esquemaStands")).prepararEsquema();
+    const m = (await todas(sql`SELECT id FROM festStands WHERE numero = 'M-01'`))[0].id;
+    for (const t of ["festStandPagos", "festStandReservas", "festStandCashea", "pagosBinanceUsados"]) await db.execute(sql.raw(`DELETE FROM ${t}`));
+    const r: any = await db.execute(sql`INSERT INTO festStandReservas (standId, tipo, precio, negocio, contacto, email, whatsapp, modalidad, estado, pagado) VALUES (${m}, 'mercader', 299, 'Tienda Secreta', 'Ana', 'ana@privado.test', '0414', 'abono', 'apartado', 149.5)`);
+    await db.execute(sql`INSERT INTO festStandPagos (reservaId, monto, metodo, referencia, estado) VALUES (${r[0].insertId}, 149.5, 'pago_movil', '1', 'aprobado'), (${r[0].insertId}, 50, 'crypto', 'PRUEBA0001', 'pendiente')`);
+    await db.execute(sql`INSERT INTO festStandCashea (reservaId, cedula, total, inicial, orderId, estado) VALUES (${r[0].insertId}, 'V1', 322.92, 149.5, 'VIEJA', 'por_confirmar')`);
+  });
+  beforeEach(() => {
+    correo.enviados.length = 0; registro = [];
+    for (const m of ["log", "warn", "error"] as const) vi.spyOn(console, m).mockImplementation((...a) => { registro.push(a.map(String).join(" ")); });
+  });
+  afterEach(() => { vi.restoreAllMocks(); });
+  afterAll(async () => { await (await import("./esquemaStands")).prepararEsquema(); for (const t of ["festStandPagos", "festStandReservas", "festStandCashea"]) await db.execute(sql.raw(`DELETE FROM ${t}`)); });
+
+  it("desde las tablas de hoy: agrega lo nuevo, no cambia ni una fila, y repetirlo no hace nada", async () => {
+    await comoEnMain(); const antes = await foto();
+    for (let i = 0; i < 3; i++) { const { e } = await servidor(); await e.prepararEsquema(); expect(await foto()).toBe(antes); }
+    for (const t of TABLAS_NUEVAS) expect(await existe(t)).toBe(true);
+    expect((await todas(sql`SELECT valor FROM festStandsMeta WHERE clave = 'esquema'`))[0].valor).toBe("1");
+  });
+
+  it("cinco servidores arrancan a la vez sobre las tablas de hoy: todos terminan listos", async () => {
+    await comoEnMain(); const antes = await foto();
+    const s = []; for (let i = 0; i < 5; i++) s.push(await servidor());
+    await Promise.all(s.map(x => x.e.prepararEsquema()));
+    expect(s.map(x => x.estado.esquemaListo())).toEqual([true, true, true, true, true]);
+    expect(await foto()).toBe(antes);
+    expect((await todas(sql`SELECT COUNT(DISTINCT INDEX_NAME) AS n FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'festStandPagos' AND COLUMN_NAME = 'clave'`))[0].n).toBe(1);
+  });
+
+  it("completa lo que otro servidor dejó a medias", async () => {
+    await comoEnMain();
+    await db.execute(sql`ALTER TABLE festStandPagos ADD COLUMN clave varchar(64) NULL`);   // se cayó antes de la clave única
+    const { e } = await servidor(); await e.prepararEsquema();
+    await db.execute(sql`UPDATE festStandPagos SET clave = 'x' ORDER BY id LIMIT 1`);
+    await expect(db.execute(sql`INSERT INTO festStandPagos (reservaId, monto, metodo, clave) VALUES (0, 1, 'x', 'x')`)).rejects.toThrow();
+    await db.execute(sql`UPDATE festStandPagos SET clave = NULL`);
+  });
+
+  it("no da por buena una tabla sin transacciones ni una sin su clave única", async () => {
+    const { e, estado } = await servidor();
+    await db.execute(sql`ALTER TABLE festAvisosTurno ENGINE = MyISAM`);
+    await expect(e.prepararEsquema()).rejects.toThrow("festAvisosTurno"); expect(estado.esquemaListo()).toBe(false);
+    await db.execute(sql`ALTER TABLE festAvisosTurno ENGINE = InnoDB`);
+    await db.execute(sql`ALTER TABLE festAvisosTelegram DROP INDEX uniq_aviso_evento`);
+    await expect(e.prepararEsquema()).rejects.toThrow("festAvisosTelegram.evento (clave única)");
+    await db.execute(sql`ALTER TABLE festAvisosTelegram ADD UNIQUE KEY uniq_aviso_evento (evento)`);
+    await e.prepararEsquema(); expect(estado.esquemaListo()).toBe(true);
+  });
+
+  it("con la tabla ocupada se rinde pronto en vez de dejar la web esperando, y luego lo logra", async () => {
+    await comoEnMain(); const antes = await foto(), { e, estado } = await servidor();
+    const t0 = Date.now();
+    await ocupando("festStandPagos", async () => { await expect(e.prepararEsquema(1)).rejects.toThrow(); });
+    expect(Date.now() - t0).toBeLessThan(4000);
+    expect(estado.esquemaListo()).toBe(false);
+    expect(await existe("festStandPagos", "clave")).toBe(false); expect(await foto()).toBe(antes);
+    await e.prepararEsquema(); expect(estado.esquemaListo()).toBe(true);
+  });
+
+  it("al arrancar con la base mala: rutas en 503, avisos sin arrancar, alerta sin datos, y se abre sola al repararse", async () => {
+    await comoEnMain(); await db.execute(sql`ALTER TABLE festStandCashea ENGINE = MyISAM`);
+    const { e, estado, trpc } = await servidor(); e.ritmoEsquema.baseS = 0.2; let arrancaron = 0;
+    try {
+      expect(await e.arrancarEsquema([() => { arrancaron++; }])).toBe(false);
+      for (const f of [() => trpc.stands.saldo({ clave: "x" }), () => trpc.stands.mios(), () => trpc.boletosOnline.verificar({ clave: "a".repeat(20), transactionId: "12345678" })]) await expect(f()).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+      await expect(trpc.stands.saldo({ clave: "x" })).rejects.toThrow("No repitas tu pago");
+      expect((await trpc.stands.publico()).stands.length).toBeGreaterThan(0);              // la lista de mesas sigue abierta
+      await vi.waitFor(() => expect(correo.enviados).toHaveLength(1), 5000);
+      expect(arrancaron).toBe(0);
+      await db.execute(sql`ALTER TABLE festStandCashea ENGINE = InnoDB`);
+      await vi.waitFor(() => expect(estado.esquemaListo()).toBe(true), 8000);
+      await vi.waitFor(() => expect(correo.enviados).toHaveLength(2), 2000);               // una de cierre y una de vuelta, aunque fallara más veces
+      expect(arrancaron).toBe(1);
+      await expect(trpc.stands.saldo({ clave: "x" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      const dicho = JSON.stringify(correo.enviados) + registro.join("\\n");
+      expect(dicho).toContain("festStandCashea"); expect(dicho).toContain("ALERTA");
+      const u = new URL(URL_PRUEBAS!);
+      for (const x of ["Tienda Secreta", "ana@privado.test", u.password, u.host, "SELECT ", "ALTER TABLE", "Failed query"]) expect(dicho).not.toContain(x);
+    } finally { e.detenerEsquema(); await db.execute(sql`ALTER TABLE festStandCashea ENGINE = InnoDB`); }
+  }, 20_000);
+
+  it("si la base no responde al arrancar, no espera para siempre", async () => {
+    const { e } = await servidor(); const t0 = Date.now();
+    await e.prepararEsquema(); e.ritmoEsquema.baseS = 60;
+    const { conCandadoDb } = await import("./conexion"); let soltar!: () => void;
+    const otro = conCandadoDb("esquema-stands", 1, () => new Promise<void>(r => { soltar = r; })); await new Promise(r => setTimeout(r, 200));
+    const lento = await servidor();
+    expect(await lento.e.arrancarEsquema([], 500)).toBe(false);
+    expect(Date.now() - t0).toBeLessThan(10_000);
+    soltar(); await otro; await vi.waitFor(() => expect(lento.estado.esquemaListo()).toBe(true), 5000);
+    lento.e.detenerEsquema(); e.detenerEsquema();
+  }, 20_000);
+});

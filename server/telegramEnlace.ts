@@ -17,7 +17,7 @@
 import crypto from "crypto";
 import { sql } from "drizzle-orm";
 import { getDb } from "./db";
-import { conCandado } from "./candado";
+import { conCandadoDb } from "./conexion";
 import { BOT, configAvisos, huellaToken, identidadDelBot, llamarTelegram } from "./avisosTelegram";
 
 const VIGENCIA_MIN = 10;
@@ -58,7 +58,8 @@ export async function comprobarEnlace(admin: number): Promise<Enlace> {
   if (!f) throw new Error("Pide un enlace nuevo");
   if (!Number(f.vigente) || Number(f.comprobaciones) >= MAX_COMPROBACIONES) throw new Error("El enlace venció. Pide uno nuevo.");
   await db.execute(sql`UPDATE festAvisosEnlaces SET comprobaciones = comprobaciones + 1 WHERE id = ${f.id}`);
-  if (!f.chatId) await conCandado("telegram-mensajes", () => leerMensajes(token, tokenHuella));
+  // Telegram no deja leer a dos a la vez: uno solo entre todos los servidores. Mientras espera, el otro pudo encontrar mi código
+  if (!f.chatId) await conCandadoDb("telegram-mensajes", 15, async () => { if (!(await mio())?.chatId) await leerMensajes(token, tokenHuella); });
   const r = await mio();
   return r?.id === f.id && r.chatId ? { encontrado: true, chatId: String(r.chatId), nombre: String(r.nombre ?? ""), yaConfigurado: String(r.chatId) === chat } : { encontrado: false };
 }
