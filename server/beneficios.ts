@@ -107,7 +107,7 @@ export const PLANTILLA_2027 = [
 /** El evento oficial */
 export const EVENTO_2027 = { name: "Isekai World Fest 2027", startDate: "2027-08-14", endDate: "2027-08-15", location: "Maracaibo" };
 
-/** Qué se borraría al reiniciar (para mostrarlo antes de confirmar) */
+/** Cuántos eventos, boletos, tipos y actividades hay. Solo lee: el reinicio masivo ya no existe */
 export async function conteoReinicio() {
   const db = await getDb();
   if (!db) return { eventos: 0, boletos: 0, vendidos: 0, tipos: 0, actividades: 0, misionesTienda: 0 };
@@ -120,28 +120,6 @@ export async function conteoReinicio() {
     actividades: await n(sql`SELECT COUNT(*) AS n FROM levelActivities WHERE storeId IS NULL`),
     misionesTienda: await n(sql`SELECT COUNT(*) AS n FROM levelActivities WHERE storeId IS NOT NULL`),
   };
-}
-
-/**
- * Borra TODOS los eventos con sus boletos, ventas, ingresos y experiencia, y
- * deja uno solo: el Isekai World Fest 2027 con sus cuatro boletos.
- * Se conservan las tiendas, el equipo y las misiones que ya escribieron las
- * tiendas con stand (pasan al evento nuevo).
- */
-export async function reiniciarCon2027() {
-  const db = await getDb();
-  if (!db) throw new Error("Base de datos no disponible");
-  const antes = await conteoReinicio();
-  for (const t of ["levelRankUps", "levelGrants", "levelProgress", "ticketCheckins", "ticketCanjes", "eventTickets", "ticketTypes"]) {
-    await db.execute(sql.raw(`DELETE FROM \`${t}\``));
-  }
-  await db.execute(sql`DELETE FROM levelActivities WHERE storeId IS NULL`);
-  await db.execute(sql`DELETE FROM events`);
-  await db.execute(sql`INSERT INTO events (name, startDate, endDate, location, active) VALUES (${EVENTO_2027.name}, ${EVENTO_2027.startDate + " 12:00:00"}, ${EVENTO_2027.endDate + " 12:00:00"}, ${EVENTO_2027.location}, true)`);
-  const [[ev]] = await db.execute(sql`SELECT id FROM events ORDER BY id DESC LIMIT 1`) as unknown as [[{ id: number }]];
-  await db.execute(sql`UPDATE levelActivities SET eventId = ${ev.id} WHERE storeId IS NOT NULL`);
-  await cargarPlantilla2027(ev.id);
-  return { ok: true, eventId: ev.id, borrado: antes };
 }
 
 /**

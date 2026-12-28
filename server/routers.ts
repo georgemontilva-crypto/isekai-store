@@ -2386,14 +2386,12 @@ export const appRouter = router({
     plantilla2027: adminProcedure
       .input(z.object({ eventId: z.number() }))
       .mutation(({ input }) => cargarPlantilla2027(input.eventId).catch(e => { throw new TRPCError({ code: "BAD_REQUEST", message: mensajeSeguro(e) }); })),
-    /** Reinicio: borra todos los eventos y deja solo el Fest 2027 con sus boletos */
+    /** Conteo de lo que hay en la boletería. Solo lee; se conserva por compatibilidad */
     conteoReinicio: adminProcedure.query(async () => (await import("./beneficios")).conteoReinicio()),
+    /** Deshabilitado para todos los roles: la ruta sigue solo para responder a clientes antiguos, y no borra nada */
     reiniciar2027: adminProcedure
       .input(z.object({ confirmo: z.literal("BORRAR") }))
-      .mutation(async () => {
-        try { return await (await import("./beneficios")).reiniciarCon2027(); }
-        catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
-      }),
+      .mutation(() => { throw new TRPCError({ code: "FORBIDDEN", message: "El reinicio masivo está deshabilitado para proteger el historial del evento." }); }),
     /** Participantes del sorteo VIP */
     sorteo: adminProcedure
       .input(z.object({ eventId: z.number() }))

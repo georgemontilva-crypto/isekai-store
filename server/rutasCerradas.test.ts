@@ -53,6 +53,21 @@ describe("rutas de pagos con la base sin comprobar", () => {
     sospechar("mysql=1142");
     for (const r of ["stands.aprobarPago", "tickets.vender"]) expect((await llamar(r)).status).toBe(503);
   });
+  it("el reinicio masivo está deshabilitado: administrador y gestor del Fest reciben 403 sin tocar la base", async () => {
+    // Sin base a propósito: aunque la ruta volviera a borrar, aquí no habría nada a lo que llegar
+    const base = vi.spyOn(await import("./db"), "getDb").mockResolvedValue(null);
+    const como = (q: "admin" | "gestorFest") => appRouter.createCaller({ user: QUIEN[q] } as any).tickets;
+    try {
+      for (const q of ["admin", "gestorFest"] as const) {
+        abrir(); await expect(como(q).reiniciar2027({ confirmo: "BORRAR" })).rejects.toMatchObject({ code: "FORBIDDEN", message: "El reinicio masivo está deshabilitado para proteger el historial del evento." });
+        cerrar(); await expect(como(q).reiniciar2027({ confirmo: "BORRAR" })).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE", message: AVISO_BOLETERIA });
+      }
+      expect(base).not.toHaveBeenCalled();
+      // El espía sí ve la base: el conteo, que solo lee, pasa por ella
+      expect(await como("gestorFest").conteoReinicio()).toMatchObject({ eventos: 0, boletos: 0 }); expect(base).toHaveBeenCalledTimes(1);
+      expect(await import("./beneficios")).not.toHaveProperty("reiniciarCon2027");
+    } finally { base.mockRestore(); }
+  });
   it("el adminProcedure de _core también espera a la base, después del rol", async () => {
     const r = router({ avisosPagos: router({ x: adminProcedure.query(() => 1) }) }), como = (user: any) => r.createCaller({ user } as any).avisosPagos.x();
     cerrar(); await expect(como(QUIEN.cliente)).rejects.toMatchObject({ code: "FORBIDDEN" }); await expect(como(QUIEN.admin)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });

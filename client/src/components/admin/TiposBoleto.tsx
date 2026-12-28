@@ -40,23 +40,7 @@ export default function TiposBoleto({ evento }: { evento: { id: number; name: st
     onError: e => toast.error(e.message),
   });
 
-  const { data: conteo } = trpc.tickets.conteoReinicio.useQuery();
-  const reiniciar = trpc.tickets.reiniciar2027.useMutation({
-    onSuccess: () => { toast.success("Listo: quedó solo el Isekai World Fest 2027 con sus 4 boletos"); void utils.invalidate(); },
-    onError: e => toast.error(e.message),
-  });
-  const pedirReinicio = async () => {
-    const c = conteo;
-    const detalle = c ? `Se borran para siempre ${c.eventos} ${c.eventos === 1 ? "evento" : "eventos"}, ${c.boletos} boletos generados (${c.vendidos} vendidos, con su asistencia y su EXP), ${c.tipos} tipos de boleto y ${c.actividades} actividades oficiales del Level Pass. ` : "";
-    if (await confirmar({ titulo: "Reiniciar con el Fest 2027", mensaje: `${detalle}Queda un solo evento: Isekai World Fest 2027 (14 y 15 de agosto) con sus 4 boletos. Las tiendas, el equipo y las misiones de las tiendas se conservan. No se puede deshacer.`, confirmar: "Borrar todo y reiniciar", peligro: true })) reiniciar.mutate({ confirmo: "BORRAR" });
-  };
-  const botonReinicio = (
-    <button onClick={pedirReinicio} disabled={reiniciar.isPending} className="flex w-full items-center justify-center gap-2 rounded-full border border-[#f87171]/40 py-3 text-[13.5px] font-semibold text-[#fca5a5]">
-      {reiniciar.isPending && <Loader2 size={15} className="animate-spin" />} Borrar todos los eventos y dejar solo el Fest 2027
-    </button>
-  );
-
-  if (!evento) return <div className="flex flex-col gap-3"><p className="py-6 text-center text-sm text-[var(--iw-text-muted)]">Crea o elige un evento primero.</p>{botonReinicio}</div>;
+  if (!evento) return <p className="py-6 text-center text-sm text-[var(--iw-text-muted)]">Crea o elige un evento primero.</p>;
 
   const todos = tipos as Tipo[];
   // Los eliminados con ventas se archivan: no estorban, pero se pueden recuperar
@@ -167,7 +151,6 @@ export default function TiposBoleto({ evento }: { evento: { id: number; name: st
       </button>
 
       {editando && <EditarTipo tipo={editando} eventId={evento.id} onCerrar={() => setEditando(null)} onListo={() => { refrescar(); setEditando(null); }} />}
-      <div className="mt-4">{botonReinicio}</div>
     </div>
   );
 }
