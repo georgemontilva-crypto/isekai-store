@@ -6,7 +6,7 @@ import { stores, users, levelActivities, eventTickets, events } from "../drizzle
 import { conCandado } from "./candado";
 import type { Ejecutor } from "./conexion";
 import { enTransaccion } from "./transaccion";
-import { reclamarReferencia } from "./binancePay";
+import { reclamarReferencia, type Evidencia } from "./binancePay";
 import { resumenDe } from "./errores";
 import { io } from "./_core/socket";
 import { boleteriaConectada } from "./boleteriaEnlace";
@@ -328,7 +328,7 @@ export async function comprarMisionesExtra(t: TiendaPlan, d: { cantidad: number;
         const idExtra = Number((ins as any)?.[0]?.insertId);
         const { verificarPagoBinance } = await import("./binancePay");
         const v = await verificarPagoBinance({ transactionId: d.referencia, montoUsd: monto, usos: [`mision-extra:${idExtra}`] });
-        if (v.ok) { await revisarExtra(idExtra, true); return { ok: true, monto, aprobado: true }; }
+        if (v.ok) { await revisarExtra(idExtra, true, v.evidencia); return { ok: true, monto, aprobado: true }; }
       } catch (e: any) { console.warn(`[StandTiendas] verificación Binance: ${resumenDe(e)}`); }
     }
     try {
@@ -350,15 +350,17 @@ export async function panelExtras() {
     .map(c => ({ ...c, monto: Number(c.monto), cantidad: Number(c.cantidad) }));
 }
 
-export async function revisarExtra(id: number, aprobar: boolean) {
+export async function revisarExtra(id: number, aprobar: boolean, evidencia?: Evidencia) {
   const db = await getDb();
   if (!db) throw new Error("Base de datos no disponible");
   const [c] = filas<any>(await db.execute(sql`SELECT * FROM festMisionExtras WHERE id = ${id} LIMIT 1`));
   if (!c) throw new Error("Compra no encontrada");
   if (c.estado !== "pendiente") return { ok: true, yaEstaba: true };
   const cambiada = await enTransaccion(async tx => {
-    // Una transacción de Binance paga una sola cosa, la apruebe quien la apruebe
-    if (aprobar) await reclamarReferencia(tx, { metodo: c.metodo, referencia: c.referencia, monto: Number(c.monto), usos: [`mision-extra:${id}`] });
+    // Primero la fila: si alguien ya la aprobó o la rechazó, no se gasta la transacción
+    const [c] = filas<any>(await tx.execute(sql`SELECT estado, metodo, referencia, monto FROM festMisionExtras WHERE id = ${id} FOR UPDATE`));
+    if (c?.estado !== "pendiente") return false;
+    if (aprobar) await reclamarReferencia(tx, { metodo: c.metodo, referencia: c.referencia, monto: Number(c.monto), usos: [`mision-extra:${id}`], evidencia });
     const [res] = await tx.execute(sql`UPDATE festMisionExtras SET estado = ${aprobar ? "aprobado" : "rechazado"}, revisadoEn = NOW() WHERE id = ${id} AND estado = 'pendiente'`) as any;
     return Boolean(res?.affectedRows);
   });

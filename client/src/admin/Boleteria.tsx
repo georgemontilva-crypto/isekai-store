@@ -37,9 +37,9 @@ const NOTA: Record<string, string> = {
   binance_no_encontrado: "Binance: ese número de transacción no aparece en la cuenta.", binance_monto_menor: "Binance: el pago es por menos del total.",
   binance_ya_usado: "Binance: ese número ya se usó en otra compra.", binance_moneda: "Binance: el pago no es en USDT.",
   binance_no_es_ingreso: "Binance: esa transacción no es un pago recibido.", binance_formato: "Binance: el número no tiene un formato válido.",
-  binance_error: "Binance no respondió: revísalo a mano.", binance_sin_configurar: "La verificación automática de Binance está sin configurar.",
+  binance_error: "Binance no respondió: revísalo a mano.", binance_sin_configurar: "La aprobación automática de Binance está apagada: revísalo a mano.",
 };
-type Orden = { id: number; nombre: string; apellido: string; email: string; telefono: string; cantidad: number; tipoNombre: string; metodo: string; referencia: string | null; comprobanteUrl: string | null; monto: string | number; estado: string; verificacion: string | null };
+type Orden = { id: number; nombre: string; apellido: string; email: string; telefono: string; cantidad: number; tipoNombre: string; metodo: string; referencia: string | null; comprobanteUrl: string | null; monto: string | number; estado: string; verificacion: string | null; sinBoletos?: boolean };
 
 function ComprasWeb() {
   const utils = trpc.useUtils();
@@ -50,7 +50,8 @@ function ComprasWeb() {
   const [abierta, setAbierta] = useState<number | null>(null);
   const [historial, setHistorial] = useState(false);
   const lista = (ordenes.data ?? []) as unknown as Orden[];
-  const pendientes = lista.filter(o => o.estado === "pendiente"), resto = lista.filter(o => o.estado !== "pendiente");
+  const porHacer = (o: Orden) => o.estado === "pendiente" || Boolean(o.sinBoletos);
+  const pendientes = lista.filter(porHacer), resto = lista.filter(o => !porHacer(o));
 
   return (
     <Panel title="Compras por la web" lead="Las de Binance verificadas se aprueban solas. Aquí quedan las que hay que revisar a mano.">
@@ -63,9 +64,16 @@ function ComprasWeb() {
                 <button type="button" className="ped__fila" aria-expanded={esta} onClick={() => setAbierta(esta ? null : o.id)}>
                   <span className="ped__quien"><strong>{o.nombre} {o.apellido}</strong><span className="rows__side">{dinero(o.monto)}</span></span>
                   <span className="ped__pidio">{o.cantidad} × {o.tipoNombre}</span>
-                  <span className="ped__pie-fila"><small>{METODO[o.metodo] ?? o.metodo} · ref. {o.referencia || "sin referencia"}</small><span className="ped__insignias"><Badge tone="hot">Por revisar</Badge></span></span>
+                  <span className="ped__pie-fila"><small>{METODO[o.metodo] ?? o.metodo} · ref. {o.referencia || "sin referencia"}</small><span className="ped__insignias"><Badge tone="hot">{o.sinBoletos ? "Aprobada sin boletos" : "Por revisar"}</Badge></span></span>
                 </button>
-                {esta && (
+                {esta && o.sinBoletos && (
+                  <div className="ped__ficha"><div className="ped__paso">
+                    <h3>Faltan sus boletos</h3>
+                    <p>El pago se aprobó, pero la emisión se cortó. Emítelos ahora: le llegan por correo a {o.email} y no se vuelve a cobrar.</p>
+                    <button className="btn btn--small" type="button" disabled={revisar.isPending} onClick={() => revisar.mutate({ id: o.id, aprobar: true })}>Emitir y enviar boletos</button>
+                  </div></div>
+                )}
+                {esta && !o.sinBoletos && (
                   <div className="ped__ficha">
                     <div className="ped__paso">
                       <h3>Revisa el pago</h3>
@@ -73,7 +81,7 @@ function ComprasWeb() {
                       {o.verificacion && NOTA[o.verificacion] && <p className="fes__aviso">{NOTA[o.verificacion]}</p>}
                       {o.comprobanteUrl ? <a className="ped__comprobante" href={o.comprobanteUrl} target="_blank" rel="noreferrer"><img src={o.comprobanteUrl} alt="Comprobante de pago" loading="lazy" /><span>Abrir comprobante</span></a> : <span className="pa-tenue">Sin comprobante</span>}
                       <div className="eq-acciones">
-                        <button className="btn btn--small" type="button" disabled={revisar.isPending} onClick={() => revisar.mutate({ id: o.id, aprobar: true })}>Aprobar y enviar boletos</button>
+                        <button className="btn btn--small" type="button" disabled={revisar.isPending} onClick={() => revisar.mutate({ id: o.id, aprobar: true, vista: o.referencia ?? "" })}>Aprobar y enviar boletos</button>
                         <Confirmar texto="Rechazar" pregunta="¿Rechazar esta compra?" si="Sí, rechazar" disabled={revisar.isPending} onSi={() => revisar.mutate({ id: o.id, aprobar: false })} />
                       </div>
                     </div>

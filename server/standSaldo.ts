@@ -198,7 +198,7 @@ export async function reportarPagoSaldo(clave: string, d: { monto: number; metod
       const { verificarPagoBinance, MENSAJE_BINANCE } = await import("./binancePay");
       const v = await verificarPagoBinance({ transactionId: d.referencia, montoUsd: monto, usos: [`stand-pago:${pagoId}`] });
       if (v.ok) {
-        const res = await aprobarPago(pagoId, undefined, true);
+        const res = await aprobarPago(pagoId, undefined, { evidencia: v.evidencia });
         return { ok: true, aprobado: true, completo: Boolean((res as any).completo), monto, aviso: null as string | null };
       }
       aviso = MENSAJE_BINANCE[v.motivo] ?? null;

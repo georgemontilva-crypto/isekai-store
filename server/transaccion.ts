@@ -8,6 +8,8 @@ type Base = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 export type Tx = Parameters<Parameters<Base["transaction"]>[0]>[0];
 
 const INTERBLOQUEO = 1213;
+/** Falta una tabla o una columna, o el usuario perdió un permiso: no es un fallo pasajero */
+const FALTA_ALGO = new Set([1146, 1054, 1044, 1142, 1143]);
 
 /**
  * Varias escrituras que valen todas o ninguna. Si MySQL la elige para romper un
@@ -27,7 +29,7 @@ export async function enTransaccion<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
       if (n !== INTERBLOQUEO || intento >= 5) {
         // El error de MySQL trae la consulta con los datos de la tienda: ni al navegador ni al registro
         console.error(`[Base] transacción deshecha: mysql=${n}`);
-        if (n === 1146 || n === 1054) sospechar(`mysql=${n}`); // falta una tabla o una columna
+        if (FALTA_ALGO.has(n)) sospechar(`mysql=${n}`);
         throw Object.assign(new Error("No se pudo guardar y no quedó nada a medias. Intenta de nuevo."), { errno: n, seguro: true });
       }
       await new Promise(r => setTimeout(r, Math.random() * 40 * intento));

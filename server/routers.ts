@@ -4,7 +4,7 @@ import { eq, desc, like } from "drizzle-orm";
 import { COOKIE_NAME } from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
-import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
+import { conEsquema, conSesion, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { appsActivas, appDeHost } from "./_core/apps";
 import { abrirSesionPorCorreo } from "./_core/oauth";
 import * as puerta from "./accesoApp";
@@ -140,7 +140,7 @@ function validateUpload(contentType: string, buffer: Buffer, { svg = false }: { 
 
 // Admin guard middleware
 // El administrador puede todo; un gestor, solo las rutas de sus apps (server/permisosAdmin.ts)
-const adminProcedure = protectedProcedure.use(async ({ ctx, next, type, path, getRawInput }) => {
+const adminProcedure = conSesion.use(async ({ ctx, next, type, path, getRawInput }) => {
   if (ctx.user.role !== "admin") {
     const input = path === "settings.upsert" ? await getRawInput().catch(() => undefined) : undefined;
     if (!puedeUsarRuta(ctx.user as any, path, input)) throw new TRPCError({ code: "FORBIDDEN", message: "No tienes permiso para esta parte del panel" });
@@ -150,7 +150,7 @@ const adminProcedure = protectedProcedure.use(async ({ ctx, next, type, path, ge
   // instante: se olvidan los permisos guardados de todo el equipo
   if (type === "mutation") limpiarPermisos();
   return r;
-});
+}).use(conEsquema);
 
 /**
  * Permisos del equipo: se comprueban en cada uso con los datos actuales (ver
@@ -1425,10 +1425,10 @@ export const appRouter = router({
     // ── Administrador ──
     ordenes: adminProcedure.query(async () => (await import("./boletosOnline")).panelOrdenes()),
     revisar: adminProcedure
-      .input(z.object({ id: z.number().int().positive(), aprobar: z.boolean() }))
+      .input(z.object({ id: z.number().int().positive(), aprobar: z.boolean(), vista: z.string().max(120).default("") }))
       .mutation(async ({ input }) => {
         const m = await import("./boletosOnline");
-        try { return input.aprobar ? await m.aprobarOrden(input.id) : await m.rechazarOrden(input.id); }
+        try { return input.aprobar ? await m.aprobarOrden(input.id, { vista: input.vista }) : await m.rechazarOrden(input.id); }
         catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
       }),
   }),
@@ -1591,13 +1591,25 @@ export const appRouter = router({
       }),
     panel: adminProcedure.query(async () => (await import("./stands")).panelStands()),
     aprobarPago: adminProcedure
-      .input(z.object({ pagoId: z.number().int().positive(), monto: z.number().positive().max(100000).optional() }))
+      .input(z.object({ pagoId: z.number().int().positive(), monto: z.number().positive().max(100000).optional(), vista: z.string().max(120).default("") }))
       .mutation(async ({ input }) => {
-        try { return await (await import("./stands")).aprobarPago(input.pagoId, input.monto); }
+        try { return await (await import("./stands")).aprobarPago(input.pagoId, input.monto, { vista: input.vista }); }
         catch (e: any) { throw new TRPCError({ code: "CONFLICT", message: e.message }); }
       }),
     rechazarPago: adminProcedure.input(z.object({ pagoId: z.number().int().positive() }))
       .mutation(async ({ input }) => (await import("./stands")).rechazarPago(input.pagoId)),
+    /** ¿Está puesta la conexión con Binance? Solo dice sí o no, nunca el valor */
+    estadoBinance: adminProcedure.query(async ({ ctx }) => {
+      if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN", message: "Solo para el administrador con acceso completo" });
+      const b = await import("./binancePay");
+      return { claves: b.binanceConfigurado(), automatica: b.automaticaEncendida() };
+    }),
+    /** Prueba de solo lectura: no toca pagos ni enciende la aprobación automática */
+    probarBinance: adminProcedure.mutation(async ({ ctx }) => {
+      if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN", message: "Solo para el administrador con acceso completo" });
+      if (!limitarPorUsuario("binance-prueba", 6, 60 * 60 * 1000)) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Demasiadas pruebas. Espera una hora." });
+      return (await import("./binancePay")).probarBinance();
+    }),
     /** Corregir el número de transacción de un pago de Binance que no se puede aprobar. Queda anotado quién y por qué */
     conciliarBinance: adminProcedure
       .input(z.object({ pagoId: z.number().int().positive(), referencia: z.string().trim().min(8).max(120).optional(), motivo: z.string().trim().min(5).max(300) }))

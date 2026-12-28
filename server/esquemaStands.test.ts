@@ -2,8 +2,9 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 
-const correo = vi.hoisted(() => ({ enviados: [] as { title: string; content: string }[] }));
-vi.mock("./_core/notification", async original => ({ ...(await original<object>()), sendEmail: vi.fn(async () => true), notifyOwner: vi.fn(async (p: any) => { correo.enviados.push(p); return true; }) }));
+vi.mock("./_core/notification", async original => ({ ...(await original<object>()), sendEmail: vi.fn(async () => true) }));
+const correo = vi.hoisted(() => ({ tipos: [] as string[], resultado: "enviada" as string }));
+vi.mock("./alertaEsquema", async original => ({ ...(await original<object>()), alertarEsquema: vi.fn(async (t: string) => { correo.tipos.push(t); return correo.resultado; }) }));
 
 const URL_PRUEBAS = process.env.TEST_DATABASE_URL;
 describe.skipIf(!URL_PRUEBAS)("esquema de los pagos de stands (base de datos)", () => {
@@ -35,7 +36,7 @@ describe.skipIf(!URL_PRUEBAS)("esquema de los pagos de stands (base de datos)", 
     await db.execute(sql`INSERT INTO festStandCashea (reservaId, cedula, total, inicial, orderId, estado) VALUES (${r[0].insertId}, 'V1', 322.92, 149.5, 'VIEJA', 'por_confirmar')`);
   });
   beforeEach(() => {
-    correo.enviados.length = 0; registro = [];
+    correo.tipos.length = 0; correo.resultado = "enviada"; registro = [];
     for (const m of ["log", "warn", "error"] as const) vi.spyOn(console, m).mockImplementation((...a) => { registro.push(a.map(String).join(" ")); });
   });
   afterEach(() => { vi.restoreAllMocks(); });
@@ -95,19 +96,32 @@ describe.skipIf(!URL_PRUEBAS)("esquema de los pagos de stands (base de datos)", 
       for (const f of [() => trpc.stands.saldo({ clave: "x" }), () => trpc.stands.mios(), () => trpc.boletosOnline.verificar({ clave: "a".repeat(20), transactionId: "12345678" })]) await expect(f()).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
       await expect(trpc.stands.saldo({ clave: "x" })).rejects.toThrow("No repitas tu pago");
       expect((await trpc.stands.publico()).stands.length).toBeGreaterThan(0);              // la lista de mesas sigue abierta
-      await vi.waitFor(() => expect(correo.enviados).toHaveLength(1), 5000);
+      await vi.waitFor(() => expect(correo.tipos).toEqual(["cerrado"]), 5000);
       expect(arrancaron).toBe(0);
       await db.execute(sql`ALTER TABLE festStandCashea ENGINE = InnoDB`);
       await vi.waitFor(() => expect(estado.esquemaListo()).toBe(true), 8000);
-      await vi.waitFor(() => expect(correo.enviados).toHaveLength(2), 2000);               // una de cierre y una de vuelta, aunque fallara más veces
+      await vi.waitFor(() => expect(correo.tipos).toEqual(["cerrado", "abierto"]), 2000);               // una de cierre y una de vuelta, aunque fallara más veces
       expect(arrancaron).toBe(1);
       await expect(trpc.stands.saldo({ clave: "x" })).rejects.toMatchObject({ code: "NOT_FOUND" });
-      const dicho = JSON.stringify(correo.enviados) + registro.join("\\n");
+      const dicho = registro.join("\\n");
       expect(dicho).toContain("festStandCashea"); expect(dicho).toContain("ALERTA");
       const u = new URL(URL_PRUEBAS!);
       for (const x of ["Tienda Secreta", "ana@privado.test", u.password, u.host, "SELECT ", "ALTER TABLE", "Failed query"]) expect(dicho).not.toContain(x);
     } finally { e.detenerEsquema(); await db.execute(sql`ALTER TABLE festStandCashea ENGINE = InnoDB`); }
   }, 20_000);
+
+  it("si el correo falla se reintenta un número limitado de veces, y no se manda el de vuelta si nunca salió el de cierre", async () => {
+    correo.resultado = "fallo"; await db.execute(sql`ALTER TABLE festStandCashea ENGINE = MyISAM`);
+    const { e, estado } = await servidor(); e.ritmoEsquema.baseS = 0.01;
+    try {
+      await e.arrancarEsquema([]);
+      await vi.waitFor(() => expect(correo.tipos).toHaveLength(5), 8000);
+      await new Promise(r => setTimeout(r, 400)); expect(correo.tipos).toHaveLength(5);
+      await db.execute(sql`ALTER TABLE festStandCashea ENGINE = InnoDB`);
+      await vi.waitFor(() => expect(estado.esquemaListo()).toBe(true), 15_000);
+      expect(correo.tipos.every(t => t === "cerrado")).toBe(true);
+    } finally { e.detenerEsquema(); await db.execute(sql`ALTER TABLE festStandCashea ENGINE = InnoDB`); }
+  }, 30_000);
 
   it("si la base no responde al arrancar, no espera para siempre", async () => {
     const { e } = await servidor(); const t0 = Date.now();

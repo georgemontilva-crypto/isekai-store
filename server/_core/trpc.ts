@@ -11,8 +11,11 @@ const t = initTRPC.context<TrpcContext>().create({
   errorFormatter: ({ shape, error }) => (esDeBase(error) || esDeBase(error.cause) ? { ...shape, message: ERROR_GENERICO, data: { ...shape.data, stack: undefined } } : shape),
 });
 
-/** Los pagos de stands esperan a que su base esté comprobada (esquemaStands.ts) */
-const conEsquema = t.middleware(({ path, next }) => {
+/**
+ * Los pagos de stands esperan a que su base esté comprobada (esquemaStands.ts). Va
+ * siempre después de la sesión y el rol: a quien no tiene permiso no se le dice cómo está.
+ */
+export const conEsquema = t.middleware(({ path, next }) => {
   if (necesitaEsquema(path) && !esquemaListo()) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: AVISO_CERRADO });
   return next();
 });
@@ -35,7 +38,9 @@ const requireUser = t.middleware(async opts => {
   });
 });
 
-export const protectedProcedure = t.procedure.use(requireUser).use(conEsquema);
+/** Con sesión, sin comprobar la base: solo para añadirle un rol y después `conEsquema` */
+export const conSesion = t.procedure.use(requireUser);
+export const protectedProcedure = conSesion.use(conEsquema);
 
 export const adminProcedure = t.procedure.use(
   t.middleware(async opts => {
@@ -52,4 +57,4 @@ export const adminProcedure = t.procedure.use(
       },
     });
   }),
-);
+).use(conEsquema);

@@ -7,6 +7,7 @@ import { useStandsSocket } from "@/hooks/useStandsSocket";
 import MapaStands, { type MesaPlano } from "@/components/fest/MapaStands";
 import { Panel, Badge, Confirmar, dinero, fecha, paraWhatsApp } from "./ui";
 import AvisosTelegram from "./AvisosTelegram";
+import ConexionBinance from "./ConexionBinance";
 
 /**
  * Stands del World Fest.
@@ -126,6 +127,7 @@ export default function Stands() {
             <>
               <WhatsappCashea numero={st.whatsapp} casheaActivo={st.casheaActivo} />
               {yo?.role === "admin" && <AvisosTelegram />}
+              {yo?.role === "admin" && <ConexionBinance />}
               <details className="sta__ajuste"><summary>Mesas a la venta</summary><Mesas mesas={mesas} alCambiar={refrescar} /></details>
               <details className="sta__ajuste"><summary>Plano del recinto</summary><Plano mesas={mesas} alCambiar={refrescar} /></details>
               {ordenes.length > 0 && <details className="sta__ajuste"><summary>Órdenes de Cashea hechas en la web</summary><OrdenesCashea ordenes={ordenes} alCambiar={refrescar} /></details>}
@@ -195,7 +197,7 @@ function FilaPago({ p, r, mesas, orden, alCambiar }: { p: Pago; r: Reserva; mesa
   const alFallar = (e: { message: string }) => toast.error(e.message, { duration: 8000 });
   const aprobar = trpc.stands.aprobarPago.useMutation({ onSuccess: x => { toast.success(x.completo ? "Pago aprobado: el stand quedó pagado" : "Pago aprobado: el stand quedó apartado"); alCambiar(); }, onError: alFallar });
   const rechazar = trpc.stands.rechazarPago.useMutation({ onSuccess: () => { toast.success("Pago rechazado"); alCambiar(); }, onError: alFallar });
-  const tomada = laTomoOtra(r, mesas), otro = aMonto(otroMonto), noVale = p.binance?.tipo === "usada" || p.binance?.tipo === "invalida";
+  const tomada = laTomoOtra(r, mesas), otro = aMonto(otroMonto), vista = p.referenciaRevisada ?? p.referencia ?? "", noVale = p.binance?.tipo === "usada" || p.binance?.tipo === "invalida";
   return (
     <li className={abierto ? "is-open" : undefined}>
       <button type="button" className="ped__fila" aria-expanded={abierto} onClick={() => setAbierto(v => !v)}>
@@ -213,10 +215,10 @@ function FilaPago({ p, r, mesas, orden, alCambiar }: { p: Pago; r: Reserva; mesa
             {p.referenciaRevisada && <p className="pa-tenue">Número corregido por el administrador: <strong>{p.referenciaRevisada}</strong>.</p>}
             {p.binance && <TransaccionBinance p={p} alCambiar={alCambiar} />}
             <div className="eq-acciones">
-              <button className="btn btn--small" type="button" disabled={aprobar.isPending || tomada || noVale} onClick={() => aprobar.mutate({ pagoId: p.id })}>Aprobar {dinero(p.monto)}</button>
+              <button className="btn btn--small" type="button" disabled={aprobar.isPending || tomada || noVale} onClick={() => aprobar.mutate({ pagoId: p.id, vista })}>Aprobar {dinero(p.monto)}</button>
               <Confirmar texto="Rechazar" pregunta={`¿Rechazar el pago de ${r.negocio}?`} si="Sí, rechazar" disabled={rechazar.isPending} onSi={() => rechazar.mutate({ pagoId: p.id })} />
             </div>
-            <form className="form form--inline" onSubmit={e => { e.preventDefault(); if (otro) aprobar.mutate({ pagoId: p.id, monto: otro }); else toast.error("Escribe el monto que llegó"); }}>
+            <form className="form form--inline" onSubmit={e => { e.preventDefault(); if (otro) aprobar.mutate({ pagoId: p.id, monto: otro, vista }); else toast.error("Escribe el monto que llegó"); }}>
               <label className="field"><span className="field__label">¿Llegó otro monto? (USD)</span><input value={otroMonto} onChange={e => setOtroMonto(e.target.value)} inputMode="decimal" placeholder={String(p.monto)} /></label>
               <button className="btn btn--ghost btn--small" type="submit" disabled={aprobar.isPending || tomada || noVale || !otro}>Aprobar con ese monto</button>
             </form>

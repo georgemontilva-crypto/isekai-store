@@ -4,7 +4,7 @@ import { PANEL_STANDS, configAvisos, llamarTelegram, segundosDeEspera, textoAvis
 
 vi.mock("./_core/notification", async original => ({ ...(await original<object>()), sendEmail: vi.fn(async () => true) }));
 const binance = vi.hoisted(() => ({ ok: false }));
-vi.mock("./binancePay", async original => ({ ...(await original<object>()), MENSAJE_BINANCE: {}, verificarPagoBinance: vi.fn(async () => (binance.ok ? { ok: true } : { ok: false, motivo: "no_encontrado" })) }));
+vi.mock("./binancePay", async original => ({ ...(await original<object>()), MENSAJE_BINANCE: {}, verificarPagoBinance: vi.fn(async () => (binance.ok ? { ok: true, evidencia: { clave: "REF998877", monto: 9999, moneda: "USDT", fecha: Date.now(), pagador: "" } } : { ok: false, motivo: "no_encontrado" })) }));
 
 // Valores inventados: ningún mensaje sale de aquí, Telegram está simulado
 const TOKEN = "123456789:PRUEBA_inventada_abcdefghijklmnopqrs", CHAT = "700000001";
@@ -324,7 +324,7 @@ describe.skipIf(!URL_PRUEBAS)("avisos de pagos (base de datos)", () => {
   });
 
   it("Binance: si se verifica solo, avisa validado; si no, espera antes de pedir revisión", async () => {
-    binance.ok = true;
+    binance.ok = true; process.env.BINANCE_AUTO_APPROVAL_ENABLED = "true";
     await solicitar(mesa, { metodo: "crypto" }); await quieto();
     expect(enviados().map(l => l.cuerpo.text.split("\n")[0])).toEqual(["✅ Abono validado"]);
     binance.ok = false; await solicitar(otra, { metodo: "crypto", referencia: "REF112233" }); await quieto();

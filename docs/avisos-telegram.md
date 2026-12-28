@@ -80,7 +80,25 @@ La transacción se anota en `pagosBinanceUsados` al aprobar, en la misma transac
 - Si la aprobación se deshace, la transacción queda libre para ese mismo pago.
 - El número se compara sin espacios, guiones ni mayúsculas, y también contra los pagos aprobados antes de este cambio.
 - Si dos tiendas reportan la misma, el panel lo dice. Sola solo se aprueba la primera que llegó.
+- La aprobación automática usa solo lo que Binance confirmó: número, monto, moneda y fecha. Si el número del pago cambia mientras tanto, no se aprueba.
+- Quien aprueba a mano aprueba el número que vio en pantalla; si otra persona lo cambió, tiene que recargar.
+- Con otro método (pago móvil, transferencia, Zelle), un número idéntico se bloquea solo si tiene forma de transacción de Binance. Los números cortos de otro banco no se confunden.
 - Un número mal escrito lo corrige un administrador con acceso completo, con motivo. Lo que reportó la tienda no se borra y el cambio queda en `festBinanceConciliaciones`.
+
+### Boletos en línea y misiones extra
+
+La transacción, el estado de la compra y sus boletos se guardan juntos o no se guarda nada. Las compras que el código anterior dejó aprobadas sin boletos salen en el panel como «Aprobada sin boletos», con un botón para emitirlos una sola vez.
+
+## Conexión con Binance
+
+| Variable | Para qué |
+|---|---|
+| `BINANCE_API_KEY`, `BINANCE_API_SECRET` | Clave de solo lectura. Con ellas solo funciona «Probar conexión» |
+| `BINANCE_AUTO_APPROVAL_ENABLED` | `true` para que apruebe pagos sola. Cualquier otro valor, o vacío, es apagado |
+
+En el panel, con acceso completo: Stands → Mesas y ajustes → Conexión con Binance → **Probar conexión**. Comprueba que Binance atienda desde el servidor, que se pueda leer el historial de pagos y que la clave sea de solo lectura. Devuelve un código, nunca pagos ni la clave.
+
+`http_451` significa que Binance no atiende desde la región del servidor. No se arregla con la clave ni con una IP fija: hay que seguir con revisión a mano.
 
 ## Arranque y base de datos
 
@@ -88,7 +106,8 @@ La transacción se anota en `pagosBinanceUsados` al aprobar, en la misma transac
 
 - Un solo servidor migra a la vez. Los pasos se pueden repetir y completan lo que otro dejó a medias.
 - Si la base no queda lista, los pagos de stands y sus avisos responden 503 y no arranca ningún envío. La portada, la tienda y la lista de mesas siguen abiertas.
-- Se reintenta solo, de 5 s a 5 min. Al segundo fallo llega un correo a `OWNER_EMAIL`, y otro cuando vuelve. Llevan el paso y un código, nunca datos ni consultas.
+- Se reintenta solo, de 5 s a 5 min. Si el usuario de la base pierde un permiso o desaparece una tabla en marcha, también se cierra.
+- **Correo, apagado por defecto.** Solo se envía si `SCHEMA_ALERTS_ENV` es igual al nombre del entorno en Railway (`RAILWAY_ENVIRONMENT_NAME`), así que una copia del entorno no lo manda. Sale uno al segundo fallo y otro al volver, aunque haya varios servidores. En las pruebas no sale nunca.
 - `GET /api/salud/stands` responde 200 o 503, para un vigilante externo.
 - Con los avisos encendidos, si un aviso no se puede anotar en la base, el pago tampoco se guarda: se intenta de nuevo. Que falle Telegram no afecta a los pagos.
 

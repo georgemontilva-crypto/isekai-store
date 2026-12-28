@@ -3,7 +3,7 @@
  *
  * Nada que dependa de ellas funciona hasta que la comprobación pasa: las rutas
  * responden 503 y los avisos no arrancan (esquemaEstado.ts). El resto de la web
- * sigue abierta. Si falla, se reintenta solo y se avisa al dueño por correo.
+ * sigue abierta. Si falla, se reintenta solo y, si se encendió, avisa por correo (alertaEsquema.ts).
  *
  *   - Cada paso se puede repetir y completa lo que otro dejó a medias.
  *   - Un solo servidor migra a la vez (candado de MySQL); los demás esperan y comprueban.
@@ -15,6 +15,7 @@ import { sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { conCandadoDb, Ocupado, type Ejecutor } from "./conexion";
 import { errnoDe } from "./errores";
+import { alertarEsquema } from "./alertaEsquema";
 import { alCerrarse, esquemaListo, estadoEsquema, ponerEsquema } from "./esquemaEstado";
 
 export const VERSION_ESQUEMA = 1;
@@ -54,6 +55,12 @@ export async function validarEsquema(ex: Ejecutor) {
   for (const u of UNICAS) { const [t, c] = u.split("."); if (!unicas.some(x => iguales(x.t, t) && iguales(x.c, c))) throw new EsquemaInvalido(`${u} (clave única)`); }
   for (const [n, q] of [["festAvisosTurno: su fila", sql`SELECT 1 FROM festAvisosTurno WHERE id = 1`], ["festStandsMeta: binance", sql`SELECT 1 FROM festStandsMeta WHERE clave = 'binance'`]] as const) {
     if (!filas(await ex.execute(q)).length) throw new EsquemaInvalido(n);
+  }
+  // ¿Se puede escribir? MySQL comprueba el permiso aunque no haya ninguna fila que tocar
+  for (const [t, cs] of Object.entries(COLUMNAS)) {
+    const c = cs.split(" ")[0];
+    await ex.execute(sql.raw(`INSERT INTO \`${t}\` SELECT * FROM \`${t}\` WHERE 1 = 0`));
+    await ex.execute(sql.raw(`UPDATE \`${t}\` SET \`${c}\` = \`${c}\` WHERE 1 = 0`));
   }
 }
 
@@ -95,14 +102,13 @@ const codigoDe = (e: any): string => (e instanceof Ocupado ? "otro servidor est�
 
 // ─── Arranque: reintentos y alerta ─────────────────────────────────────────
 const alListo: (() => void | Promise<unknown>)[] = [];
-let arrancado = false, intentando: Promise<void> | null = null, fallos = 0, alertado = false, reloj: ReturnType<typeof setTimeout> | null = null;
+let arrancado = false, intentando: Promise<void> | null = null, fallos = 0, alertado = false, correos = 0, reloj: ReturnType<typeof setTimeout> | null = null;
 export const ritmoEsquema = { baseS: 5 };
 export const esperaTras = (n: number) => Math.min(300, ritmoEsquema.baseS * 2 ** Math.max(0, n - 1));
 
-/** Por correo al dueño. Lleva el paso y un código; nunca la consulta, los datos ni la dirección de la base */
-async function alertar(titulo: string, texto: string) {
-  try { await (await import("./_core/notification")).notifyOwner({ title: titulo, content: texto }); }
-  catch { console.error("[Esquema] no se pudo enviar la alerta"); }
+/** El correo de vuelta se intenta hasta tres veces; el de cierre, en cada reintento de la base hasta cinco */
+async function avisarVuelta(n = 1) {
+  if ((await alertarEsquema("abierto")) === "fallo" && n < 3) setTimeout(() => void avisarVuelta(n + 1), ritmoEsquema.baseS * 1000 * n).unref();
 }
 
 function intentar(): Promise<void> {
@@ -111,8 +117,8 @@ function intentar(): Promise<void> {
     try {
       await prepararEsquema();
       console.log(`[Esquema] pagos de stands: listo (versión ${VERSION_ESQUEMA})`);
-      if (alertado) void alertar("Los pagos de stands volvieron a funcionar", "La base de datos quedó comprobada. No hace falta hacer nada.");
-      fallos = 0; alertado = false;
+      if (alertado) void avisarVuelta();
+      fallos = 0; alertado = false; correos = 0;
       for (const fn of alListo) void Promise.resolve().then(fn).catch((e: any) => console.error(`[Esquema] después de preparar: ${codigoDe(e)}`));
       if (!arrancado) { arrancado = true; alListo.length = 0; }
     } catch (e) {
@@ -121,9 +127,9 @@ function intentar(): Promise<void> {
       fallos++;
       const en = esperaTras(fallos);
       console.error(`[Esquema] ALERTA: pagos de stands y sus avisos CERRADOS. paso=${paso} ${codigo} intento=${fallos} siguiente=${en}s`);
-      if (fallos >= 2 && !alertado) {
-        alertado = true;
-        void alertar("Los pagos de stands están cerrados", `La base de datos no quedó lista (paso: ${paso}; motivo: ${codigo}). El resto de la web funciona. Se reintenta solo; si en unos minutos no llega otro correo diciendo que volvió, revisa los registros del servicio.`);
+      if (fallos >= 2 && !alertado && correos < 5) {
+        correos++;
+        void alertarEsquema("cerrado").then(r => { if (r === "enviada" || r === "ya_enviada") alertado = true; });
       }
       reloj = setTimeout(() => void intentar(), en * 1000); reloj.unref();
     }
@@ -145,5 +151,5 @@ export async function arrancarEsquema(despues: (() => void | Promise<unknown>)[]
 }
 
 /** Solo para las pruebas: olvida los reintentos */
-export function detenerEsquema() { if (reloj) clearTimeout(reloj); reloj = null; fallos = 0; alertado = false; arrancado = false; alListo.length = 0; }
+export function detenerEsquema() { if (reloj) clearTimeout(reloj); reloj = null; fallos = 0; alertado = false; correos = 0; arrancado = false; alListo.length = 0; }
 export { estadoEsquema };

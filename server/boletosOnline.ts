@@ -3,8 +3,10 @@ import { getDb } from "./db";
 import { COMPRAR_BOLETOS } from "../shared/boleteria";
 import { io } from "./_core/socket";
 import { emitirBoletosVendidos, tiendaEnLinea } from "./tickets";
-import { verificarPagoBinance, reclamarReferencia, MENSAJE_BINANCE } from "./binancePay";
-import { enTransaccion } from "./transaccion";
+import { CAMBIO, verificarPagoBinance, reclamarReferencia, MENSAJE_BINANCE, type Evidencia } from "./binancePay";
+import { conCandado } from "./candado";
+import { mensajeSeguro, resumenDe } from "./errores";
+import { enTransaccion, escribir } from "./transaccion";
 import type { Ejecutor } from "./conexion";
 
 /**
@@ -53,63 +55,71 @@ export async function asegurarTablasBoletosOnline(db: Ejecutor) {
     )`);
 }
 
-/** Verifica contra Binance y, si coincide, aprueba la orden */
+/** Verifica contra Binance y, si coincide, aprueba la orden con ESE número: si cambió mientras tanto, no se aprueba */
 async function intentarBinance(id: number, transactionId: string, monto: number) {
   const r = await verificarPagoBinance({ transactionId, montoUsd: monto, usos: [`boleto:${id}`] });
-  const db = await getDb();
-  await db?.execute(sql`UPDATE festBoletoOrdenes SET verificacion = ${r.ok ? "binance_ok" : `binance_${r.motivo}`} WHERE id = ${id}`);
+  await escribir(sql`UPDATE festBoletoOrdenes SET verificacion = ${r.ok ? "binance_ok" : `binance_${r.motivo}`} WHERE id = ${id} AND estado = 'pendiente' AND referencia = ${transactionId}`);
   if (!r.ok) return { aprobada: false, mensaje: MENSAJE_BINANCE[r.motivo] ?? MENSAJE_BINANCE.error };
-  try { await aprobarOrden(id, true); return { aprobada: true, mensaje: null }; }
-  catch (e: any) { return { aprobada: false, mensaje: `Tu pago está confirmado, pero no pudimos emitir los boletos: ${e.message}. Te contactaremos.` }; }
+  try { await aprobarOrden(id, { evidencia: r.evidencia }); return { aprobada: true, mensaje: null }; }
+  catch (e: any) { return { aprobada: false, mensaje: `Encontramos tu pago, pero no pudimos completar la compra: ${mensajeSeguro(e)} No pagues otra vez.` }; }
 }
 
-/** El comprador corrige o reenvía su número de transacción */
+/** El comprador corrige o reenvía su número de transacción, solo mientras la compra está por revisar */
 export async function reintentarVerificacion(clave: string, transactionId: string) {
-  const db = await getDb();
-  if (!db) throw new Error("Base de datos no disponible");
-  const [o] = filas<any>(await db.execute(sql`SELECT * FROM festBoletoOrdenes WHERE clave = ${clave} LIMIT 1`));
-  if (!o) throw new Error("No encontramos esa compra");
+  const o = await enTransaccion(async tx => {
+    const [o] = filas<any>(await tx.execute(sql`SELECT * FROM festBoletoOrdenes WHERE clave = ${clave} FOR UPDATE`));
+    if (!o) throw new Error("No encontramos esa compra");
+    if (o.estado === "rechazado") throw new Error("Esta compra fue rechazada. Haz una nueva.");
+    if (o.metodo !== "crypto") throw new Error("Esta compra no se pagó por Binance");
+    if (o.estado === "pendiente" && o.referencia !== transactionId) await tx.execute(sql`UPDATE festBoletoOrdenes SET referencia = ${transactionId}, verificacion = NULL WHERE id = ${o.id}`);
+    return o;
+  });
   if (o.estado === "aprobado") return { estado: "aprobado" as const, mensaje: null };
-  if (o.estado === "rechazado") throw new Error("Esta compra fue rechazada. Haz una nueva.");
-  if (o.metodo !== "crypto") throw new Error("Esta compra no se pagó por Binance");
-  await db.execute(sql`UPDATE festBoletoOrdenes SET referencia = ${transactionId} WHERE id = ${o.id}`);
   const r = await intentarBinance(o.id, transactionId, Number(o.monto));
   return { estado: r.aprobada ? "aprobado" as const : "pendiente" as const, mensaje: r.mensaje };
 }
 
-/** Aprueba: emite los boletos y los manda por correo. Solo una vez. */
-export async function aprobarOrden(id: number, automatica = false) {
+/**
+ * Aprueba: la transacción de Binance, el estado de la compra y sus boletos quedan juntos
+ * o no queda nada. Si se agotó el cupo o la base falla, la compra sigue por revisar y su
+ * transacción libre para ella. Repetirla no emite dos veces.
+ *
+ * También termina las que el código anterior dejó aprobadas sin boletos (se cortaba
+ * entre un paso y otro): el panel las marca y volver a aprobarlas emite los que faltan.
+ */
+export async function aprobarOrden(id: number, op: { evidencia?: Evidencia; vista?: string } = {}) {
   const db = await getDb();
   if (!db) throw new Error("Base de datos no disponible");
   const lote = `WEB${id}`;
-  const aprobada = await enTransaccion(async tx => {
-    const [p] = filas<any>(await tx.execute(sql`SELECT metodo, referencia, monto, estado FROM festBoletoOrdenes WHERE id = ${id}`));
-    if (p?.estado !== "pendiente") return false;
-    // Una transacción de Binance paga una sola cosa, la apruebe quien la apruebe
-    await reclamarReferencia(tx, { metodo: p.metodo, referencia: p.referencia, monto: Number(p.monto), usos: [`boleto:${id}`] });
-    const [res] = await tx.execute(sql`UPDATE festBoletoOrdenes SET estado = 'aprobado', lote = ${lote}, revisadoEn = NOW(),
-      verificacion = COALESCE(verificacion, ${automatica ? "binance_ok" : "manual"}) WHERE id = ${id} AND estado = 'pendiente'`) as any;
-    return Boolean(res?.affectedRows);
-  });
-  if (!aprobada) return { ok: true, yaEstaba: true };
-  const [o] = filas<any>(await db.execute(sql`SELECT * FROM festBoletoOrdenes WHERE id = ${id}`));
-  try {
-    const tienda = await tiendaEnLinea();
-    if (!tienda) throw new Error("No se pudo preparar el punto de venta en línea");
-    const r = await emitirBoletosVendidos({
+  const [previa] = filas<any>(await db.execute(sql`SELECT ticketTypeId FROM festBoletoOrdenes WHERE id = ${id}`));
+  if (!previa) throw new Error("Compra no encontrada");
+  const tienda = await tiendaEnLinea();
+  if (!tienda) throw new Error("No se pudo preparar el punto de venta en línea");
+  const hecho = await conCandado(`cupo:${previa.ticketTypeId}`, () => enTransaccion(async tx => {
+    const [o] = filas<any>(await tx.execute(sql`SELECT * FROM festBoletoOrdenes WHERE id = ${id} FOR UPDATE`));
+    if (o?.estado === "rechazado") throw new Error("Esta compra ya fue rechazada");
+    if (o?.estado === "aprobado") {
+      if (await boletosDe(tx, o) > 0) return null;
+    } else {
+      if (op.vista !== undefined && o.metodo === "crypto" && op.vista !== String(o.referencia ?? "")) throw new Error(CAMBIO);
+      // Una transacción de Binance paga una sola cosa, la apruebe quien la apruebe
+      await reclamarReferencia(tx, { metodo: o.metodo, referencia: o.referencia, monto: Number(o.monto), usos: [`boleto:${id}`], evidencia: op.evidencia });
+      await tx.execute(sql`UPDATE festBoletoOrdenes SET estado = 'aprobado', lote = ${lote}, revisadoEn = NOW(), verificacion = ${op.evidencia ? "binance_ok" : "manual"} WHERE id = ${id}`);
+    }
+    const r = await emitirBoletosVendidos(tx, {
       ticketTypeId: o.ticketTypeId, cantidad: Number(o.cantidad), storeId: tienda.id, lote,
       buyerName: o.nombre, buyerLastName: o.apellido, buyerPhone: o.telefono, buyerEmail: o.email,
     });
-    void enviarBoletos(o, r).catch(e => console.warn("[BoletosOnline] correo:", e));
-    try { const { getAdminUsers } = await import("./db"); for (const a of await getAdminUsers()) io.to(`user:${a.id}`).emit("ticket:sold"); } catch { /* */ }
-    avisar();
-    return { ok: true, boletos: r.boletos.length };
-  } catch (e) {
-    // No se pudo emitir (por ejemplo, se agotó el cupo): la orden vuelve a revisión
-    await db.execute(sql`UPDATE festBoletoOrdenes SET estado = 'pendiente', lote = NULL, revisadoEn = NULL WHERE id = ${id}`);
-    throw e;
-  }
+    return { o, r };
+  }));
+  if (!hecho) return { ok: true, yaEstaba: true };
+  const { o, r } = hecho;
+  void enviarBoletos(o, r).catch(e => console.warn(`[BoletosOnline] correo: ${resumenDe(e)}`));
+  try { const { getAdminUsers } = await import("./db"); for (const a of await getAdminUsers()) io.to(`user:${a.id}`).emit("ticket:sold"); } catch { /* */ }
+  avisar();
+  return { ok: true, boletos: r.boletos.length };
 }
+const boletosDe = async (ex: Ejecutor, o: { id: number; eventId: number }) => Number(filas<{ n: number }>(await ex.execute(sql`SELECT COUNT(*) AS n FROM eventTickets WHERE batch = ${`WEB${o.id}`} AND eventId = ${o.eventId}`))[0].n);
 
 export async function rechazarOrden(id: number) {
   const db = await getDb();
@@ -149,8 +159,9 @@ export async function estadoOrden(clave: string) {
 export async function panelOrdenes() {
   const db = await getDb();
   if (!db) return [];
-  return filas<any>(await db.execute(sql`SELECT * FROM festBoletoOrdenes ORDER BY (estado = 'pendiente') DESC, creadoEn DESC LIMIT 200`))
-    .map(o => ({ ...o, monto: Number(o.monto), cantidad: Number(o.cantidad) }));
+  return filas<any>(await db.execute(sql`SELECT o.*, (o.estado = 'aprobado' AND NOT EXISTS (SELECT 1 FROM eventTickets t WHERE t.batch = CONCAT('WEB', o.id) AND t.eventId = o.eventId)) AS sinBoletos
+      FROM festBoletoOrdenes o ORDER BY sinBoletos DESC, (o.estado = 'pendiente') DESC, o.creadoEn DESC LIMIT 200`))
+    .map(o => ({ ...o, monto: Number(o.monto), cantidad: Number(o.cantidad), sinBoletos: Boolean(Number(o.sinBoletos)) }));
 }
 
 /** Datos de un boleto para mostrarlo con su diseño (quien tiene el enlace) */

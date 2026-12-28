@@ -3,7 +3,7 @@ import { getDb } from "./db";
 import { io } from "./_core/socket";
 import { enTransaccion, type Tx } from "./transaccion";
 import type { Ejecutor } from "./conexion";
-import { claveBinance, conflictoDeReferencia, reclamarReferencia, usosDeStand } from "./binancePay";
+import { CAMBIO, type Evidencia, claveBinance, conflictoDeReferencia, reclamarReferencia, usosDeStand } from "./binancePay";
 import { resumenDe } from "./errores";
 import { AVISO_CERRANDOSE, ordenCerrandose } from "./standCasheaTabla";
 import { ESPERA_VERIFICACION_S, anotarAviso, pedirDespacho } from "./avisosTelegram";
@@ -289,7 +289,7 @@ export async function crearSolicitud(d: DatosSolicitud) {
       const { verificarPagoBinance, MENSAJE_BINANCE } = await import("./binancePay");
       const v = await verificarPagoBinance({ transactionId: d.referencia, montoUsd: monto, usos: [`stand-pago:${pagoId}`] });
       if (v.ok) {
-        await aprobarPago(pagoId, undefined, true);
+        await aprobarPago(pagoId, undefined, { evidencia: v.evidencia });
         return { ok: true, reservaId, numero: stand.numero, monto, tipo: t.nombre, aprobado: true, aviso: null as string | null };
       }
       avisoBinance = MENSAJE_BINANCE[v.motivo] ?? null;
@@ -340,8 +340,8 @@ export async function panelStands() {
  * momento SOLO si sigue libre (o ya es suya): así nadie más puede quedarse con
  * ella. Devuelve error claro si otra persona la confirmó antes.
  */
-export async function aprobarPago(pagoId: number, montoReal?: number, automatica = false) {
-  return despuesDeAprobar(await enTransaccion(tx => aprobarEnTx(tx, pagoId, { monto: montoReal, automatica })));
+export async function aprobarPago(pagoId: number, montoReal?: number, op: { evidencia?: Evidencia; vista?: string } = {}) {
+  return despuesDeAprobar(await enTransaccion(tx => aprobarEnTx(tx, pagoId, { monto: montoReal, ...op })));
 }
 
 const centimos = (n: unknown) => Math.round(Number(n) * 100);
@@ -358,7 +358,7 @@ export async function bloquearReserva(tx: Tx, reservaId: number) {
 
 type Aprobado = { yaEstaba: boolean; reserva: any; monto: number; pagado: number; completo: boolean };
 /** Aprueba un pago dentro de una transacción: pago, saldo, mesa y aviso, juntos o ninguno */
-export async function aprobarEnTx(tx: Tx, pagoId: number, op: { monto?: number; cierraCashea?: boolean; automatica?: boolean } = {}): Promise<Aprobado> {
+export async function aprobarEnTx(tx: Tx, pagoId: number, op: { monto?: number; cierraCashea?: boolean; evidencia?: Evidencia; vista?: string } = {}): Promise<Aprobado> {
   const [de] = filas<{ reservaId: number }>(await tx.execute(sql`SELECT reservaId FROM festStandPagos WHERE id = ${pagoId}`));
   if (!de) throw new Error("Pago no encontrado");
   const reserva = await bloquearReserva(tx, de.reservaId);
@@ -375,8 +375,10 @@ export async function aprobarEnTx(tx: Tx, pagoId: number, op: { monto?: number; 
   if (!(cent > 0)) throw new Error("El monto debe ser mayor que cero");
   if (falta <= 0) throw new Error("Este stand ya está pagado por completo. Si este pago llegó de más, recházalo aquí y devuélvelo a la tienda.");
   if (cent > falta) throw new Error(`Son más de los $${(falta / 100).toFixed(2)} que faltan por pagar. Aprueba solo lo que falta o rechaza el pago.`);
+  // La persona aprueba el número que vio en pantalla, no el que otra persona puso mientras tanto
+  if (op.vista !== undefined && pago.metodo === "crypto" && op.vista !== String(pago.referenciaRevisada ?? pago.referencia ?? "")) throw new Error(CAMBIO);
   // Una transacción de Binance paga una sola cosa, la apruebe quien la apruebe
-  await reclamarReferencia(tx, { metodo: pago.metodo, referencia: pago.referenciaRevisada ?? pago.referencia, monto: cent / 100, usos: await usosDeStand(tx, pago), pagoId, automatica: op.automatica });
+  await reclamarReferencia(tx, { metodo: pago.metodo, referencia: pago.referenciaRevisada ?? pago.referencia, monto: cent / 100, usos: await usosDeStand(tx, pago), pagoId, evidencia: op.evidencia });
   const monto = cent / 100, pagado = (centimos(reserva.pagado) + cent) / 100, completo = cent === falta;
   const estadoMesa = completo ? "pagado" : "apartado";
 
