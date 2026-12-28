@@ -47,14 +47,48 @@ export function appsDeUsuario(u: { role?: string | null; adminApps?: string | nu
 }
 export const esGestor = (u: { role?: string | null; adminApps?: string | null } | null | undefined) => appsDeUsuario(u).length > 0;
 
-/** Ajustes que cambia cada app; lo que no está aquí (imágenes de la web) es de Web, y lo general es solo del administrador */
-const CLAVES_GENERALES = /^(store_name|store_logo_height|store_logo_height_footer|texture_enabled|promo_bar_enabled|topbar_marquee_texts|social_|instagram_username|bs_rate)/;
+/**
+ * Qué ajustes cambia cada app, con la clave exacta. Es una lista cerrada: lo que no
+ * está aquí (la tasa, la identidad, los datos internos de otros módulos o una clave
+ * nueva) lo lee y lo cambia solo el administrador.
+ */
+export const con = (n: number, claves: (i: number) => string[]) => Array.from({ length: n }, (_, i) => claves(i + 1)).flat();
+const AJUSTES: Record<AppGestor, string[]> = {
+  tienda: [
+    ...con(3, n => ["title", "subtitle", "cta", "cta_url"].map(c => `hero_slide_${n}_${c}`)),
+    ...con(3, n => ["category", "title", "cta", "image", "image_mobile"].map(c => `showcase_${n}_${c}`)),
+    ...["video_url", "title", "subtitle", "cta", "cta_url"].map(c => `video_banner_${c}`),
+  ],
+  fest: ["lp_demo", "stands_whatsapp"], // el número al que las tiendas escriben para pagar
+  guild: ["cosplay_kit_product_id"],
+  // Los espacios de Imágenes y video (ImageSlots.tsx) y el texto del link in bio
+  web: [
+    "store_logo_url", "store_logo_dark_url", "email_logo_url", "favicon_url", "pwa_icon_url", "icono_oficial", "textura_fondo", "carga_textura",
+    ...con(3, n => [`hero_slide_${n}_image`, `sale_banner_${n}_image`, `sale_banner_${n}_image_mobile`]),
+    "brand_story_image", "product_sidebar_banner_image", "giftcard_template", "faq_image",
+    "nosotros_hero_image", "nosotros_about_image", "nosotros_mision_image", "nosotros_filosofia_image", ...con(5, n => [`nosotros_gallery_${n}`]),
+    "guild_proposito_foto", "guild_proposito_bg", "cosplay_hero_image", "cosplay_cta_image", "cosplay_guild_banner", "cosplay_apply_banner",
+    "worldfest_hero_image", "wf_hero_figura", "wf_hero_bg", "wf_mundo_bg", "wf_intro_bg", "wf_premio_image", "wf_raid_jefe", "wf_raid_recompensa_img", "wf_boss_koi", "rp_fondo",
+    ...con(3, n => [`wf_invitado_${n}_foto`, `wf_slide_${n}_image`]),
+    ...["fondo", "hero", "media", "previa", "cierre"].map(c => `invitacion_${c}_image`),
+    "linkbio_avatar_image", "linkbio_banner_image", "linkbio_bottom_image", "linkbio_bio_text",
+  ],
+};
+const APP_DE_AJUSTE = new Map(APPS_GESTOR.flatMap(a => AJUSTES[a].map(k => [k, a] as const)));
 export function appsDeClave(clave: string): AppGestor[] {
-  if (CLAVES_GENERALES.test(clave)) return [];
-  if (/^(hero_slide_\d_(title|subtitle|cta|cta_url)|showcase_|video_banner_)/.test(clave)) return ["tienda"];
-  if (clave === "cosplay_kit_product_id") return ["guild"];
-  if (clave === "lp_demo" || clave === "stands_whatsapp") return ["fest"]; // el número al que las tiendas escriben para pagar
-  return ["web"];
+  const app = APP_DE_AJUSTE.get(clave);
+  return app ? [app] : [];
+}
+
+/** Lo que una app necesita ver en su pantalla aunque lo cambie otra */
+const LEE_TAMBIEN = new Map<string, AppGestor>([["giftcard_template", "tienda"]]); // el fondo de sus tarjetas de regalo
+
+type Persona = { role?: string | null; adminApps?: string | null } | null | undefined;
+/** Los ajustes que esta persona ve en el panel: el administrador, todos; un gestor, los de sus apps */
+export function ajustesDelPanel(u: Persona, todos: Record<string, string>): Record<string, string> {
+  if (u?.role === "admin") return todos;
+  const mias = appsDeUsuario(u);
+  return Object.fromEntries(Object.entries(todos).filter(([k]) => [...appsDeClave(k), LEE_TAMBIEN.get(k)].some(a => a && mias.includes(a))));
 }
 
 /** ¿Puede esta persona usar esta ruta de administración? */

@@ -408,8 +408,10 @@ export default function HomeEvento() {
   const [vistaRejilla, setVistaRejilla] = useState(false);
   const [ficha, setFicha] = useState<number | null>(null);
   const invitados = [1, 2, 3].map(n => {
-    const anunciado = ANUNCIADOS[n];
-    const nombre = s(`wf_invitado_${n}_nombre`) || anunciado?.nombre || "";
+    // Si el panel anuncia a otra persona en este lugar, nada de la anterior se mezcla con ella
+    const delPanelNombre = s(`wf_invitado_${n}_nombre`), mismo = !delPanelNombre || delPanelNombre === ANUNCIADOS[n]?.nombre;
+    const anunciado = mismo ? ANUNCIADOS[n] : undefined;
+    const nombre = delPanelNombre || anunciado?.nombre || "";
     const ajuste = s(`wf_invitado_${n}_revelado`);
     return {
       n,
@@ -418,7 +420,7 @@ export default function HomeEvento() {
       foto: (() => {
         const delPanel = s(`wf_invitado_${n}_foto`);
         if (anunciado && ajuste !== "0") return delPanel && !/silueta|sombra|silhouette/i.test(delPanel) && delPanel !== FOTO_RESPALDO[n] ? delPanel : anunciado.foto;
-        return delPanel || FOTO_RESPALDO[n] || "";
+        return delPanel || (mismo && FOTO_RESPALDO[n]) || "";
       })(),
       revelado: (ajuste === "1" || (!!anunciado && ajuste !== "0")) && !!nombre,
       nombre,

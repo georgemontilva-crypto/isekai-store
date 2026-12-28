@@ -14,7 +14,7 @@ export const hoyCaracas = () => new Date(Date.now() - 4 * 3600_000).toISOString(
  */
 export default function TasaDelDia() {
   const utils = trpc.useUtils();
-  const { data: ajustes } = trpc.settings.getAll.useQuery(undefined, { refetchOnMount: "always", refetchInterval: 5 * 60_000 });
+  const { data: ajustes } = trpc.settings.getAdmin.useQuery(undefined, { refetchOnMount: "always", refetchInterval: 5 * 60_000 });
   const actual = parseFloat(ajustes?.["bs_rate"] ?? "");
   const cuando = ajustes?.["bs_rate_updated"] ? new Date(ajustes["bs_rate_updated"]) : null;
   // El interruptor cambia al instante; el servidor confirma después

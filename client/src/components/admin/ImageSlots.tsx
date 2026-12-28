@@ -191,7 +191,7 @@ export const IMAGE_SLOTS: PageGroup[] = [
         where: "Mazmorra: la carta de Koi-sama al elegir jefe, su entrada y la batalla en vivo.",
         spec: "PNG con fondo transparente, vertical, ~1000 × 1300 px. Si lo dejas vacío se usa el pez dibujado." },
       { kind: "site", key: "wf_raid_recompensa_img", label: "Raid — recompensa (la pieza del sorteo)",
-        where: "Se revela con una animación cuando la comunidad derrota al jefe del raid, y queda visible en «Recompensa final».",
+        where: "No se publica antes: se revela con una animación cuando la comunidad derrota al jefe del raid, y queda visible en «Recompensa final».",
         spec: "PNG con fondo transparente, vertical, ~1200 × 1600 px. La pieza que se sorteará entre los Rango S." },
       { kind: "site", key: "email_logo_url", label: "Logo para correos (PNG)",
         where: "Cabecera de todos los correos que envía la tienda (pedidos, acceso, misiones, raid).",
@@ -206,16 +206,16 @@ export const IMAGE_SLOTS: PageGroup[] = [
         where: "Detrás de las tarjetas de «La escala de lo que viene».",
         spec: "Horizontal, ~1920 × 1080 px. Va bajo un velo oscuro y se funde arriba y abajo, así que conviene una imagen con el motivo en el centro." },
       { kind: "site", key: "wf_premio_image", label: "El premio",
-        where: "Sección de la recompensa de rango S.",
-        spec: "Vertical u horizontal. Se muestra muy oscurecida a propósito, para insinuar la pieza sin revelarla." },
+        where: "Sección de la recompensa de rango S. Se guarda aquí, pero no se publica: la portada muestra la caja con el candado.",
+        spec: "Vertical u horizontal." },
       { kind: "site", key: "wf_invitado_1_foto", label: "Invitado 1 — foto",
-        where: "Sección de invitados de la landing del evento.",
+        where: "Sección de invitados de la landing del evento. No se publica hasta que el invitado esté anunciado.",
         spec: "Cuadrada, ~800 × 800 px. Si la dejas vacía sale el candado de «Próximamente»." },
       { kind: "site", key: "wf_invitado_2_foto", label: "Invitado 2 — foto",
-        where: "Sección de invitados de la landing del evento.",
+        where: "Sección de invitados de la landing del evento. No se publica hasta que el invitado esté anunciado.",
         spec: "Cuadrada, ~800 × 800 px. Si la dejas vacía sale el candado de «Próximamente»." },
       { kind: "site", key: "wf_invitado_3_foto", label: "Invitado 3 — foto",
-        where: "Sección de invitados de la landing del evento.",
+        where: "Sección de invitados de la landing del evento. No se publica hasta que el invitado esté anunciado.",
         spec: "Cuadrada, ~800 × 800 px. Si la dejas vacía sale el candado de «Próximamente»." },
     ],
   },
@@ -306,9 +306,9 @@ export default function ImageSlots({ onGoToTab }: Props) {
   const [pickerFor, setPickerFor] = useState<SiteSlot | null>(null);
 
   const utils = trpc.useUtils();
-  const { data: settings } = trpc.settings.getAll.useQuery();
+  const { data: settings } = trpc.settings.getAdmin.useQuery();
   const upsert = trpc.settings.upsert.useMutation({
-    onSuccess: () => { utils.settings.getAll.invalidate(); toast.success("Imagen asignada"); },
+    onSuccess: () => { void utils.settings.invalidate(); toast.success("Imagen asignada"); },
     onError: () => toast.error("No se pudo guardar"),
   });
 
