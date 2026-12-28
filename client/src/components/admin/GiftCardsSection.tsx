@@ -18,7 +18,7 @@ export default function GiftCardsSection() {
   const habilitado = isAuthenticated && user?.role === 'admin';
 
   const { data: tarjetas = [] } = trpc.giftCards.list.useQuery(undefined, { enabled: habilitado });
-  const { data: settings } = trpc.settings.getAll.useQuery();
+  const { data: settings } = trpc.settings.getAdmin.useQuery();
   const plantilla = settings?.['giftcard_template'];
 
   const [abierto, setAbierto] = useState(false);

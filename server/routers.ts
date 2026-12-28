@@ -36,11 +36,12 @@ import {
 } from "./levelPass";
 import { getReferralCash, getReferralTickets, REFERRAL_TIERS } from "@shared/referral";
 import { reprocesarTanda, pendientesDeReprocesar } from "./reprocesarImagenes";
-import { estadoRaid, atacarRaid, iniciarRonda, resumenAdminRaid, reiniciarRaid } from "./raid";
+import { estadoRaid, atacarRaid, iniciarRonda, resumenAdminRaid, reiniciarRaid, jefeDerrotado } from "./raid";
 import * as patro from "./patrocinantes";
 import { permisosDe, esDelEquipo, limpiarPermisos } from "./permisos";
 import { enlaceTienda } from "./_core/apps";
-import { puedeUsarRuta, appsDeUsuario, APPS_GESTOR } from "./permisosAdmin";
+import { puedeUsarRuta, appsDeUsuario, ajustesDelPanel, APPS_GESTOR } from "./permisosAdmin";
+import { ajustesPublicos } from "./ajustesPublicos";
 import { listarEquipo, asignarRol, quitarDelEquipo, pausarRol } from "./equipo";
 import { cargarPlantilla2027, vendidosPorTipo, beneficiosDe, canjearBono, entregarKit, participantesSorteo } from "./beneficios";
 import { estadoConfirmacion, confirmarAsistencia, totalConfirmaciones, completarDatos, listaConfirmaciones, borrarConfirmacion, cambiarTipoConfirmacion, ruedaCerrada, registrarConDatos, marcarAsistencia, registrarEnPuerta, listarStaffRueda, agregarStaffRueda, quitarStaffRueda, staffRuedaPorCorreo } from "./ruedaPrensa";
@@ -1169,15 +1170,11 @@ export const appRouter = router({
 
   // ─── Site Settings ────────────────────────────────────────────────────────────────────────────────────────
   settings: router({
-    // Public: safe settings only — NEVER exposes instagram_access_token
-    getAll: publicProcedure.query(async () => {
-      const all = await getAllSettings();
-      const PRIVATE_KEYS = ["instagram_access_token", "rn_staff"];
-      return Object.fromEntries(Object.entries(all).filter(([k]) => !PRIVATE_KEYS.includes(k)));
-    }),
+    // Para cualquiera, sin sesión: solo lo que la web dibuja, y cuando toca (ajustesPublicos.ts)
+    getAll: publicProcedure.query(async () => ajustesPublicos(await getAllSettings(), jefeDerrotado)),
 
-    // Admin: full settings including sensitive keys
-    getAdmin: adminProcedure.query(() => getAllSettings()),
+    // El administrador los ve todos, con los privados; un gestor, solo los de sus apps
+    getAdmin: adminProcedure.query(async ({ ctx }) => ajustesDelPanel(ctx.user, await getAllSettings())),
 
     // Admin: update a setting key/value pair (validates non-empty value)
     upsert: adminProcedure

@@ -634,6 +634,10 @@ export default function RaidJefe({
     if (caidoYa && fase === "jugando" && sinTiempoRef.current) void terminar();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [caidoYa, fase]);
+  // La recompensa no viaja hasta que el jefe cae: en ese momento se pide
+  useEffect(() => {
+    if (caidoYa) void utils.settings.getAll.invalidate();
+  }, [caidoYa, utils]);
   useEffect(() => {
     if (!caidoYa || !recompensaImg || !enVista || revelacion !== "no") return;
     if (reducir) { setRevelacion("revelada"); return; }

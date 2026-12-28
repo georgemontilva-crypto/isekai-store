@@ -84,6 +84,12 @@ async function raidActivo() {
   return r ?? null;
 }
 
+/** ¿Cayó el jefe de ahora? Sin jefe activo, no */
+export async function jefeDerrotado(): Promise<boolean> {
+  const r = await raidActivo();
+  return !!r && r.vidaMax > 0 && r.danio >= r.vidaMax;
+}
+
 export type EstadoRaid =
   | { activo: false }
   | {
