@@ -3,6 +3,7 @@ import { Check, ExternalLink, Loader2, ShieldAlert, X } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { useStandsSocket } from "@/hooks/useStandsSocket";
+import { AvisoNumeroCambiado, useNumeroVisto } from "./numeroVisto";
 
 /**
  * Compras de boletos hechas por la web. Las de Binance verificadas se aprueban
@@ -24,12 +25,14 @@ const NOTA: Record<string, string> = {
 export default function OrdenesBoletosAdmin() {
   const utils = trpc.useUtils();
   const { data: ordenes = [] } = trpc.boletosOnline.ordenes.useQuery(undefined, { refetchInterval: 60_000 });
-  const refrescar = () => { void utils.boletosOnline.ordenes.invalidate(); void utils.tickets.resumen.invalidate(); };
+  const refrescar = () => Promise.all([utils.boletosOnline.ordenes.invalidate(), utils.tickets.resumen.invalidate()]);
+  const numeroVisto = useNumeroVisto();
   useStandsSocket(refrescar);
   const [verTodas, setVerTodas] = useState(false);
   const revisar = trpc.boletosOnline.revisar.useMutation({
-    onSuccess: (_r, v) => { toast.success(v.aprobar ? "Aprobada: boletos enviados por correo" : "Compra rechazada"); refrescar(); },
-    onError: e => toast.error(e.message),
+    onSuccess: (_r, v) => { toast.success(v.aprobar ? "Aprobada: boletos enviados por correo" : "Compra rechazada"); void refrescar(); },
+    // No se aprobó. El botón sigue bloqueado hasta traer lo que hay ahora, para volver a mirarlo
+    onError: e => { toast.error(e.message, { duration: 8000 }); return refrescar(); },
   });
   const lista = ordenes as any[];
   const pendientes = lista.filter(o => o.estado === "pendiente");
@@ -42,7 +45,9 @@ export default function OrdenesBoletosAdmin() {
         <div className="rounded-3xl border border-[#fbbf24]/35 bg-[#fbbf24]/[0.07] p-4">
           <p className="text-[14px] font-bold text-[#fde68a]">Compras por la web por revisar ({pendientes.length})</p>
           <ul className="mt-3 flex flex-col gap-2.5">
-            {pendientes.map(o => (
+            {pendientes.map(o => {
+              const numero = o.referencia ?? "", n = numeroVisto(o.id, o.metodo === "crypto" ? numero : "");
+              return (
               <li key={o.id} className="rounded-2xl bg-black/30 p-3.5">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -55,12 +60,14 @@ export default function OrdenesBoletosAdmin() {
                   </div>
                   <p className="shrink-0 text-[18px] font-black tabular-nums text-white">${o.monto}</p>
                 </div>
+                {n.cambio && <AvisoNumeroCambiado antes={n.antes} ahora={numero} onRevisado={n.revisado} className="bg-[#fbbf24]/15 text-[#fde68a]" />}
                 <div className="mt-3 grid grid-cols-2 gap-2">
                   <button disabled={revisar.isPending} onClick={() => revisar.mutate({ id: o.id, aprobar: false })} className="flex items-center justify-center gap-1.5 rounded-full bg-white/[0.08] py-2.5 text-[13.5px] font-semibold text-white"><X size={15} /> Rechazar</button>
-                  <button disabled={revisar.isPending} onClick={() => revisar.mutate({ id: o.id, aprobar: true })} className="flex items-center justify-center gap-1.5 rounded-full bg-[#22c55e] py-2.5 text-[13.5px] font-bold text-[#04130a]">{revisar.isPending ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />} Aprobar y enviar</button>
+                  <button disabled={revisar.isPending || n.cambio} onClick={() => revisar.mutate({ id: o.id, aprobar: true, vista: numero })} className="flex items-center justify-center gap-1.5 rounded-full bg-[#22c55e] py-2.5 text-[13.5px] font-bold text-[#04130a] disabled:opacity-40">{revisar.isPending ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />} Aprobar y enviar</button>
                 </div>
               </li>
-            ))}
+              );
+            })}
           </ul>
         </div>
       )}

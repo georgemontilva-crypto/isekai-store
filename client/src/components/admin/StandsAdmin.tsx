@@ -5,6 +5,7 @@ import { trpc } from "@/lib/trpc";
 import MapaStands, { COLOR_TIPO, type MesaPlano } from "@/components/fest/MapaStands";
 import { enlaceWhatsapp } from "@/components/rueda/ListaRueda";
 import { confirmar, dinero, fechaRelativa } from "./ui";
+import { AvisoNumeroCambiado, useNumeroVisto } from "./numeroVisto";
 import { useStandsSocket } from "@/hooks/useStandsSocket";
 
 /**
@@ -19,14 +20,17 @@ export default function StandsAdmin() {
   const utils = trpc.useUtils();
   const { data, isLoading } = trpc.stands.panel.useQuery(undefined, { refetchInterval: 30_000 });
   const [vista, setVista] = useState<Vista>("revisar");
-  const refrescar = () => { void utils.stands.panel.invalidate(); void utils.stands.publico.invalidate(); };
+  const refrescar = () => Promise.all([utils.stands.panel.invalidate(), utils.stands.publico.invalidate()]);
+  const numeroVisto = useNumeroVisto();
   // En vivo: cada comprobante nuevo o cambio aparece sin cerrar ni abrir
   useStandsSocket(refrescar);
-  const aprobar = trpc.stands.aprobarPago.useMutation({ onSuccess: r => { toast.success(r.completo ? "Pago aprobado · stand pagado" : "Pago aprobado · stand apartado"); refrescar(); }, onError: e => toast.error(e.message, { duration: 8000 }) });
-  const rechazar = trpc.stands.rechazarPago.useMutation({ onSuccess: () => { toast.success("Pago rechazado"); refrescar(); }, onError: e => toast.error(e.message) });
-  const registrar = trpc.stands.registrarPago.useMutation({ onSuccess: r => { toast.success(r.completo ? "Stand pagado por completo" : "Pago registrado"); refrescar(); }, onError: e => toast.error(e.message) });
-  const cambiarMesa = trpc.stands.cambiarMesa.useMutation({ onSuccess: () => { toast.success("Mesa cambiada"); refrescar(); }, onError: e => toast.error(e.message) });
-  const anular = trpc.stands.anular.useMutation({ onSuccess: () => { toast.success("Reserva anulada · la mesa quedó libre"); refrescar(); } });
+  const aprobar = trpc.stands.aprobarPago.useMutation({ onSuccess: r => { toast.success(r.completo ? "Pago aprobado · stand pagado" : "Pago aprobado · stand apartado"); void refrescar(); },
+    // No se aprobó. El botón sigue bloqueado hasta traer lo que hay ahora, para volver a mirarlo
+    onError: e => { toast.error(e.message, { duration: 8000 }); return refrescar(); } });
+  const rechazar = trpc.stands.rechazarPago.useMutation({ onSuccess: () => { toast.success("Pago rechazado"); void refrescar(); }, onError: e => toast.error(e.message) });
+  const registrar = trpc.stands.registrarPago.useMutation({ onSuccess: r => { toast.success(r.completo ? "Stand pagado por completo" : "Pago registrado"); void refrescar(); }, onError: e => { toast.error(e.message, { duration: 8000 }); return refrescar(); } });
+  const cambiarMesa = trpc.stands.cambiarMesa.useMutation({ onSuccess: () => { toast.success("Mesa cambiada"); void refrescar(); }, onError: e => toast.error(e.message) });
+  const anular = trpc.stands.anular.useMutation({ onSuccess: () => { toast.success("Reserva anulada · la mesa quedó libre"); void refrescar(); } });
 
   const stands = (data?.stands ?? []) as any[];
   const reservas = (data?.reservas ?? []) as any[];
@@ -83,6 +87,9 @@ export default function StandsAdmin() {
             if (!r) return null;
             const mesa = stands.find(s => s.id === r.standId);
             const tomada = mesa && mesa.estado !== "libre" && mesa.reservaId !== r.id;
+            // El número que vale: el corregido por el administrador o el que reportó la tienda
+            const numero = p.referenciaRevisada ?? p.referencia ?? "", n = numeroVisto(p.id, p.metodo === "crypto" ? numero : "");
+            const noVale = p.binance?.tipo === "usada" || p.binance?.tipo === "invalida", frenado = aprobar.isPending || tomada || noVale || n.cambio;
             return (
               <div key={p.id} className="rounded-2xl border border-[#e8e8ea] bg-white p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -93,7 +100,7 @@ export default function StandsAdmin() {
                   </div>
                   <div className="text-right">
                     <p className="text-[22px] font-black text-[#111]">{dinero(p.monto)}</p>
-                    <p className="text-[12px] text-[#666]">{METODO[p.metodo] ?? p.metodo} · Ref. {p.referencia || "—"}</p>
+                    <p className="text-[12px] text-[#666]">{METODO[p.metodo] ?? p.metodo} · Ref. {numero || "—"}{p.referenciaRevisada ? " (corregida)" : ""}</p>
                     {p.comprobanteUrl && <a href={p.comprobanteUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#e5007d]">Ver comprobante <ExternalLink size={12} /></a>}
                   </div>
                 </div>
@@ -106,9 +113,18 @@ export default function StandsAdmin() {
                     </select>
                   </div>
                 )}
+                {n.cambio && <AvisoNumeroCambiado antes={n.antes} ahora={numero} onRevisado={n.revisado} className="bg-[#fff7ed] text-[#9a3412]" />}
+                {p.binance && (
+                  <p role="alert" className="mt-3 rounded-xl bg-[#fff7ed] p-3 text-[13px] text-[#9a3412]">
+                    {p.binance.tipo === "invalida" ? "El número de Binance falta o está incompleto."
+                      : p.binance.tipo === "repetida" ? `Otra tienda reportó la misma transacción: ${p.binance.por}. Comprueba en Binance de quién es: solo se puede aprobar una.`
+                      : `Esa transacción de Binance ya pagó otra cosa: ${p.binance.por}.`}
+                    {noVale && " No se puede aprobar así: el administrador la corrige en el panel nuevo, World Fest → Stands."}
+                  </p>
+                )}
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <button disabled={aprobar.isPending || tomada} onClick={() => aprobar.mutate({ pagoId: p.id })} className="flex items-center gap-1.5 rounded-full bg-[#16a34a] px-4 py-2 text-[13px] font-bold text-white disabled:opacity-40"><Check size={15} /> Aprobar pago</button>
-                  <button onClick={async () => { const v = prompt("Monto que realmente llegó (USD):", String(p.monto)); const n = v ? parseFloat(v.replace(",", ".")) : NaN; if (n > 0) aprobar.mutate({ pagoId: p.id, monto: n }); }} className="rounded-full border border-[#e8e8ea] px-4 py-2 text-[13px] font-semibold text-[#333]">Aprobar otro monto</button>
+                  <button disabled={frenado} onClick={() => aprobar.mutate({ pagoId: p.id, vista: numero })} className="flex items-center gap-1.5 rounded-full bg-[#16a34a] px-4 py-2 text-[13px] font-bold text-white disabled:opacity-40"><Check size={15} /> Aprobar pago</button>
+                  <button disabled={frenado} onClick={async () => { const v = prompt("Monto que realmente llegó (USD):", String(p.monto)); const n = v ? parseFloat(v.replace(",", ".")) : NaN; if (n > 0) aprobar.mutate({ pagoId: p.id, monto: n, vista: numero }); }} className="rounded-full border border-[#e8e8ea] px-4 py-2 text-[13px] font-semibold text-[#333] disabled:opacity-40">Aprobar otro monto</button>
                   <button onClick={async () => { if (await confirmar({ titulo: "Rechazar pago", mensaje: `El pago de ${dinero(p.monto)} de «${r.negocio}» se marcará como rechazado.`, confirmar: "Rechazar", peligro: true })) rechazar.mutate({ pagoId: p.id }); }} className="rounded-full border border-[#fecaca] px-4 py-2 text-[13px] font-semibold text-[#dc2626]"><X size={14} className="inline" /> Rechazar</button>
                   <a href={enlaceWhatsapp(r.whatsapp)} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 rounded-full bg-[#dcfce7] px-4 py-2 text-[13px] font-semibold text-[#15803d]"><MessageCircle size={14} /> WhatsApp</a>
         {r.facturaClave && <a href={`/api/factura-stand/${r.facturaClave}`} target="_blank" rel="noopener noreferrer" className="rounded-full bg-[#111] px-4 py-2 text-[13px] font-bold text-white">Factura N.º IWF-{String(r.facturaNumero).padStart(4, "0")}</a>}
@@ -123,9 +139,9 @@ export default function StandsAdmin() {
         <div className="space-y-3">
           {!(vista === "cobrar" ? porCobrar : pagados).length && <p className="rounded-2xl border border-dashed border-[#ddd] bg-white p-8 text-center text-[14px] text-[#888]">{vista === "cobrar" ? "Ninguna tienda debe saldo." : "Todavía no hay stands pagados por completo."}</p>}
           {(vista === "cobrar" ? porCobrar : pagados).map(r => (
-            <FilaReserva key={r.id} r={r} conCobro={vista === "cobrar"}
+            <FilaReserva key={`${r.id}-${r.pagado}`} r={r} conCobro={vista === "cobrar"} cobrando={registrar.isPending}
               onEditado={refrescar}
-              onRegistrar={(monto, metodo, referencia) => registrar.mutate({ reservaId: r.id, monto, metodo, referencia })}
+              onRegistrar={(monto, metodo, referencia, clave) => registrar.mutate({ reservaId: r.id, monto, metodo, referencia, clave })}
               onAnular={async () => { if (await confirmar({ titulo: "Anular reserva", mensaje: `La mesa ${r.numero} de «${r.negocio}» volverá a estar libre. Lo ya pagado queda registrado.`, confirmar: "Anular", peligro: true })) anular.mutate({ reservaId: r.id }); }}
             />
           ))}
@@ -137,13 +153,14 @@ export default function StandsAdmin() {
   );
 }
 
-function FilaReserva({ r, conCobro, onEditado, onRegistrar, onAnular }: { r: any; conCobro: boolean; onEditado: () => void; onRegistrar: (monto: number, metodo: string, referencia: string) => void; onAnular: () => void }) {
+function FilaReserva({ r, conCobro, cobrando, onEditado, onRegistrar, onAnular }: { r: any; conCobro: boolean; cobrando: boolean; onEditado: () => void; onRegistrar: (monto: number, metodo: string, referencia: string, clave: string) => void; onAnular: () => void }) {
   const saldo = Math.max(0, r.precio - r.pagado);
   const [abierto, setAbierto] = useState(false);
   const [monto, setMonto] = useState(String(saldo));
   const [metodo, setMetodo] = useState("pago_movil");
   const [ref, setRef] = useState("");
   const [editando, setEditando] = useState(false);
+  const [clave] = useState(() => crypto.randomUUID());   // la misma hasta que el cobro entre: reenviarlo no cobra dos veces
   const pct = Math.min(100, Math.round((r.pagado / r.precio) * 100));
   return (
     <div className="rounded-2xl border border-[#e8e8ea] bg-white p-4">
@@ -172,7 +189,7 @@ function FilaReserva({ r, conCobro, onEditado, onRegistrar, onAnular }: { r: any
             {Object.entries(METODO).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
           <input value={ref} onChange={e => setRef(e.target.value)} placeholder="Referencia" className="rounded-lg border border-[#e8e8ea] px-3 py-2 text-[15px]" />
-          <button onClick={() => { const n = parseFloat(monto.replace(",", ".")); if (n > 0) { onRegistrar(n, metodo, ref); setAbierto(false); } }} className="rounded-lg bg-[#16a34a] px-3 py-2 text-[14px] font-bold text-white">Guardar</button>
+          <button disabled={cobrando} onClick={() => { const n = parseFloat(monto.replace(",", ".")); if (n > 0) { onRegistrar(n, metodo, ref, clave); setAbierto(false); } }} className="rounded-lg bg-[#16a34a] px-3 py-2 text-[14px] font-bold text-white disabled:opacity-40">Guardar</button>
         </div>
       )}
       {editando && <EditarContacto r={r} onListo={() => { setEditando(false); onEditado(); }} />}
