@@ -4852,6 +4852,7 @@ html.iw-barra-fija .ia-hoja { bottom: calc(env(safe-area-inset-bottom) + 84px) !
 /* «Ver el mapa del evento»: lleva a la sección del plano */
 /* Botones de la portada: «Reserva tu stand» (bien visible) y el mapa */
 .pk-hero-acciones { margin-top: 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+@media (max-width: 767px) { .pk-hero-acciones { justify-content: center; } }
 .pk-hero-acciones .pk-hero-mapa { margin-top: 0; }
 .pk-hero-stands { display: inline-flex; align-items: center; gap: 9px; padding: 14px 20px; color: #fff; font-weight: 900; font-size: 15px;
   letter-spacing: .02em; background: linear-gradient(135deg, #ff3d9e, #e5007d); border: 1px solid #ff8cc6;

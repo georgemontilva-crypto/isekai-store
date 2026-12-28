@@ -1,3 +1,4 @@
+import { COMPRAR_BOLETOS, MIS_BOLETOS } from "@shared/boleteria";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRoute } from "wouter";
 import { History, LayoutGrid, LogIn, Sparkles, Store, Swords, Ticket, Zap } from "lucide-react";
@@ -162,7 +163,7 @@ export default function LevelPassApp() {
   const [qrDe, setQrDe] = useState<string | null>(null);
   const indiceQR = qrDe ? Math.max(0, conPase.findIndex(b => b.codigo === qrDe)) : 0;
 
-  const urlComprar = "/boletos";
+  const urlComprar = COMPRAR_BOLETOS;
 
   // ── Marcas aliadas ──
   const marcasQ = trpc.patrocinantes.publicos.useQuery(undefined, { staleTime: 5 * 60_000 });
@@ -224,6 +225,7 @@ export default function LevelPassApp() {
       <Vacio icono={<Ticket aria-hidden />} titulo="Aún no tienes boletos con este correo" className="pt-entra" accion={
         <div className="flex flex-col gap-2 sm:flex-row">
           <a href={urlComprar} className="pt-boton pt-boton--primario">Comprar boletos</a>
+          <a href={MIS_BOLETOS} className="pt-boton pt-boton--secundario">Ver mis boletos de la Boletería</a>
           {demoDisponible && <button type="button" onClick={() => { setDemo(true); ir("inicio"); }} className="pt-boton pt-boton--secundario">Probar la demo</button>}
         </div>
       }>

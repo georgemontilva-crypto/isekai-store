@@ -1,17 +1,16 @@
-import { sql, eq } from "drizzle-orm";
-import { nanoid } from "nanoid";
+import { sql } from "drizzle-orm";
 import { getDb } from "./db";
-import { events, ticketTypes } from "../drizzle/schema";
+import { COMPRAR_BOLETOS } from "../shared/boleteria";
 import { io } from "./_core/socket";
-import { vendidosPorTipo } from "./beneficios";
 import { emitirBoletosVendidos, tiendaEnLinea } from "./tickets";
-import { verificarPagoBinance, binanceConfigurado, MENSAJE_BINANCE } from "./binancePay";
+import { verificarPagoBinance, MENSAJE_BINANCE } from "./binancePay";
 
 /**
- * Compra de boletos por la web.
+ * Compras de boletos hechas en esta web antes de pasar la venta a la app de
+ * Boletería (shared/boleteria.ts). Ya no se crean nuevas: aquí se terminan de
+ * revisar y se consultan las que quedaron.
  *
- * La persona elige su boleto, paga (Pago Móvil o Binance Pay) y reporta el
- * pago. Eso crea una ORDEN:
+ * La persona pagaba (Pago Móvil o Binance Pay) y reportaba el pago en una ORDEN:
  *   - Binance Pay: con el número de transacción se verifica sola contra
  *     nuestra cuenta; si coincide, se aprueba al instante.
  *   - Pago Móvil (o Binance que no se pudo verificar): queda «en revisión»
@@ -21,7 +20,6 @@ import { verificarPagoBinance, binanceConfigurado, MENSAJE_BINANCE } from "./bin
  */
 const filas = <T,>(r: unknown) => ((r as any)?.[0] ?? []) as T[];
 const SITIO = "https://www.isekaiworld.co";
-export const MAX_POR_ORDEN = 6;
 
 function avisar() {
   try { io?.to("stands").emit("stands:cambio"); io?.to("admin").emit("stands:cambio"); } catch { /* */ }
@@ -57,74 +55,6 @@ export async function asegurarTablasBoletosOnline() {
     const { asegurarTablaBinance } = await import("./binancePay");
     await asegurarTablaBinance();
   } catch (e) { console.error("[BoletosOnline] preparación:", e); }
-}
-
-/** El evento que está a la venta: el próximo (o en curso) que esté activo */
-async function eventoEnVenta() {
-  const db = await getDb();
-  if (!db) return undefined;
-  const hoy = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Caracas" }).format(new Date());
-  const dia = (d: any) => new Date(d).toISOString().slice(0, 10);
-  return (await db.select().from(events)).filter(e => e.active !== false && dia(e.endDate) >= hoy)
-    .sort((a, b) => dia(a.startDate).localeCompare(dia(b.startDate)))[0];
-}
-
-/** Lo que ve el público: el evento y sus boletos a la venta */
-export async function catalogo() {
-  const db = await getDb();
-  const ev = await eventoEnVenta();
-  if (!db || !ev) return { evento: null, tipos: [], binanceAutomatico: binanceConfigurado(), maximo: MAX_POR_ORDEN };
-  const [tipos, vendidos] = await Promise.all([
-    db.select().from(ticketTypes).where(eq(ticketTypes.eventId, ev.id)).orderBy(ticketTypes.sortOrder, ticketTypes.id),
-    vendidosPorTipo(ev.id),
-  ]);
-  return {
-    evento: { id: ev.id, nombre: ev.name, inicio: ev.startDate, fin: ev.endDate, lugar: ev.location },
-    tipos: tipos.filter(t => t.active && !(t as any).archivado).map(t => ({
-      id: t.id, nombre: t.name, precio: parseFloat(t.priceUsd as any), dias: t.days, esVip: Boolean((t as any).esVip),
-      color: (t as any).color as string | null,
-      beneficios: String(t.perks ?? "").split("\n").map(x => x.trim()).filter(Boolean),
-      cupo: (t as any).cupo as number | null,
-      quedan: (t as any).cupo != null ? Math.max(0, (t as any).cupo - (vendidos[t.id] ?? 0)) : null,
-    })),
-    binanceAutomatico: binanceConfigurado(),
-    maximo: MAX_POR_ORDEN,
-  };
-}
-
-type DatosOrden = {
-  ticketTypeId: number; cantidad: number; nombre: string; apellido: string; telefono: string; email: string;
-  metodo: "pago_movil" | "crypto"; referencia: string; comprobanteUrl?: string;
-};
-
-export async function crearOrden(d: DatosOrden) {
-  const db = await getDb();
-  if (!db) throw new Error("Base de datos no disponible");
-  const cat = await catalogo();
-  const tipo = cat.tipos.find(t => t.id === d.ticketTypeId);
-  if (!cat.evento || !tipo) throw new Error("Ese boleto ya no está a la venta");
-  if (tipo.quedan !== null && tipo.quedan < d.cantidad) throw new Error(tipo.quedan === 0 ? `«${tipo.nombre}» está agotado` : `Solo quedan ${tipo.quedan} de «${tipo.nombre}»`);
-  const monto = Math.round(tipo.precio * d.cantidad * 100) / 100;
-  const clave = nanoid(24).replace(/[^a-zA-Z0-9]/g, "x");
-  const res = await db.execute(sql`INSERT INTO festBoletoOrdenes
-    (clave, eventId, ticketTypeId, tipoNombre, cantidad, monto, nombre, apellido, telefono, email, metodo, referencia, comprobanteUrl)
-    VALUES (${clave}, ${cat.evento.id}, ${tipo.id}, ${tipo.nombre}, ${d.cantidad}, ${monto}, ${d.nombre}, ${d.apellido}, ${d.telefono}, ${d.email}, ${d.metodo}, ${d.referencia}, ${d.comprobanteUrl ?? null})`);
-  const id = Number((res as any)?.[0]?.insertId);
-
-  let mensaje: string | null = null;
-  if (d.metodo === "crypto") {
-    const r = await intentarBinance(id, d.referencia, monto);
-    if (r.aprobada) return { clave, estado: "aprobado" as const, monto, mensaje: null };
-    mensaje = r.mensaje;
-  }
-  try {
-    const { insertAdminNotification } = await import("./db");
-    await insertAdminNotification({ type: "new_order", title: "Compra de boletos por revisar", body: `${d.cantidad} × ${tipo.nombre} · ${d.nombre} ${d.apellido} · $${monto}` });
-    const { enviarPushAdmins } = await import("./push");
-    await enviarPushAdmins({ titulo: `🎟️ Boletos por revisar · $${monto}`, cuerpo: `${d.cantidad} × ${tipo.nombre} · ${d.nombre} ${d.apellido}`, url: "/boleteria?v=admin", etiqueta: `orden-boleto-${id}` });
-  } catch (e) { console.warn("[BoletosOnline] aviso al admin:", e); }
-  avisar();
-  return { clave, estado: "pendiente" as const, monto, mensaje };
 }
 
 /** Verifica contra Binance y, si coincide, aprueba la orden */
@@ -190,7 +120,7 @@ export async function rechazarOrden(id: number) {
       <h2>No pudimos confirmar tu pago</h2>
       <p>Hola, ${esc(o.nombre)}. No encontramos el pago de <strong>$${Number(o.monto).toFixed(2)}</strong> por ${o.cantidad} × ${esc(o.tipoNombre)} (referencia ${esc(o.referencia ?? "—")}).</p>
       <p>Revisa la referencia y vuelve a hacer la compra, o escríbenos a <a href="mailto:ventas@isekaiworld.co">ventas@isekaiworld.co</a> con tu comprobante.</p>
-      <div style="text-align:center;margin:24px 0"><a href="${SITIO}/boletos" class="btn">Volver a comprar →</a></div>`, "Revisa la referencia de tu pago");
+      <div style="text-align:center;margin:24px 0"><a href="${COMPRAR_BOLETOS}" class="btn">Volver a comprar →</a></div>`, "Revisa la referencia de tu pago");
   } catch (e) { console.warn("[BoletosOnline] correo de rechazo:", e); }
   avisar();
   return { ok: true };
