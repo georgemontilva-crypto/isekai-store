@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useParams, Link } from 'wouter';
 import { trpc } from '@/lib/trpc';
 import { useSEO } from '@/hooks/useSEO';
 import { Calendar, Eye, ArrowLeft, Tag } from 'lucide-react';
 import { galeriaComoLista } from "@/lib/galeria";
+import { htmlDeArticulo } from "@/lib/blogHtml";
 
 export default function BlogPost() {
   const { slug } = useParams<{ slug: string }>();
@@ -19,9 +20,11 @@ export default function BlogPost() {
     { enabled: !!(post as any)?.id }
   );
   const { data: related = [] } = trpc.blog.getPosts.useQuery(
-    { status: 'published', category: (post as any)?.category ?? '', limit: 3 },
+    { category: (post as any)?.category ?? '', limit: 3 },
     { enabled: !!(post as any)?.category }
   );
+
+  const contenido = useMemo(() => htmlDeArticulo((post as any)?.content), [post]);
 
   const addComment = trpc.blog.addComment.useMutation({ onSuccess: () => setSubmitted(true) });
 
@@ -88,7 +91,7 @@ export default function BlogPost() {
 
         <div
           className="prose prose-invert prose-lg max-w-none prose-headings:font-black prose-headings:text-white prose-p:text-[#ccc] prose-p:leading-relaxed prose-a:text-[#e5007d] prose-a:no-underline hover:prose-a:underline prose-strong:text-white prose-img:rounded-2xl prose-img:w-full prose-blockquote:border-[#e5007d] prose-blockquote:text-[#888] prose-code:text-[#e5007d] prose-code:bg-[#16191f] prose-code:px-1 prose-code:rounded prose-ul:text-[#ccc] prose-ol:text-[#ccc] prose-hr:border-white/10"
-          dangerouslySetInnerHTML={{ __html: p.content ?? '' }}
+          dangerouslySetInnerHTML={{ __html: contenido }}
         />
 
         {/* Las etiquetas pueden llegar como texto JSON según la base de datos: antes rompían la página */}

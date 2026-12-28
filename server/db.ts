@@ -1,6 +1,8 @@
 import { and, count, desc, eq, gt, gte, ilike, inArray, isNotNull, isNull, like, lt, lte, ne, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { getReferralCash, getReferralTickets } from "@shared/referral";
+import { urlSegura } from "@shared/blogHtml";
+import { sanearHtmlBlog } from "./blogHtml";
 import { notifyOwner, notifyCosplayApproved, notifyCosplayRejected, notifyCosplayActivity, sendEmail, notifyCosplayReferralEarned, notifyQuoteReady } from "./_core/notification";
 import { io } from "./_core/socket";
 import { storageDelete } from "./storage";
@@ -2449,6 +2451,7 @@ export async function grantTicketsManually(cosplayerId: number, basePoints: numb
 
 // ============ BLOG ============
 
+/** Para el panel y el mapa del sitio. La web pública usa getPublicBlogPosts */
 export async function getBlogPosts({ status, category, limit, offset }: { status?: string; category?: string; limit?: number; offset?: number }) {
   const db = await getDb();
   if (!db) return [];
@@ -2461,11 +2464,39 @@ export async function getBlogPosts({ status, category, limit, offset }: { status
   return query.orderBy(desc(blogPosts.publishedAt)).limit(limit ?? 20).offset(offset ?? 0);
 }
 
-export async function getBlogPostBySlug(slug: string) {
+const POST_EN_LISTA = {
+  id: blogPosts.id, slug: blogPosts.slug, title: blogPosts.title, excerpt: blogPosts.excerpt, coverImage: blogPosts.coverImage,
+  category: blogPosts.category, views: blogPosts.views, publishedAt: blogPosts.publishedAt,
+};
+const POST_PUBLICO = {
+  ...POST_EN_LISTA, content: blogPosts.content, tags: blogPosts.tags, authorName: blogPosts.authorName,
+  metaTitle: blogPosts.metaTitle, metaDescription: blogPosts.metaDescription,
+};
+const publicado = eq(blogPosts.status, 'published');
+
+/** Los artículos publicados, solo con lo que muestra la lista del blog */
+export async function getPublicBlogPosts({ category, limit, offset }: { category?: string; limit: number; offset: number }) {
+  const db = await getDb();
+  if (!db) return [];
+  const filas = await db.select(POST_EN_LISTA).from(blogPosts)
+    .where(category ? and(publicado, eq(blogPosts.category, category)) : publicado)
+    .orderBy(desc(blogPosts.publishedAt), desc(blogPosts.id)).limit(limit).offset(offset);
+  return filas.map(p => ({ ...p, coverImage: urlSegura(p.coverImage, 'imagen') }));
+}
+
+/** Un artículo publicado, con su HTML ya saneado. Un borrador es como si no existiera */
+export async function getPublicBlogPostBySlug(slug: string) {
   const db = await getDb();
   if (!db) return null;
-  const result = await db.select().from(blogPosts).where(eq(blogPosts.slug, slug));
-  return result[0] ?? null;
+  const [p] = await db.select(POST_PUBLICO).from(blogPosts).where(and(eq(blogPosts.slug, slug), publicado)).orderBy(blogPosts.id).limit(1);
+  return p ? { ...p, content: sanearHtmlBlog(p.content), coverImage: urlSegura(p.coverImage, 'imagen') } : null;
+}
+
+export async function isBlogPostPublished(id: number) {
+  const db = await getDb();
+  if (!db) return false;
+  const [p] = await db.select({ id: blogPosts.id }).from(blogPosts).where(and(eq(blogPosts.id, id), publicado)).limit(1);
+  return Boolean(p);
 }
 
 export async function getBlogPostById(id: number) {
@@ -2479,17 +2510,20 @@ function slugify(str: string) {
   return str.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
 }
 
+/** El contenido se sanea al guardar; si no viene, no se toca */
+const contenidoSaneado = (data: { content?: string | null }) => (data.content === undefined ? {} : { content: sanearHtmlBlog(data.content) });
+
 export async function createBlogPost(data: any) {
   const db = await getDb();
   if (!db) return;
   const slug = data.slug || slugify(data.title);
-  await db.insert(blogPosts).values({ ...data, slug, publishedAt: data.status === 'published' ? new Date() : null });
+  await db.insert(blogPosts).values({ ...data, ...contenidoSaneado(data), slug, publishedAt: data.status === 'published' ? new Date() : null });
 }
 
 export async function updateBlogPost(id: number, data: any) {
   const db = await getDb();
   if (!db) return;
-  await db.update(blogPosts).set({ ...data, publishedAt: data.status === 'published' ? (data.publishedAt ?? new Date()) : null, updatedAt: new Date() }).where(eq(blogPosts.id, id));
+  await db.update(blogPosts).set({ ...data, ...contenidoSaneado(data), publishedAt: data.status === 'published' ? (data.publishedAt ?? new Date()) : null, updatedAt: new Date() }).where(eq(blogPosts.id, id));
 }
 
 export async function deleteBlogPost(id: number) {
@@ -2501,7 +2535,7 @@ export async function deleteBlogPost(id: number) {
 export async function incrementBlogViews(id: number) {
   const db = await getDb();
   if (!db) return;
-  await db.update(blogPosts).set({ views: sql`views + 1` }).where(eq(blogPosts.id, id));
+  await db.update(blogPosts).set({ views: sql`views + 1` }).where(and(eq(blogPosts.id, id), publicado));
 }
 
 export async function getBlogCategories() {
@@ -2523,12 +2557,14 @@ export async function deleteBlogCategory(id: number) {
   await db.delete(blogCategories).where(eq(blogCategories.id, id));
 }
 
-export async function getBlogComments(postId: number, status?: string) {
+/** Comentarios aprobados de un artículo publicado, sin el correo ni la cuenta de quien escribió */
+export async function getPublicBlogComments(postId: number) {
   const db = await getDb();
   if (!db) return [];
-  const conditions = [eq(blogComments.postId, postId)];
-  if (status) conditions.push(eq(blogComments.status, status));
-  return db.select().from(blogComments).where(and(...conditions)).orderBy(desc(blogComments.createdAt));
+  return db.select({ id: blogComments.id, guestName: blogComments.guestName, content: blogComments.content, createdAt: blogComments.createdAt })
+    .from(blogComments).innerJoin(blogPosts, eq(blogPosts.id, blogComments.postId))
+    .where(and(eq(blogComments.postId, postId), eq(blogComments.status, 'approved'), publicado))
+    .orderBy(desc(blogComments.createdAt)).limit(500);
 }
 
 export async function getAllBlogComments(status?: string) {

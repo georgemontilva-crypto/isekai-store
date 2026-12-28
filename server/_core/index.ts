@@ -525,7 +525,7 @@ async function startServer() {
         { loc: `${www}/faq`, priority: '0.6' },
         ...items.map((p: any) => ({ loc: `${www}/product/${p.slug}`, priority: '0.8' })),
         ...cats.map((c: any) => ({ loc: `${www}/catalog?category=${c.slug}`, priority: '0.7' })),
-        ...(blogPostsData as any[]).map((p: any) => ({ loc: `${www}/blog/${p.slug}`, priority: '0.7' })),
+        ...(blogPostsData as any[]).map((p: any) => ({ loc: `${www}/blog/${encodeURIComponent(p.slug)}`, priority: '0.7' })),
       ];
       const esc = (u: string) => u.replace(/&/g, '&amp;');
       const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(u => `  <url>\n    <loc>${esc(u.loc)}</loc>\n    <priority>${u.priority}</priority>\n    <changefreq>weekly</changefreq>\n  </url>`).join('\n')}\n</urlset>`;

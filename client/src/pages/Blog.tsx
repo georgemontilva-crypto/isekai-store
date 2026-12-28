@@ -14,7 +14,6 @@ export default function Blog() {
   });
 
   const { data: posts = [] } = trpc.blog.getPosts.useQuery({
-    status: 'published',
     category: selectedCategory || undefined,
   });
   const { data: categories = [] } = trpc.blog.getCategories.useQuery();

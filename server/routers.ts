@@ -95,17 +95,23 @@ import {
   checkReferralEligibility, isCosplayerEmail, getMyActivityProgress,
   processWithdrawal, getUserById, requestCashWithdrawal, miSolicitudCosplay, getCashWithdrawalsOfCosplayer,
   deleteCosplayer, resumenAntesDeEliminar, grantTicketsManually, findUserByEmail, getDb,
-  getBlogPosts, getBlogPostBySlug, createBlogPost, updateBlogPost, deleteBlogPost,
+  getBlogPosts, getPublicBlogPosts, getPublicBlogPostBySlug, isBlogPostPublished, createBlogPost, updateBlogPost, deleteBlogPost,
   incrementBlogViews, getBlogCategories, createBlogCategory, deleteBlogCategory,
-  getBlogComments, getAllBlogComments, createBlogComment, updateBlogCommentStatus, deleteBlogComment,
+  getPublicBlogComments, getAllBlogComments, createBlogComment, updateBlogCommentStatus, deleteBlogComment,
   createGiftCard, getGiftCards, validateGiftCard, deleteGiftCard, reservarCodigo, liberarCodigo, registrarUsoDeCodigo,
 } from "./db";
 import { notifyWelcome } from "./_core/notification";
 import { escaparHtml } from "./guildAvisos";
+import { MAX_HTML_BLOG, urlSegura } from "@shared/blogHtml";
 import { conCandado } from "./candado";
 
 /** Enlaces que llegan del navegador: solo http(s). «javascript:…» también es una URL válida y se ejecutaría al tocarla en el panel */
 const enlaceWeb = z.string().url().refine(u => /^https?:\/\//i.test(u), "El enlace no es válido");
+
+/** Lo que se guarda de un artículo del blog. El HTML se sanea en db.ts (ver shared/blogHtml.ts) */
+const slugBlog = z.string().max(500).regex(/^[a-z0-9-]*$/, "La dirección solo lleva letras sin acento, números y guiones").optional();
+const contenidoBlog = z.string().max(MAX_HTML_BLOG, "El artículo es demasiado largo").optional();
+const portadaBlog = z.string().max(500, "El enlace de la portada es demasiado largo").refine(v => !v.trim() || urlSegura(v, "imagen") !== null, "El enlace de la portada no es válido").optional();
 
 // ─── File upload validation ───────────────────────────────────────────────────
 const ALLOWED_MIME_TYPES = ['image/jpeg','image/jpg','image/png','image/webp','image/gif','image/svg+xml','image/heic','image/heif','image/avif','application/pdf','video/mp4','video/webm'];
@@ -3907,13 +3913,14 @@ export const appRouter = router({
   // ─── Blog ──────────────────────────────────────────────────────────────────
   blog: router({
     getPosts: publicProcedure
-      .input(z.object({ status: z.string().optional(), category: z.string().optional(), limit: z.number().optional(), offset: z.number().optional() }))
-      .query(({ input }) => getBlogPosts(input)),
+      // Siempre publicados: un «status» que llegue del navegador se ignora
+      .input(z.object({ category: z.string().max(100).optional(), limit: z.number().int().min(1).max(50).default(20), offset: z.number().int().min(0).max(10_000).default(0) }))
+      .query(({ input }) => getPublicBlogPosts(input)),
 
     getPostBySlug: publicProcedure
-      .input(z.object({ slug: z.string() }))
+      .input(z.object({ slug: z.string().max(500) }))
       .query(async ({ input }) => {
-        const post = await getBlogPostBySlug(input.slug);
+        const post = await getPublicBlogPostBySlug(input.slug);
         if (post) await incrementBlogViews(post.id);
         return post;
       }),
@@ -3921,15 +3928,14 @@ export const appRouter = router({
     getCategories: publicProcedure.query(() => getBlogCategories()),
 
     getComments: publicProcedure
-      .input(z.object({ postId: z.number() }))
-      .query(({ input }) => getBlogComments(input.postId, 'approved')),
+      .input(z.object({ postId: z.number().int() }))
+      .query(({ input }) => getPublicBlogComments(input.postId)),
 
     addComment: publicProcedure
       .input(z.object({
-        postId: z.number(),
-        userId: z.number().optional(),
+        postId: z.number().int(),
         guestName: z.string().max(200).optional(),
-        guestEmail: z.string().email().optional(),
+        guestEmail: z.string().email().max(200).optional(),
         content: z.string().min(1).max(2000),
         ...antiSpamSchema,
       }))
@@ -3937,8 +3943,9 @@ export const appRouter = router({
         // Mismo antispam que el resto de formularios públicos
         await guardPublicForm(input, clientIp(ctx.req), { form: 'blog-comment', max: 4 });
 
-        const { hp, elapsedMs, captchaToken, ...datos } = input;
-        const creado = await createBlogComment({ ...datos, status: 'pending' });
+        if (!(await isBlogPostPublished(input.postId))) throw new TRPCError({ code: 'NOT_FOUND', message: 'Este artículo ya no está disponible' });
+        // Quién comenta lo dice la sesión, nunca el formulario
+        await createBlogComment({ postId: input.postId, userId: ctx.user?.id ?? null, guestName: input.guestName, guestEmail: input.guestEmail, content: input.content, status: 'pending' });
 
         // Los comentarios nacen pendientes: sin aviso se quedaban sin publicar
         const autor = input.guestName ?? 'Alguien';
@@ -3971,8 +3978,6 @@ export const appRouter = router({
           const admins = await getAdminUsers();
           for (const admin of admins) io.to(`user:${admin.id}`).emit('notification:new');
         } catch { /* no crítico */ }
-
-        return creado;
       }),
 
     getAllPosts: adminProcedure
@@ -3980,11 +3985,11 @@ export const appRouter = router({
       .query(({ input }) => getBlogPosts({ status: input.status })),
 
     createPost: adminProcedure
-      .input(z.object({ title: z.string().min(1).max(500), slug: z.string().optional(), excerpt: z.string().max(500).optional(), content: z.string().optional(), coverImage: z.string().optional(), category: z.string().optional(), tags: z.array(z.string()).optional(), status: z.enum(['draft', 'published']), authorName: z.string().optional(), metaTitle: z.string().max(500).optional(), metaDescription: z.string().optional(), metaKeywords: z.string().optional() }))
+      .input(z.object({ title: z.string().min(1).max(500), slug: slugBlog, excerpt: z.string().max(500).optional(), content: contenidoBlog, coverImage: portadaBlog, category: z.string().optional(), tags: z.array(z.string()).optional(), status: z.enum(['draft', 'published']), authorName: z.string().optional(), metaTitle: z.string().max(500).optional(), metaDescription: z.string().optional(), metaKeywords: z.string().optional() }))
       .mutation(({ input }) => createBlogPost(input)),
 
     updatePost: adminProcedure
-      .input(z.object({ id: z.number(), title: z.string().optional(), slug: z.string().optional(), excerpt: z.string().optional(), content: z.string().optional(), coverImage: z.string().optional(), category: z.string().optional(), tags: z.array(z.string()).optional(), status: z.enum(['draft', 'published']).optional(), authorName: z.string().optional(), metaTitle: z.string().optional(), metaDescription: z.string().optional(), metaKeywords: z.string().optional() }))
+      .input(z.object({ id: z.number(), title: z.string().optional(), slug: slugBlog, excerpt: z.string().optional(), content: contenidoBlog, coverImage: portadaBlog, category: z.string().optional(), tags: z.array(z.string()).optional(), status: z.enum(['draft', 'published']).optional(), authorName: z.string().optional(), metaTitle: z.string().optional(), metaDescription: z.string().optional(), metaKeywords: z.string().optional() }))
       .mutation(({ input }) => updateBlogPost(input.id, input)),
 
     deletePost: adminProcedure
