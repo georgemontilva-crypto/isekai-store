@@ -2488,7 +2488,9 @@ export async function getPublicBlogPosts({ category, limit, offset }: { category
 export async function getPublicBlogPostBySlug(slug: string) {
   const db = await getDb();
   if (!db) return null;
-  const [p] = await db.select(POST_PUBLICO).from(blogPosts).where(and(eq(blogPosts.slug, slug), publicado)).orderBy(blogPosts.id).limit(1);
+  // Para MySQL «guía» y «guia» son iguales: si están las dos, va primero la que coincide letra por letra
+  const exacta = sql`CAST(CONVERT(${blogPosts.slug} USING utf8mb4) AS BINARY) = CAST(CONVERT(${slug} USING utf8mb4) AS BINARY)`;
+  const [p] = await db.select(POST_PUBLICO).from(blogPosts).where(and(eq(blogPosts.slug, slug), publicado)).orderBy(desc(exacta), blogPosts.id).limit(1);
   return p ? { ...p, content: sanearHtmlBlog(p.content), coverImage: urlSegura(p.coverImage, 'imagen') } : null;
 }
 

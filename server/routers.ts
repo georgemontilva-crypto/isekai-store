@@ -14,7 +14,7 @@ import { io } from "./_core/socket";
 import { ENV } from "./_core/env";
 import { storagePut, storageDelete } from "./storage";
 import { PAYMENT_METHOD_LABELS } from "@shared/payment";
-import { mensajeSeguro } from "./errores";
+import { mensajeSeguro, resumenDe } from "./errores";
 import { antiSpamSchema, guardPublicForm, clientIp, limitarPorUsuario } from "./antiSpam";
 import { validarPedido, descontarStock, devolverStock } from "./orderValidation";
 import { consultarTasaBinance, actualizarTasaAutomatica } from "./binanceRate";
@@ -3957,7 +3957,7 @@ export const appRouter = router({
             title: `${autor} comentó en el blog`,
             body: extracto,
           });
-        } catch (e) { console.error('[Blog] No se pudo crear la notificación:', e); }
+        } catch (e) { console.error('[Blog] No se pudo crear la notificación:', resumenDe(e)); }
 
         try {
           await notifyOwner({
@@ -3972,7 +3972,7 @@ export const appRouter = router({
               <p style="color:#888;font-size:13px">Queda pendiente hasta que lo apruebes.</p>
             `,
           });
-        } catch (e) { console.error('[Blog] No se pudo enviar el correo:', e); }
+        } catch (e) { console.error('[Blog] No se pudo enviar el correo:', resumenDe(e)); }
 
         try {
           const admins = await getAdminUsers();

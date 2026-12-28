@@ -14,6 +14,7 @@ import { iniciarRevisionComisiones } from "../db";
 import { iniciarCorreosRaid, registerRaidCorreos } from "../raidCorreos";
 import { registerBajaCampanas, recuperarCampanasInterrumpidas } from "../campanas";
 import { registerBoleteriaEnlace } from "../boleteriaEnlace";
+import { registerSitemap } from "../sitemap";
 import { iniciarOptimizacionImagenes } from "../reprocesarImagenes";
 import { createServer } from "http";
 import net from "net";
@@ -497,45 +498,7 @@ async function startServer() {
     res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /api\nDisallow: /checkout\nDisallow: /account\nDisallow: /cotizacion\n\nSitemap: ${direccionDeApp('tienda')}/sitemap.xml\n`);
   });
 
-  // Sitemap: cada dirección lista lo suyo. Con la tienda en su dirección, sus páginas salen de su sitemap
-  app.get('/sitemap.xml', async (req, res) => {
-    try {
-      const enTienda = appDeHost(req) === 'tienda';
-      const tiendaAparte = enTienda || appActiva('tienda');
-      const [products, categories, blogPostsData] = await Promise.all([
-        tiendaAparte && !enTienda ? { items: [] } : db.getProducts({ limit: 1000 }).catch(() => ({ items: [] })),
-        tiendaAparte && !enTienda ? [] : db.getAllCategories().catch(() => []),
-        enTienda ? [] : db.getBlogPosts({ status: 'published', limit: 500 }).catch(() => []),
-      ]);
-      const items = (products as any)?.items ?? products ?? [];
-      const cats = Array.isArray(categories) ? categories : [];
-      const www = 'https://www.isekaiworld.co';
-      const tienda = enTienda ? direccionDeApp('tienda') : www;
-      const urls = enTienda ? [
-        { loc: `${tienda}/`, priority: '1.0' },
-        { loc: `${tienda}/catalog`, priority: '0.9' },
-        { loc: `${tienda}/collections`, priority: '0.8' },
-        ...items.map((p: any) => ({ loc: `${tienda}/product/${p.slug}`, priority: '0.8' })),
-        ...cats.map((c: any) => ({ loc: `${tienda}/catalog?category=${c.slug}`, priority: '0.7' })),
-      ] : [
-        { loc: `${www}/`, priority: '1.0' },
-        ...(tiendaAparte ? [] : [{ loc: `${www}/tienda`, priority: '0.9' }, { loc: `${www}/catalog`, priority: '0.9' }]),
-        { loc: `${www}/blog`, priority: '0.8' },
-        { loc: `${www}/nosotros`, priority: '0.7' },
-        { loc: `${www}/faq`, priority: '0.6' },
-        ...items.map((p: any) => ({ loc: `${www}/product/${p.slug}`, priority: '0.8' })),
-        ...cats.map((c: any) => ({ loc: `${www}/catalog?category=${c.slug}`, priority: '0.7' })),
-        ...(blogPostsData as any[]).map((p: any) => ({ loc: `${www}/blog/${encodeURIComponent(p.slug)}`, priority: '0.7' })),
-      ];
-      const esc = (u: string) => u.replace(/&/g, '&amp;');
-      const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(u => `  <url>\n    <loc>${esc(u.loc)}</loc>\n    <priority>${u.priority}</priority>\n    <changefreq>weekly</changefreq>\n  </url>`).join('\n')}\n</urlset>`;
-      res.header('Content-Type', 'application/xml');
-      res.setHeader('Vary', 'Host');
-      res.send(xml);
-    } catch {
-      res.status(500).send('<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"/>');
-    }
-  });
+  registerSitemap(app);
 
   // Long-lived cache for hashed static assets
   app.use('/assets', (_req, res, next) => {

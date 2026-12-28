@@ -380,7 +380,7 @@ function VolverAlInicio() {
   useEffect(() => {
     // El administrador sí necesita ver la web (un producto, una página): se
     // abre en su dirección de siempre. El Equipo vuelve a su inicio.
-    if (APP === "admin") window.location.replace(`https://www.isekaiworld.co${ubicacion}${window.location.search}`);
+    if (APP === "admin") window.location.replace(`https://www.isekaiworld.co${window.location.pathname}${window.location.search}`); // sin decodificar
     else ir("/", { replace: true });
   }, [ubicacion, ir]);
   return null;

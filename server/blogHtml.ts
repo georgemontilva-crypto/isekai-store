@@ -38,5 +38,6 @@ export function sanearHtmlBlog(html: unknown): string {
     for (let i = 0; i < 4; i++) { const otra = sanitizeHtml(limpio, OPCIONES); if (otra === limpio) break; limpio = otra; }
     return limpio;
   }
-  catch (e) { console.error("[Blog] No se pudo revisar el HTML de un artículo:", e); return ""; }
+  // Sin el error: su mensaje podría traer un trozo del artículo
+  catch { console.error("[Blog] No se pudo revisar el HTML de un artículo: no se muestra"); return ""; }
 }

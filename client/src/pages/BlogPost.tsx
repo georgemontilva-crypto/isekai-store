@@ -1,18 +1,22 @@
 import { useMemo, useState } from 'react';
-import { useParams, Link } from 'wouter';
+import { Link, useLocation } from 'wouter';
 import { trpc } from '@/lib/trpc';
 import { useSEO } from '@/hooks/useSEO';
 import { Calendar, Eye, ArrowLeft, Tag } from 'lucide-react';
 import { galeriaComoLista } from "@/lib/galeria";
 import { htmlDeArticulo } from "@/lib/blogHtml";
+import { EnlaceArticulo } from "@/components/EnlaceArticulo";
+import { rutaDeArticulo, slugDeRuta } from "@shared/rutas";
 
 export default function BlogPost() {
-  const { slug } = useParams<{ slug: string }>();
+  useLocation(); // vuelve a leer la dirección al pasar de un artículo a otro
+  // De la dirección tal cual: useParams la da medio decodificada y «a%23b» y «a#b» se confunden
+  const slug = slugDeRuta(window.location.pathname);
   const [comment, setComment] = useState({ name: '', email: '', content: '' });
   const [submitted, setSubmitted] = useState(false);
 
   const { data: post, isLoading } = trpc.blog.getPostBySlug.useQuery(
-    { slug: slug ?? '' },
+    { slug },
     { enabled: !!slug }
   );
   const { data: comments = [] } = trpc.blog.getComments.useQuery(
@@ -32,7 +36,7 @@ export default function BlogPost() {
     title: (post as any)?.metaTitle ?? (post as any)?.title ?? 'Artículo | Isekai World',
     description: (post as any)?.metaDescription ?? (post as any)?.excerpt ?? '',
     image: (post as any)?.coverImage,
-    url: `https://www.isekaiworld.co/blog/${slug}`,
+    url: `https://www.isekaiworld.co${rutaDeArticulo(slug) ?? '/blog'}`,
     type: 'article',
   });
 
@@ -161,7 +165,7 @@ export default function BlogPost() {
             <h3 className="text-2xl font-black text-white mb-6">Artículos relacionados</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {(related as any[]).filter(r => r.id !== p.id).slice(0, 2).map((r) => (
-                <Link key={r.id} href={`/blog/${r.slug}`}>
+                <EnlaceArticulo key={r.id} slug={r.slug}>
                   <div className="bg-[#16191f] border border-white/10 rounded-2xl overflow-hidden hover:border-[#e5007d] transition-colors cursor-pointer group">
                     {r.coverImage && (
                       <div className="h-36 overflow-hidden">
@@ -172,7 +176,7 @@ export default function BlogPost() {
                       <p className="text-white font-bold text-sm group-hover:text-[#e5007d] transition-colors">{r.title}</p>
                     </div>
                   </div>
-                </Link>
+                </EnlaceArticulo>
               ))}
             </div>
           </div>

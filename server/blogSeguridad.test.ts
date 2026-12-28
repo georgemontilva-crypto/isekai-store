@@ -138,6 +138,11 @@ describe.skipIf(!URL_PRUEBAS)("blog público (base de datos real)", () => {
     expect((await fila(slug)).views).toBe(antes + 1);
     for (const u of [null, QUIEN.cliente, QUIEN.admin]) for (const s of [`${marca}-borrador`, `${marca}-raro`, `${marca}-no-existe`, ""]) expect(await como(u).blog.getPostBySlug({ slug: s })).toBeNull();
     expect((await fila(`${marca}-borrador`)).views).toBe(0);
+    // Para MySQL estas dos son iguales: cada una abre la suya, y la que solo cambia en mayúsculas sigue encontrando algo
+    await antiguo(`${marca}-guia-n`, "published", "<p>sin tilde</p>"); await antiguo(`${marca}-guía-ñ`, "published", "<p>con tilde</p>");
+    expect((await como(null).blog.getPostBySlug({ slug: `${marca}-guía-ñ` })).content).toBe("<p>con tilde</p>");
+    expect((await como(null).blog.getPostBySlug({ slug: `${marca}-guia-n` })).content).toBe("<p>sin tilde</p>");
+    expect((await como(null).blog.getPostBySlug({ slug: `${marca}-GUIA-N` })).content).toBe("<p>sin tilde</p>");
     // Con la misma dirección repetida en un borrador, sale el publicado
     await antiguo(`${marca}-doble`, "draft", "<p>borrador</p>"); await antiguo(`${marca}-doble`, "published", "<p>publicado</p>");
     expect((await como(null).blog.getPostBySlug({ slug: `${marca}-doble` })).content).toBe("<p>publicado</p>");

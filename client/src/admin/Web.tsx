@@ -4,6 +4,7 @@ import { trpc } from "@/lib/trpc";
 import { comprimirImagen } from "@/lib/comprimirImagen";
 import MediaPickerModal from "@/components/admin/MediaPickerModal";
 import { Badge, Confirmar, Panel, fecha } from "./ui";
+import { rutaDeArticulo } from "@shared/rutas";
 
 /**
  * Área Web: Blog, Preguntas frecuentes, Popups y LinkBio.
@@ -346,7 +347,7 @@ function Articulos() {
               <span className="rows__main"><strong>{x.title}</strong><small>{x.status === "published" ? `Publicado ${x.publishedAt ? fecha(x.publishedAt) : ""}` : `Borrador · ${fecha(x.updatedAt ?? x.createdAt)}`} · {x.views ?? 0} lecturas</small></span>
               <span className="com-acciones">
                 {x.status === "published" ? <Badge tone="ok">Publicado</Badge> : <Badge>Borrador</Badge>}
-                {x.status === "published" && <a className="pa-accion" href={`/blog/${x.slug}`} target="_blank" rel="noreferrer">Ver</a>}
+                {x.status === "published" && (rutaDeArticulo(x.slug) ? <a className="pa-accion" href={rutaDeArticulo(x.slug)!} target="_blank" rel="noreferrer">Ver</a> : <small className="pa-tenue">Dirección no válida: edítala para verlo</small>)}
                 <button type="button" className="pa-accion" onClick={() => setEditando(aPost(x))}>Editar</button>
                 <Confirmar texto="Borrar" pregunta={`¿Borrar «${x.title}»? Se pierde también su dirección.`} si="Sí, borrar" onSi={() => borrar.mutate({ id: x.id })} />
               </span>

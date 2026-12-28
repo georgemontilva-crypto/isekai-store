@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { Link } from 'wouter';
 import { trpc } from '@/lib/trpc';
 import { useSEO } from '@/hooks/useSEO';
 import { Calendar, Eye } from 'lucide-react';
+import { EnlaceArticulo } from '@/components/EnlaceArticulo';
 
 export default function Blog() {
   const [selectedCategory, setSelectedCategory] = useState('');
@@ -65,7 +65,7 @@ export default function Blog() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {(posts as any[]).map((post, i) => (
-              <Link key={post.id} href={`/blog/${post.slug}`}>
+              <EnlaceArticulo key={post.id} slug={post.slug}>
                 <article className={`group bg-[#16191f] border border-white/10 rounded-2xl overflow-hidden hover:border-[#e5007d] transition-all cursor-pointer ${
                   i === 0 ? 'md:col-span-2' : ''
                 }`}>
@@ -106,7 +106,7 @@ export default function Blog() {
                     </div>
                   </div>
                 </article>
-              </Link>
+              </EnlaceArticulo>
             ))}
           </div>
         )}
