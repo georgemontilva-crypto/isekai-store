@@ -1,4 +1,4 @@
-import { COMPRAR_BOLETOS, MIS_BOLETOS } from "@shared/boleteria";
+import { COMPRAR_BOLETOS, MIS_BOLETOS, MOSTRAR_COMPRA_PUBLICA } from "@shared/boleteria";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRoute } from "wouter";
 import { History, LayoutGrid, LogIn, Sparkles, Store, Swords, Ticket, Zap } from "lucide-react";
@@ -163,7 +163,7 @@ export default function LevelPassApp() {
   const [qrDe, setQrDe] = useState<string | null>(null);
   const indiceQR = qrDe ? Math.max(0, conPase.findIndex(b => b.codigo === qrDe)) : 0;
 
-  const urlComprar = COMPRAR_BOLETOS;
+  const urlComprar = MOSTRAR_COMPRA_PUBLICA ? COMPRAR_BOLETOS : undefined;
 
   // ── Marcas aliadas ──
   const marcasQ = trpc.patrocinantes.publicos.useQuery(undefined, { staleTime: 5 * 60_000 });
@@ -196,10 +196,10 @@ export default function LevelPassApp() {
           </ul>
           <button type="button" onClick={() => openLoginModal()} className="pt-boton pt-boton--primario pt-boton--grande pt-boton--bloque mt-7"><LogIn aria-hidden /> Entrar</button>
           <p className="mt-3 text-center text-xs text-pt-tenue">Usa el mismo correo con el que compraste tus boletos.</p>
-          <div className="mt-5 flex flex-col gap-2 border-t border-pt-linea pt-5">
-            <a href={urlComprar} className="pt-boton pt-boton--secundario pt-boton--bloque">Comprar boletos</a>
+          {(urlComprar || demoDisponible) && <div className="mt-5 flex flex-col gap-2 border-t border-pt-linea pt-5">
+            {urlComprar && <a href={urlComprar} className="pt-boton pt-boton--secundario pt-boton--bloque">Comprar boletos</a>}
             {demoDisponible && <button type="button" onClick={() => setDemo(true)} className="pt-boton pt-boton--fantasma pt-boton--bloque">Probar la demo</button>}
-          </div>
+          </div>}
         </section>
       </main>
     );
@@ -224,7 +224,7 @@ export default function LevelPassApp() {
     contenido = (
       <Vacio icono={<Ticket aria-hidden />} titulo="Aún no tienes boletos con este correo" className="pt-entra" accion={
         <div className="flex flex-col gap-2 sm:flex-row">
-          <a href={urlComprar} className="pt-boton pt-boton--primario">Comprar boletos</a>
+          {urlComprar && <a href={urlComprar} className="pt-boton pt-boton--primario">Comprar boletos</a>}
           <a href={MIS_BOLETOS} className="pt-boton pt-boton--secundario">Ver mis boletos de la Boletería</a>
           {demoDisponible && <button type="button" onClick={() => { setDemo(true); ir("inicio"); }} className="pt-boton pt-boton--secundario">Probar la demo</button>}
         </div>

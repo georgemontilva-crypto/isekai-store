@@ -4,24 +4,25 @@ import { Link, useSearch } from "wouter";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { ES_PASS } from "@/lib/appActual";
-import { COMPRAR_BOLETOS, MIS_BOLETOS } from "@shared/boleteria";
+import { useLang } from "@/i18n/LangContext";
+import { COMPRAR_BOLETOS, MIS_BOLETOS, MOSTRAR_COMPRA_PUBLICA } from "@shared/boleteria";
 
 /**
  * Boletos (/boletos). La venta está en la app de Boletería: aquí queda el botón
  * que lleva a ella y el estado de las compras hechas antes en esta web
- * (/boletos?orden=…).
+ * (/boletos?orden=…). Con la compra pública oculta, avisa que aún no está a la venta.
  */
 const campo = "pt-entrada !text-[16px]";
 const dinero = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 
-function Marco({ children }: { children: React.ReactNode }) {
+function Marco({ titulo = "Boletos", children }: { titulo?: string; children: React.ReactNode }) {
   // En la app del Level Pass la cabecera ya la pone la app
   if (ES_PASS) return <div className="mx-auto max-w-xl px-4 pb-24 pt-8">{children}</div>;
   return (
     <main className="pt pb-20">
       <header className="pt-cabecera flex items-center gap-3 px-4 py-3" style={{ paddingTop: "calc(env(safe-area-inset-top) + 0.75rem)" }}>
         <Link href="/" className="flex h-10 w-10 items-center justify-center rounded-full bg-white/[0.06]" aria-label="Volver"><ArrowLeft size={18} /></Link>
-        <p className="font-pt-display font-bold" style={{ fontStretch: "106%" }}>Boletos · Isekai World Fest</p>
+        <p className="font-pt-display font-bold" style={{ fontStretch: "106%" }}>{titulo} · Isekai World Fest</p>
       </header>
       <div className="mx-auto max-w-xl px-4 pt-6">{children}</div>
     </main>
@@ -31,7 +32,7 @@ function Marco({ children }: { children: React.ReactNode }) {
 export default function ComprarBoletos() {
   const claveUrl = new URLSearchParams(useSearch()).get("orden");
   if (claveUrl) return <Marco><Orden clave={claveUrl} /></Marco>;
-  return <Marco><IrABoleteria /></Marco>;
+  return MOSTRAR_COMPRA_PUBLICA ? <Marco><IrABoleteria /></Marco> : <Proximamente />;
 }
 
 /** Los boletos se compran en la app de Boletería. Esta página queda para quien llega con el enlace de siempre */
@@ -44,6 +45,19 @@ function IrABoleteria() {
       <a href={COMPRAR_BOLETOS} className="pt-boton pt-boton--primario pt-boton--grande pt-boton--bloque mt-6">Ir a comprar boletos</a>
       <a href={MIS_BOLETOS} className="pt-boton pt-boton--fantasma pt-boton--bloque mt-2">Ya compré: ver mis boletos</a>
     </div>
+  );
+}
+
+/** Mientras la compra pública está oculta. Quien ya compró conserva el acceso a sus boletos */
+function Proximamente() {
+  const en = useLang().lang === "en";
+  return (
+    <Marco titulo={en ? "Tickets" : undefined}><div className="pt-tarjeta pt-tarjeta--portal p-7 text-center">
+      <Ticket size={28} className="mx-auto text-pt-magenta-texto" />
+      <h1 className="pt-titulo mt-3 text-[26px]">{en ? "Tickets coming soon" : "Boletería próximamente"}</h1>
+      <p className="mt-2 text-[14.5px] leading-relaxed text-pt-texto-2">{en ? "Tickets aren't on sale yet." : "Las entradas aún no están a la venta."}</p>
+      <a href={MIS_BOLETOS} className="pt-boton pt-boton--fantasma pt-boton--bloque mt-6">{en ? "Already bought? See my tickets" : "Ya compré: ver mis boletos"}</a>
+    </div></Marco>
   );
 }
 
@@ -61,7 +75,7 @@ function Orden({ clave }: { clave: string }) {
   if (!o) return (
     <div className="pt-tarjeta p-7 text-center">
       <p className="pt-titulo text-[19px]">No encontramos esa compra</p>
-      <a href={COMPRAR_BOLETOS} className="pt-boton pt-boton--primario mt-4">Comprar boletos</a>
+      {MOSTRAR_COMPRA_PUBLICA && <a href={COMPRAR_BOLETOS} className="pt-boton pt-boton--primario mt-4">Comprar boletos</a>}
     </div>
   );
 
@@ -86,8 +100,8 @@ function Orden({ clave }: { clave: string }) {
   if (o.estado === "rechazado") return (
     <div className="pt-tarjeta p-7 text-center" style={{ borderColor: "rgba(248,113,113,0.35)" }}>
       <p className="pt-titulo text-[20px]">No pudimos confirmar tu pago</p>
-      <p className="mt-2 text-[14px] leading-relaxed text-pt-error-texto">Revisa la referencia y vuelve a intentarlo, o escríbenos a ventas@isekaiworld.co con tu comprobante.</p>
-      <a href={COMPRAR_BOLETOS} className="pt-boton pt-boton--primario mt-5">Volver a comprar</a>
+      <p className="mt-2 text-[14px] leading-relaxed text-pt-error-texto">{MOSTRAR_COMPRA_PUBLICA ? "Revisa la referencia y vuelve a intentarlo, o escríbenos" : "Escríbenos"} a ventas@isekaiworld.co con tu comprobante.</p>
+      {MOSTRAR_COMPRA_PUBLICA && <a href={COMPRAR_BOLETOS} className="pt-boton pt-boton--primario mt-5">Volver a comprar</a>}
     </div>
   );
 

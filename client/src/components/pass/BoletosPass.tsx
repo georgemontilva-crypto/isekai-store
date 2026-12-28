@@ -136,13 +136,15 @@ export function QRCompleto({ boletos, inicio, alCerrar }: { boletos: Boleto[]; i
 }
 
 export default function BoletosPass({ boletos, ordenes, cargando, alMostrarQR, urlComprar }: {
-  boletos: Boleto[]; ordenes: Orden[]; cargando: boolean; alMostrarQR: (codigo: string) => void; urlComprar: string;
+  boletos: Boleto[]; ordenes: Orden[]; cargando: boolean; alMostrarQR: (codigo: string) => void;
+  /** Sin dirección, no se ofrece comprar */
+  urlComprar?: string;
 }) {
   const vigentes = boletos.filter(b => !b.pasado && !b.anulado);
   const otros = boletos.filter(b => b.pasado || b.anulado);
   return (
     <div className="flex flex-col gap-5">
-      <Encabezado eyebrow="Isekai World Fest" titulo="Mis boletos" accion={
+      <Encabezado eyebrow="Isekai World Fest" titulo="Mis boletos" accion={urlComprar &&
         <a href={urlComprar} className="pt-boton pt-boton--secundario pt-boton--chico"><Plus aria-hidden /> Comprar</a>
       }>Los boletos a nombre de tu correo. Muestra el QR en la entrada y en cada misión.</Encabezado>
 
@@ -150,7 +152,7 @@ export default function BoletosPass({ boletos, ordenes, cargando, alMostrarQR, u
         <ul className="flex flex-col gap-3" aria-label="Compras en línea">
           {ordenes.map(o => (
             <li key={o.clave}>
-              <a href={`${urlComprar}?orden=${o.clave}`} className={`pt-aviso ${o.estado === "rechazado" ? "pt-aviso--error" : "pt-aviso--oro"} pt-tocable items-center !py-3.5`}>
+              <a href={`/boletos?orden=${o.clave}`} className={`pt-aviso ${o.estado === "rechazado" ? "pt-aviso--error" : "pt-aviso--oro"} pt-tocable items-center !py-3.5`}>
                 {o.estado === "rechazado" ? <XCircle aria-hidden /> : <Clock aria-hidden />}
                 <span className="min-w-0 flex-1">
                   <strong className="block text-pt-texto">{o.cantidad} × {o.tipo}</strong>
@@ -167,7 +169,7 @@ export default function BoletosPass({ boletos, ordenes, cargando, alMostrarQR, u
         <div className="flex flex-col gap-3">{[0, 1].map(k => <div key={k} className="pt-esqueleto h-[220px] !rounded-pt-l" />)}</div>
       ) : boletos.length === 0 ? (
         <Vacio icono={<Ticket aria-hidden />} titulo="No hay boletos a nombre de este correo"
-          accion={<a href={urlComprar} className="pt-boton pt-boton--primario">Comprar boletos</a>}>
+          accion={urlComprar && <a href={urlComprar} className="pt-boton pt-boton--primario">Comprar boletos</a>}>
           Si los compraste con otro correo, sal y entra con ese. Si los compraste en una tienda, pide que registren tu correo.
         </Vacio>
       ) : (
