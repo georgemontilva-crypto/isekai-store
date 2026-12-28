@@ -95,11 +95,12 @@ La transacción, el estado de la compra y sus boletos se guardan juntos o no se 
 - **No hay contadores.** Lo vendido se cuenta en `eventTickets` cada vez: repetir algo no suma dos veces y devolver un boleto no deja números negativos.
 - **Cambiar el tipo de un boleto vendido** ocupa un lugar del tipo nuevo. Si no hay, se queda como estaba, con su precio. No cambia el cupo de la tienda: sigue siendo un boleto suyo.
 - **Reactivar un anulado** ocupa un lugar de su tipo y otro de su tienda.
-- **Con el kit entregado o un bono usado**, no se puede cambiar el tipo ni deshacer la venta: ese lugar ya se gastó.
+- **Kit y bonos.** Entregar el kit y canjear un bono piden el tipo y el boleto en ese mismo orden, y deciden con lo que el boleto es en ese momento, no con lo que era al escanearlo. La base acepta un solo kit por boleto (`ticketCanjes.kitDe`, calculada y con clave única), también si lo escribe la versión anterior.
+- **Con el kit entregado o un bono usado**, el boleto no se puede anular, cambiar de tipo ni deshacer su venta: ese lugar ya se gastó. No hay excepción en el panel. Si hay que reembolsar, se decide aparte qué pasa con la caja, y el boleto sigue vendido.
 - **El cupo de un tipo** no se puede poner por debajo de lo vendido.
 - **Si un stand baja de plan** y la tienda ya vendió más que su cupo nuevo, sus boletos no se tocan. La tienda queda cerrada y muestra cero.
 - **Mientras conviven dos versiones** en un despliegue, la anterior todavía vende sin estos candados. Se publica con las ventas cerradas.
-- **Anular** siempre libera el lugar, también si la caja ya se entregó. Antes de anular un FanBox entregado, cuenta las cajas que quedan.
+- **Anular** un boleto sin kit ni bonos libera su lugar.
 
 ## Conexión con Binance
 
@@ -117,21 +118,58 @@ En el panel, con acceso completo: Stands → Mesas y ajustes → Conexión con B
 `server/esquemaStands.ts` prepara las tablas y comprueba tablas, columnas, claves únicas y motor **antes** de aceptar visitas.
 
 - Un solo servidor migra a la vez. Los pasos se pueden repetir y completan lo que otro dejó a medias.
+- **Kits repetidos de antes:** no se borra ninguno. Vale el primero y los demás quedan marcados en `ticketCanjes.repetidoDe` con el id del que vale.
 - Comprueba también `eventTickets`, `ticketTypes` y `stores`, que no crea: tienen que ser InnoDB y conservar sus claves únicas para que la compra y sus boletos se guarden juntos.
-- Si la base no queda lista, los pagos de stands y sus avisos responden 503 y no arranca ningún envío. La portada, la tienda y la lista de mesas siguen abiertas.
+- Si la base no queda lista, los pagos de stands, sus avisos y los cambios de boletos responden 503 y no arranca ningún envío. La portada, la tienda y la lista de mesas siguen abiertas.
+- **En la boletería se cierra todo cambio**: vender, corregir, reactivar, deshacer, entregar kits, canjear bonos, generar y editar tipos. Uno nuevo nace cerrado (`BOLETERIA_ABIERTA` en `server/esquemaEstado.ts`). Siguen abiertos ver y escanear, registrar entradas en la puerta (no dependen de estas tablas), cerrar un evento, suspender una tienda, el personal de la puerta y reenviar correos.
 - Se reintenta solo, de 5 s a 5 min. Si el usuario de la base pierde un permiso o desaparece una tabla en marcha, también se cierra.
 - **Correo, apagado por defecto.** Solo se envía si `SCHEMA_ALERTS_ENV` es igual al nombre del entorno en Railway (`RAILWAY_ENVIRONMENT_NAME`), así que una copia del entorno no lo manda. Sale uno al segundo fallo y otro al volver, aunque haya varios servidores. En las pruebas no sale nunca.
 - `GET /api/salud/stands` responde 200 o 503, para un vigilante externo.
 - Con los avisos encendidos, si un aviso no se puede anotar en la base, el pago tampoco se guarda: se intenta de nuevo. Que falle Telegram no afecta a los pagos.
 
-Solo agrega: cuatro tablas de avisos y conciliación, las que falten de stands, y tres columnas que pueden ir vacías (`festStandPagos.clave`, `festStandPagos.referenciaRevisada` y `festStandCashea.pagoId`). No modifica ninguna fila de pagos, reservas ni mesas.
+Solo agrega: cuatro tablas de avisos y conciliación, las que falten de stands, tres columnas que pueden ir vacías (`festStandPagos.clave`, `festStandPagos.referenciaRevisada` y `festStandCashea.pagoId`) y dos en `ticketCanjes` (`repetidoDe` y `kitDe`). No modifica ninguna fila de pagos, reservas, mesas ni boletos.
+
+## Cerrar todas las ventas antes de publicar
+
+La versión que está en producción vende sin candados de base, y las dos conviven unos segundos al publicar. **Desactivar el evento no basta**: aprobar una compra de la web no mira si está activo.
+
+| Por dónde se vende o se mueve un cupo en la versión anterior | Qué lo cierra |
+|---|---|
+| Tienda y taquilla del administrador (`tickets.vender`) | Todos los eventos desactivados. Además, todas las tiendas suspendidas |
+| Aprobar una compra de la web en el panel (`boletosOnline.revisar`) | **Nada en la configuración.** Que no quede ninguna pendiente y que nadie apruebe |
+| El comprador reenvía su número de Binance (`boletosOnline.verificar`) | Que no existan `BINANCE_API_KEY` ni `BINANCE_API_SECRET`: sin ellas no aprueba |
+| Corregir, reactivar, anular o deshacer (`tickets.corregir`, `tickets.deshacerVenta`) | **Nada en la configuración.** Que nadie use el panel |
+| Entregar kits y canjear bonos | Nada en la configuración. No publicar durante el evento |
+| Crear el entorno de prueba del Level Pass | Que nadie use el panel |
+
+La app de Boletería es otra base de datos y no toca estas tablas.
+
+**Orden:**
+
+1. Avisar a todos los que tienen acceso al panel y a las tiendas, con hora de inicio y de fin.
+2. Desactivar todos los eventos y suspender todas las tiendas. Anotar cuáles estaban activos.
+3. Resolver las compras pendientes. **Rechazar envía un correo al comprador**: no se rechaza una compra solo para cerrar. Si queda alguna por decidir, no se publica o se usa el cierre completo.
+4. Correr esta consulta, que no lee datos de nadie, y guardar el resultado:
+
+```sql
+SELECT (SELECT COUNT(*) FROM events WHERE active = 1) AS eventos, (SELECT COUNT(*) FROM stores WHERE active = 1) AS tiendas,
+       (SELECT COUNT(*) FROM festBoletoOrdenes WHERE estado = 'pendiente') AS pendientes, (SELECT COUNT(*) FROM ticketCanjes) AS canjes;
+SELECT status, ticketTypeId, storeId, COUNT(*) AS n, MAX(soldAt) AS ultima FROM eventTickets GROUP BY status, ticketTypeId, storeId;
+```
+
+5. Seguir solo con `eventos`, `tiendas` y `pendientes` en cero. Hacer el respaldo y publicar.
+6. Con `/api/salud/stands` en 200 y el despliegue anterior ya retirado, repetir la consulta. La segunda parte y `canjes` tienen que salir iguales: así se sabe que nadie vendió en medio.
+7. Reactivar las tiendas y, de último, el evento. Solo si George lo pide.
+
+**Cierre completo, si no se puede garantizar que nadie use el panel:** retirar en Railway el despliegue activo antes de fusionar. La web queda fuera de línea hasta que arranque la nueva, y no hay ninguna versión anterior que pueda vender.
 
 ## Volver atrás
 
 1. Pon `PAYMENTS_ALERTS_ENABLED=false` y aplica. Los pagos siguen y dejan de salir avisos.
 2. En el panel, termina o cancela las órdenes de Cashea en «Sin respuesta», «Falta anotar el pago» o «Cancelación a medias»: la versión anterior no las sabe terminar.
-3. En Railway, vuelve al despliegue anterior del servicio `isekai-store`.
-4. **No borres tablas ni columnas.** La versión anterior funciona con ellas y ahí queda la evidencia.
+3. Cierra las ventas como arriba: la versión anterior vende sin candados de base.
+4. En Railway, vuelve al despliegue anterior del servicio `isekai-store`.
+5. **No borres tablas ni columnas.** La versión anterior funciona con ellas y ahí queda la evidencia.
 
 La versión anterior vuelve a permitir los fallos corregidos (saldo, Cashea y transacciones de Binance repetidas): mientras esté puesta, aprueba los pagos de a uno y revisa cada número de transacción. Al volver a esta versión, los pagos aprobados mientras tanto también cuentan como usados.
 
@@ -141,9 +179,9 @@ Para comprobar una base antes de publicar, sin leer datos:
 
 ```sql
 SELECT table_name, engine FROM information_schema.tables
- WHERE table_schema = DATABASE() AND table_name IN ('eventTickets','ticketTypes','stores','festBoletoOrdenes','festStandPagos','festStandReservas','festStands');
+ WHERE table_schema = DATABASE() AND table_name IN ('eventTickets','ticketTypes','stores','ticketCanjes','festBoletoOrdenes','festStandPagos','festStandReservas','festStands');
 SELECT table_name, index_name, column_name FROM information_schema.statistics
- WHERE table_schema = DATABASE() AND non_unique = 0 AND table_name IN ('eventTickets','ticketTypes','stores','festBoletoOrdenes');
+ WHERE table_schema = DATABASE() AND non_unique = 0 AND table_name IN ('eventTickets','ticketTypes','stores','ticketCanjes','festBoletoOrdenes');
 ```
 
 Todas tienen que decir InnoDB, y `eventTickets` tener claves únicas en `id`, `token` y `code`.

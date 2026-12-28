@@ -9,7 +9,10 @@ import {
   decimal,
   boolean,
   json,
+  index,
+  uniqueIndex,
 } from "drizzle-orm/mysql-core";
+import { sql } from "drizzle-orm";
 
 // ─── Users ────────────────────────────────────────────────────────────────────
 export const users = mysqlTable("users", {
@@ -314,7 +317,11 @@ export const ticketCanjes = mysqlTable("ticketCanjes", {
   storeId: int("storeId"),
   userId: int("userId"),
   creadoEn: timestamp("creadoEn").defaultNow().notNull(),
-});
+  /** Entrega de kit repetida de antes de la clave única: el id de la que vale */
+  repetidoDe: int("repetidoDe"),
+  /** Calculada por MySQL: el boleto, solo en la entrega de kit que vale. Su clave única impide entregar dos */
+  kitDe: int("kitDe").generatedAlwaysAs(sql`(CASE WHEN tipo = 'kit' AND repetidoDe IS NULL THEN ticketId END)`, { mode: "virtual" }),
+}, t => [index("idx_canje_boleto").on(t.ticketId), uniqueIndex("uniq_canje_kit").on(t.kitDe)]);
 
 /** Tiendas autorizadas a vender. Cada una tiene su usuario con rol `store`. */
 export const stores = mysqlTable("stores", {

@@ -1,5 +1,5 @@
 /**
- * Prepara y comprueba las tablas de los pagos de stands y sus avisos.
+ * Prepara y comprueba las tablas de los pagos de stands, sus avisos y los boletos.
  *
  * Nada que dependa de ellas funciona hasta que la comprobación pasa: las rutas
  * responden 503 y los avisos no arrancan (esquemaEstado.ts). El resto de la web
@@ -37,20 +37,21 @@ const COLUMNAS: Record<string, string> = {
   stores: "id name active cupoBoletos vendeBoletos standReservaId",
   ticketTypes: "id eventId name priceUsd active cupo",
   eventTickets: "id eventId token code status ticketTypeId storeId buyerName buyerLastName buyerPhone buyerEmail priceUsd rateBs priceBs cashea soldAt batch",
+  ticketCanjes: "id ticketId tipo storeId userId creadoEn repetidoDe kitDe",
   festMisionExtras: "id metodo referencia estado",
   festAvisosTelegram: "id evento tipo pagoId stand monto saldo moneda conComprobante ocurrioEn estado intentos proximoEn codigo repetido enviadoEn",
   festAvisosTurno: "id turno turnoHasta pausaHasta motivo",
   festAvisosEnlaces: "id adminId codigoHuella tokenHuella creadoEn venceEn comprobaciones chatId nombre verificadoEn",
 };
 /** Las claves únicas son las que impiden cobrar o avisar dos veces */
-const UNICAS = ["festStandPagos.clave", "festAvisosTelegram.evento", "festAvisosEnlaces.codigoHuella", "pagosBinanceUsados.transactionId", "festStandsMeta.clave", "festStands.numero", "festBoletoOrdenes.clave", "eventTickets.token", "eventTickets.code"];
+const UNICAS = ["festStandPagos.clave", "festAvisosTelegram.evento", "festAvisosEnlaces.codigoHuella", "pagosBinanceUsados.transactionId", "festStandsMeta.clave", "festStands.numero", "festBoletoOrdenes.clave", "eventTickets.token", "eventTickets.code", "ticketCanjes.kitDe"];
 
 class EsquemaInvalido extends Error { constructor(public falta: string) { super(`Falta ${falta}`); } }
 
 export async function validarEsquema(ex: Ejecutor) {
   const iguales = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
   const tablas = filas<{ t: string; e: string | null }>(await ex.execute(sql`SELECT TABLE_NAME AS t, ENGINE AS e FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE()`));
-  const columnas = filas<{ t: string; c: string }>(await ex.execute(sql`SELECT TABLE_NAME AS t, COLUMN_NAME AS c FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE()`));
+  const columnas = filas<{ t: string; c: string; g: string }>(await ex.execute(sql`SELECT TABLE_NAME AS t, COLUMN_NAME AS c, GENERATION_EXPRESSION AS g FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE()`));
   const unicas = filas<{ t: string; c: string }>(await ex.execute(sql`SELECT TABLE_NAME AS t, MAX(COLUMN_NAME) AS c FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND NON_UNIQUE = 0 GROUP BY TABLE_NAME, INDEX_NAME HAVING COUNT(*) = 1`));
   for (const [t, cs] of Object.entries(COLUMNAS)) {
     if (!tablas.some(x => iguales(x.t, t) && iguales(x.e ?? "", "InnoDB"))) throw new EsquemaInvalido(t);
@@ -63,8 +64,8 @@ export async function validarEsquema(ex: Ejecutor) {
   }
   // ¿Se puede escribir? MySQL comprueba el permiso aunque no haya ninguna fila que tocar
   for (const [t, cs] of Object.entries(COLUMNAS)) {
-    const c = cs.split(" ")[0];
-    await ex.execute(sql.raw(`INSERT INTO \`${t}\` SELECT * FROM \`${t}\` WHERE 1 = 0`));
+    const c = cs.split(" ")[0], todas = columnas.filter(x => iguales(x.t, t) && !x.g).map(x => `\`${x.c}\``).join(", ");   // las calculadas no se escriben
+    await ex.execute(sql.raw(`INSERT INTO \`${t}\` (${todas}) SELECT ${todas} FROM \`${t}\` WHERE 1 = 0`));
     await ex.execute(sql.raw(`UPDATE \`${t}\` SET \`${c}\` = \`${c}\` WHERE 1 = 0`));
   }
 }
@@ -85,6 +86,7 @@ export async function prepararEsquema(esperaTablaS = 10): Promise<void> {
   await conCandadoDb("esquema-stands", ESPERA_CANDADO_S, async ex => {
     await ex.execute(sql.raw(`SET SESSION lock_wait_timeout = ${Math.max(1, Math.round(esperaTablaS))}`));
     const [stands, factura, tiendas, boletos, binance, avisos, cashea] = await Promise.all([import("./stands"), import("./facturaStand"), import("./standTiendas"), import("./boletosOnline"), import("./binancePay"), import("./avisosTelegram"), import("./standCasheaTabla")]);
+    const { asegurarTablaCanjes } = await import("./beneficios");
     const pasos: [string, () => Promise<unknown>][] = [
       ["stands", () => stands.asegurarTablasStands(ex)],
       ["factura", () => factura.asegurarColumnasFactura(ex)],
@@ -92,6 +94,7 @@ export async function prepararEsquema(esperaTablaS = 10): Promise<void> {
       ["cashea", async () => { await cashea.crearTablaCashea(ex); await agregar(ex, "festStandCashea", "pagoId", "int"); }],
       ["misiones", () => tiendas.asegurarTablasStandTiendas(ex)],
       ["boletos", () => boletos.asegurarTablasBoletosOnline(ex)],
+      ["canjes", () => asegurarTablaCanjes(ex)],
       ["binance", () => binance.asegurarTablaBinance(ex)],
       ["avisos", () => avisos.asegurarTablaAvisos(ex)],
       ["comprobar", () => validarEsquema(ex)],
@@ -121,7 +124,7 @@ function intentar(): Promise<void> {
     if (reloj) { clearTimeout(reloj); reloj = null; }
     try {
       await prepararEsquema();
-      console.log(`[Esquema] pagos de stands: listo (versión ${VERSION_ESQUEMA})`);
+      console.log(`[Esquema] pagos de stands y boletos: listo (versión ${VERSION_ESQUEMA})`);
       if (alertado) void avisarVuelta();
       fallos = 0; alertado = false; correos = 0;
       for (const fn of alListo) void Promise.resolve().then(fn).catch((e: any) => console.error(`[Esquema] después de preparar: ${codigoDe(e)}`));
@@ -131,7 +134,7 @@ function intentar(): Promise<void> {
       ponerEsquema({ estado: "cerrado", paso, codigo });
       fallos++;
       const en = esperaTras(fallos);
-      console.error(`[Esquema] ALERTA: pagos de stands y sus avisos CERRADOS. paso=${paso} ${codigo} intento=${fallos} siguiente=${en}s`);
+      console.error(`[Esquema] ALERTA: pagos de stands, sus avisos y los cambios de boletos CERRADOS. paso=${paso} ${codigo} intento=${fallos} siguiente=${en}s`);
       if (fallos >= 2 && !alertado && correos < 5) {
         correos++;
         void alertarEsquema("cerrado").then(r => { if (r === "enviada" || r === "ya_enviada") alertado = true; });

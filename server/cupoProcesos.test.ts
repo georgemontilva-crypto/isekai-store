@@ -1,6 +1,6 @@
 /**
  * El último lugar, disputado por procesos de verdad: venden en tienda, aprueban compras de
- * la web, cambian boletos de tipo, los reactivan y deshacen ventas, cada uno con su memoria y sus conexiones. Lo único común
+ * la web, cambian boletos de tipo, los reactivan, los anulan, deshacen ventas, entregan kits y canjean bonos, cada uno con su memoria y sus conexiones. Lo único común
  * es MySQL.
  */
 import { spawn } from "child_process";
@@ -23,7 +23,7 @@ describe.skipIf(!URL_PRUEBAS)("cupo entre procesos (base de datos)", () => {
     evento = await insertado(sql`INSERT INTO events (name, startDate, endDate, location, active, createdAt) VALUES ('prueba-cupo', CURDATE(), CURDATE(), 'X', 1, NOW())`);
     abierta = await tiendaCon(null);
   });
-  const limpiar = async () => { for (const t of ["eventTickets", "ticketTypes", "festBoletoOrdenes"]) await db.execute(sql`DELETE FROM ${sql.raw(t)} WHERE eventId = ${evento}`); await db.execute(sql`DELETE FROM pagosBinanceUsados WHERE transactionId LIKE 'CUPO%'`); await db.execute(sql`DELETE FROM stores WHERE name LIKE 'Tienda cupo%' AND id <> ${abierta}`); };
+  const limpiar = async () => { await db.execute(sql`DELETE c FROM ticketCanjes c JOIN eventTickets t ON t.id = c.ticketId WHERE t.eventId = ${evento}`); for (const t of ["eventTickets", "ticketTypes", "festBoletoOrdenes"]) await db.execute(sql`DELETE FROM ${sql.raw(t)} WHERE eventId = ${evento}`); await db.execute(sql`DELETE FROM pagosBinanceUsados WHERE transactionId LIKE 'CUPO%'`); await db.execute(sql`DELETE FROM stores WHERE name LIKE 'Tienda cupo%' AND id <> ${abierta}`); };
   afterEach(async () => { for (const p of vivos) p.kill("SIGKILL"); vivos.clear(); await limpiar(); });
   afterAll(async () => { if (evento) await db.execute(sql`DELETE FROM events WHERE id = ${evento}`); await db.execute(sql`DELETE FROM stores WHERE id = ${abierta}`); });
 
@@ -217,14 +217,6 @@ describe.skipIf(!URL_PRUEBAS)("cupo entre procesos (base de datos)", () => {
       await corregirBoleto(papel, { buyerName: "Sin pagar", ticketTypeId: a }); await expect(corregirBoleto(papel, { status: "sold" })).rejects.toThrow("véndelo desde el portal");
       await corregirBoleto(papel, { status: "void" }); await expect(corregirBoleto(papel, { status: "sold" })).rejects.toThrow("véndelo desde el portal");
     });
-    it("con el kit entregado o un bono usado no se devuelve su lugar: ni cambiando el tipo ni deshaciendo la venta", async () => {
-      const { corregirBoleto, deshacerVenta } = await T(), caja = await tipoCon(1), otro = await tipoCon(null), id = await boleto(caja);
-      await db.execute(sql`INSERT INTO ticketCanjes (ticketId, tipo) VALUES (${id}, 'kit')`);
-      try {
-        await expect(corregirBoleto(id, { ticketTypeId: otro })).rejects.toThrow("ya recibió su kit"); await expect(deshacerVenta(id)).rejects.toThrow("ya recibió su kit");
-        await corregirBoleto(id, { buyerName: "Ana" }); expect(await vendidos(caja)).toBe(1);
-      } finally { await db.execute(sql`DELETE FROM ticketCanjes WHERE ticketId = ${id}`); }
-    });
     it("el cupo no baja de lo vendido, y un tipo o una tienda no se borran mientras alguien les vende", async () => {
       const { editarTipo, borrarTipo, borrarTienda, venderBoleto } = await T(), tipo = await tipoCon(3); await boletosCon(2, tipo);
       await expect(editarTipo(tipo, { cupo: 1 })).rejects.toThrow("Ya hay 2 boletos"); await editarTipo(tipo, { cupo: 2 });
@@ -234,6 +226,84 @@ describe.skipIf(!URL_PRUEBAS)("cupo entre procesos (base de datos)", () => {
         await mientras(que === "tipo" ? sql`SELECT id FROM ticketTypes WHERE id = ${t} FOR UPDATE` : sql`SELECT id FROM stores WHERE id = ${tienda} FOR UPDATE`, async tx => { borrado = que === "tipo" ? borrarTipo(t) : borrarTienda(tienda); await pausa(); await tx.execute(sql`UPDATE eventTickets SET status = 'sold', ticketTypeId = ${t}, storeId = ${tienda} WHERE token = ${papel}`); });
         await borrado; expect(Number((await una(sql`SELECT COUNT(*) AS n FROM ${sql.raw(que === "tipo" ? "ticketTypes" : "stores")} WHERE id = ${que === "tipo" ? t : tienda} AND archivado = 1`)).n)).toBe(1);
       }
+    });
+  });
+
+  describe("kit y bonos", () => {
+    const caja = async (cupo: number | null, bonos = 0) => { const t = await tipoCon(cupo); await db.execute(sql`UPDATE ticketTypes SET entregaKit = 'Caja', bonos = ${bonos} WHERE id = ${t}`); return t; };
+    const canjes = async (id: number, tipo: string) => Number((await una(sql`SELECT COUNT(*) AS n FROM ticketCanjes WHERE ticketId = ${id} AND tipo = ${tipo}`)).n);
+    const B = () => import("./beneficios");
+    const estadoDe = async (id: number) => una(sql`SELECT status AS e, ticketTypeId AS t FROM eventTickets WHERE id = ${id}`);
+
+    it("cuatro procesos entregan los mismos kits y canjean los mismos bonos: un kit y tres bonos por boleto", async () => {
+      const tipo = await caja(null, 3), ids = await boletosCon(6, tipo), r = await carrera([1, 2, 3, 4].flatMap(() => [proceso("kit", tipo, ids), proceso("bono", tipo, [...ids, ...ids])]));
+      for (const id of ids) expect([await canjes(id, "kit"), await canjes(id, "bono")]).toEqual([1, 3]);
+      expect(okDe(r)).toBe(6 + 18); for (const x of r.flat()) expect(x).toMatch(/^ok$|ya entregado|Ya usó sus 3 bonos/);
+    }, 60_000);
+    it("el último kit o bono contra anular, cambiar de tipo y deshacer, con alguien esperando ese lugar: nunca se gasta dos veces", async () => {
+      let entregados = 0, devueltos = 0;
+      for (let ronda = 0; ronda < 6; ronda++) {
+        const otro = await tipoCon(null), tipos = await Promise.all(Array.from({ length: 4 }, () => caja(1, 1))), ids: number[] = []; for (const t of tipos) ids.push(await boleto(t));
+        const contra = (["anular", "cambiar", "deshacer"] as const)[ronda % 3], papel = await blancos(8);
+        const r = await carrera(tipos.flatMap((t, i) => [proceso(i % 2 ? "kit" : "bono", t, [ids[i]]), proceso(contra, contra === "cambiar" ? otro : t, [ids[i]]), proceso("fisico", t, [papel[i]])]));
+        for (const x of r.flat()) expect(x).toMatch(/^ok$|ya recibió su kit|fue anulado|no fue vendido|no trae|Ya no quedan/);
+        for (let i = 0; i < 4; i++) {
+          const gastado = (await canjes(ids[i], "kit")) + (await canjes(ids[i], "bono")), e = await estadoDe(ids[i]);
+          expect(await vendidos(tipos[i])).toBeLessThanOrEqual(1);
+          if (gastado) { entregados++; expect([gastado, e.e, e.t, await vendidos(tipos[i])]).toEqual([1, "sold", tipos[i], 1]); }   // sigue siendo suyo y nadie más lo compró
+          else { devueltos++; expect(e.e === "sold" && e.t === tipos[i]).toBe(false); }
+        }
+        await limpiar();
+      }
+      expect(entregados + devueltos).toBe(24);
+    }, 180_000);
+    it("lo que cambió mientras esperaba manda: anulado, otro tipo o menos bonos", async () => {
+      const { entregarKit, canjearBono } = await B(), tipo = await caja(null, 2), otro = await tipoCon(null), ids = await boletosCon(3, tipo); let espera!: Promise<any>;
+      const casos: [any, () => Promise<unknown>, string][] = [
+        [sql`UPDATE eventTickets SET status = 'void' WHERE id = ${ids[0]}`, () => entregarKit({ id: ids[0] }, 1), "fue anulado"],
+        [sql`UPDATE eventTickets SET ticketTypeId = ${otro} WHERE id = ${ids[1]}`, () => entregarKit({ id: ids[1] }, 1), "no trae nada que entregar"],
+        [sql`UPDATE ticketTypes SET bonos = 0 WHERE id = ${tipo}`, () => canjearBono({ id: ids[2] }, 1), "no trae bonos"],
+      ];
+      for (const [cambio, hacer, dice] of casos) { await mientras(cambio, async () => { espera = hacer().catch(e => e); await pausa(); }); expect((await espera).message).toContain(dice); }
+      for (const id of ids) expect((await canjes(id, "kit")) + (await canjes(id, "bono"))).toBe(0);
+    });
+    it("pide el tipo antes que el boleto, como las correcciones", async () => {
+      const { entregarKit } = await B(), tipo = await caja(null), id = await boleto(tipo); let espera!: Promise<any>, libre = false;
+      await mientras(sql`SELECT id FROM ticketTypes WHERE id = ${tipo} FOR UPDATE`, async () => { espera = entregarKit({ id }, 1); await pausa(); libre = await db.transaction((tx: any) => tx.execute(sql`SELECT id FROM eventTickets WHERE id = ${id} FOR UPDATE NOWAIT`)).then(() => true, () => false); });
+      expect([libre, (await espera).ok]).toEqual([true, true]);
+    });
+    it("con el kit entregado o un bono usado no se anula, ni se cambia el tipo, ni se deshace; lo demás sí se corrige", async () => {
+      const { corregirBoleto, deshacerVenta } = await T(), { entregarKit, canjearBono } = await B(), tipo = await caja(2, 1), otro = await tipoCon(null), ids = await boletosCon(2, tipo);
+      await entregarKit({ id: ids[0] }, 1); await canjearBono({ id: ids[1] }, 1);
+      for (const id of ids) {
+        for (const f of [() => corregirBoleto(id, { status: "void" }), () => corregirBoleto(id, { ticketTypeId: otro }), () => corregirBoleto(id, { status: "void", ticketTypeId: otro, buyerName: "X" }), () => deshacerVenta(id)]) await expect(f()).rejects.toThrow("ya recibió su kit o usó bonos");
+        await corregirBoleto(id, { buyerName: "Ana", status: "sold", ticketTypeId: tipo }); expect(await una(sql`SELECT status AS e, buyerName AS n FROM eventTickets WHERE id = ${id}`)).toEqual({ e: "sold", n: "Ana" });
+      }
+      expect(await vendidos(tipo)).toBe(2);
+      expect(await entregarKit({ id: ids[0] }, 1)).toMatchObject({ ok: false, yaEntregado: expect.any(Date) });
+    });
+    it("si la base falla al anotar, no queda nada y al repetir entra una vez; si el proceso muere esperando, tampoco", async () => {
+      const { entregarKit, canjearBono } = await B(), tipo = await caja(null, 1), id = await boleto(tipo); vi.spyOn(console, "error").mockImplementation(() => {});
+      await db.execute(sql.raw("CREATE TRIGGER falla_canje AFTER INSERT ON ticketCanjes FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'falla de prueba'"));
+      try { for (const f of [entregarKit, canjearBono]) await expect(f({ id }, 1)).rejects.toThrow("no quedó nada a medias"); }
+      finally { await db.execute(sql.raw("DROP TRIGGER falla_canje")); vi.restoreAllMocks(); }
+      let p!: ReturnType<typeof proceso>;
+      await mientras(sql`SELECT id FROM eventTickets WHERE id = ${id} FOR UPDATE`, async () => { p = proceso("kit", tipo, [id]); p.fin.catch(() => {}); await p.listo; p.empezar(); await pausa(800); process.kill(p.pid!, "SIGKILL"); await pausa(); });
+      expect([await canjes(id, "kit"), await canjes(id, "bono")]).toEqual([0, 0]);
+      await Promise.all(Array.from({ length: 4 }, () => entregarKit({ id }, 1))); await canjearBono({ id }, 1); expect([await canjes(id, "kit"), await canjes(id, "bono")]).toEqual([1, 1]);
+    }, 60_000);
+    it("si MySQL rompe un interbloqueo contra la entrega, se repite sola y entrega una vez", async () => {
+      const { entregarKit } = await B(), tipo = await caja(null), id = await boleto(tipo); let espera!: Promise<any>;
+      await mientras(sql`UPDATE eventTickets SET buyerPhone = '1' WHERE id = ${id}`, async tx => {
+        for (let i = 0; i < 5; i++) await tx.execute(sql`INSERT INTO eventTickets (eventId, token, code, status, createdAt) VALUES (${evento}, UUID(), ${`P${evento}-${++serie}`}, 'blank', NOW())`);
+        espera = entregarKit({ id }, 1).catch(e => e); await pausa(); await tx.execute(sql`SELECT id FROM ticketTypes WHERE id = ${tipo} FOR UPDATE`);
+      });
+      expect((await espera).ok).toBe(true); expect(await canjes(id, "kit")).toBe(1);
+    });
+    it("la base no acepta un segundo kit aunque lo escriba la versión anterior, y sí varios bonos", async () => {
+      const id = await boleto(await caja(null, 3)), viejo = (tipo: string) => db.execute(sql`INSERT INTO ticketCanjes (ticketId, tipo, userId) VALUES (${id}, ${tipo}, 1)`);
+      await viejo("kit"); await expect(viejo("kit")).rejects.toMatchObject({ cause: { errno: 1062 } }); await viejo("bono"); await viejo("bono");
+      expect([await canjes(id, "kit"), await canjes(id, "bono")]).toEqual([1, 2]);
     });
   });
 });

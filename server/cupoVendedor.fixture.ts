@@ -2,11 +2,12 @@
 import { corregirBoleto, deshacerVenta, venderBoleto } from "./tickets";
 import { aprobarOrden } from "./boletosOnline";
 import { sincronizarTiendasDeStands } from "./standTiendas";
+import { canjearBono, entregarKit } from "./beneficios";
 import { getDb } from "./db";
 import { ponerEsquema } from "./esquemaEstado";
 
-/** Vender en tienda, aprobar compras de la web, cambiar de tipo, cambiar y volver, reactivar anulados, deshacer ventas o crear las tiendas de los stands */
-export type Modo = "fisico" | "digital" | "cambiar" | "ir_y_volver" | "reactivar" | "deshacer" | "sincronizar";
+/** Vender en tienda, aprobar compras de la web, cambiar de tipo, cambiar y volver, reactivar anulados, deshacer ventas, anular, entregar kits, canjear bonos o crear las tiendas de los stands */
+export type Modo = "fisico" | "digital" | "cambiar" | "ir_y_volver" | "reactivar" | "deshacer" | "anular" | "kit" | "bono" | "sincronizar";
 type Orden = { modo: Modo; tipo: number; otro?: number; tienda: number; que: (string | number)[] };
 const o: Orden = JSON.parse(process.argv[2]);
 if (!/test/.test(new URL(process.env.DATABASE_URL!).pathname)) throw new Error("solo en una base de pruebas");
@@ -20,6 +21,9 @@ const hacer: Record<Modo, (q: string | number) => Promise<unknown>> = {
   ir_y_volver: async q => { for (let i = 0; i < 6; i++) await corregirBoleto(Number(q), { ticketTypeId: i % 2 ? o.otro! : o.tipo }); },
   reactivar: q => corregirBoleto(Number(q), { status: "sold" }),
   deshacer: q => deshacerVenta(Number(q)),
+  anular: q => corregirBoleto(Number(q), { status: "void" }),
+  kit: async q => { if (!(await entregarKit({ id: Number(q) }, 1)).ok) throw new Error("ya entregado"); },
+  bono: q => canjearBono({ id: Number(q) }, 1),
   sincronizar: () => sincronizarTiendasDeStands(),
 };
 async function trabajar() {

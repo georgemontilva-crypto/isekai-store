@@ -564,10 +564,38 @@ async function enviarComprobante(
   };
 }
 
-/** Con la caja entregada o un bono usado, su lugar ya se gastó de verdad: no se puede devolver al cupo */
+/**
+ * Con la caja entregada o un bono usado, su lugar ya se gastó de verdad: no vuelve al cupo
+ * ni anulando, ni cambiando el tipo, ni deshaciendo la venta. No hay excepción automática;
+ * devolver ese lugar sería una compensación, y esa la decide una persona fuera de aquí.
+ * Se mira con el boleto bloqueado, el mismo candado con el que se entrega y se canjea.
+ */
 async function exigirSinCanjes(tx: Tx, id: number, que: string) {
   const [canjes] = await tx.execute(sql`SELECT 1 FROM ticketCanjes WHERE ticketId = ${id} LIMIT 1`) as unknown as [unknown[]];
   if (canjes.length) throw new Error(`Este boleto ya recibió su kit o usó bonos: ${que}`);
+}
+
+type Bloqueado = { t: typeof eventTickets.$inferSelect; tienda?: typeof stores.$inferSelect; tipos: (typeof ticketTypes.$inferSelect)[] };
+/**
+ * Hace algo con un boleto ya vendido, con sus candados puestos en orden: su tienda (si se
+ * pide), su tipo y `otroTipo`, y el boleto. Se mira antes sin bloquear para saber cuáles
+ * pedir; si mientras se esperaban cambió de tienda o de tipo, empieza de nuevo con los suyos.
+ */
+export async function conBoletoBloqueado<T>(id: number, op: { conTienda?: boolean; otroTipo?: number }, fn: (tx: Tx, b: Bloqueado) => Promise<T>): Promise<T> {
+  for (let intento = 1; intento <= 5; intento++) {
+    const r = await enTransaccion(async tx => {
+      const [antes] = await tx.select().from(eventTickets).where(eq(eventTickets.id, id)).limit(1);
+      if (!antes) throw new Error("Ese boleto no existe");
+      const tienda = op.conTienda && antes.storeId != null ? await bloquearTienda(tx, antes.storeId) : undefined;
+      const tipos = await bloquearTipos(tx, [antes.ticketTypeId, op.otroTipo]);
+      const [t] = await tx.select().from(eventTickets).where(eq(eventTickets.id, id)).limit(1).for("update");
+      if (!t) throw new Error("Ese boleto no existe");
+      if ((op.conTienda && t.storeId !== antes.storeId) || t.ticketTypeId !== antes.ticketTypeId) return null;
+      return { hecho: await fn(tx, { t, tienda, tipos }) };
+    });
+    if (r) return r.hecho;
+  }
+  throw new Error("Ese boleto está cambiando en otro dispositivo. Recarga e intenta de nuevo.");
 }
 
 /**
@@ -582,21 +610,11 @@ export async function corregirBoleto(id: number, data: Partial<{
   buyerName: string; buyerLastName: string; buyerPhone: string; buyerEmail: string | null; ticketTypeId: number; status: string;
 }>) {
   if (!(await getDb())) return;
-  for (let intento = 1; intento <= 5; intento++) if (await enTransaccion(tx => intentarCorreccion(tx, id, data))) return { ok: true };
-  throw new Error("Ese boleto está cambiando en otro dispositivo. Recarga e intenta de nuevo.");
+  return conBoletoBloqueado(id, { conTienda: true, otroTipo: data.ticketTypeId }, (tx, b) => corregirBloqueado(tx, b, data));
 }
 
-/** false si el boleto cambió de tienda o de tipo mientras se esperaban los candados: hay que empezar con los nuevos */
-async function intentarCorreccion(tx: Tx, id: number, data: Parameters<typeof corregirBoleto>[1]) {
-  // Se mira sin bloquear para saber qué candados pedir: el del boleto va de último
-  const [antes] = await tx.select().from(eventTickets).where(eq(eventTickets.id, id)).limit(1);
-  if (!antes) throw new Error("Ese boleto no existe");
-  const tienda = antes.storeId != null ? await bloquearTienda(tx, antes.storeId) : undefined;
-  const tipos = await bloquearTipos(tx, [antes.ticketTypeId, data.ticketTypeId]);
-  const [t] = await tx.select().from(eventTickets).where(eq(eventTickets.id, id)).limit(1).for("update");
-  if (!t) throw new Error("Ese boleto no existe");
-  if (t.storeId !== antes.storeId || t.ticketTypeId !== antes.ticketTypeId) return false;
-
+async function corregirBloqueado(tx: Tx, { t, tienda, tipos }: Bloqueado, data: Parameters<typeof corregirBoleto>[1]) {
+  const id = t.id;
   const cambios: any = {};
   for (const k of ["buyerName", "buyerLastName", "buyerPhone"] as const) {
     if (data[k] !== undefined) cambios[k] = String(data[k]).trim().slice(0, 200);
@@ -616,6 +634,7 @@ async function intentarCorreccion(tx: Tx, id: number, data: Parameters<typeof co
     if (data.status === "blank") throw new Error("Para devolver un boleto a blanco usa «Deshacer venta»");
     // Solo vuelve a valer uno que se vendió y se anuló: uno en blanco no pasó por la venta
     if (data.status === "sold" && t.status !== "sold" && (t.status !== "void" || !t.buyerName || !t.soldAt)) throw new Error("Ese boleto no tiene comprador: véndelo desde el portal");
+    if (data.status === "void" && t.status !== "void") await exigirSinCanjes(tx, id, "no se puede anular, porque su lugar ya se gastó.");
     cambios.status = data.status;
   }
   const vuelve = cambios.status === "sold" && t.status !== "sold";
@@ -626,7 +645,7 @@ async function intentarCorreccion(tx: Tx, id: number, data: Parameters<typeof co
     await exigirLugarEnTipo(tx, tipo, 1);
   }
   if (Object.keys(cambios).length) await tx.update(eventTickets).set(cambios).where(eq(eventTickets.id, id));
-  return true;
+  return { ok: true };
 }
 
 /**
@@ -644,7 +663,7 @@ async function intentarDeshacer(db: Tx, id: number) {
   const [t] = await db.select().from(eventTickets).where(eq(eventTickets.id, id)).limit(1).for("update");
   if (!t) throw new Error("Ese boleto no existe");
   if (t.status === "blank") return { ok: true };
-  await exigirSinCanjes(db, id, "no se puede deshacer la venta. Puedes anularlo.");
+  await exigirSinCanjes(db, id, "no se puede deshacer la venta, porque su lugar ya se gastó.");
   const ingresos = await db.select({ id: ticketCheckins.id }).from(ticketCheckins).where(eq(ticketCheckins.ticketId, id)).limit(1);
   if (ingresos.length) throw new Error("Este boleto ya entró al evento: no se puede deshacer la venta. Puedes anularlo.");
   const [xp] = await db.execute(sql`SELECT COUNT(*) AS n FROM levelGrants WHERE ticketId = ${id}`).catch(() => [[{ n: 0 }]]) as any;

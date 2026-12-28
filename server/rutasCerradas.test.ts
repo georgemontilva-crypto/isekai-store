@@ -1,15 +1,15 @@
-/** Llamadas reales a cada ruta que depende de la base de pagos, con la base sin comprobar y después */
+/** Llamadas reales a cada ruta que depende de la base de pagos o cambia boletos, con la base sin comprobar y después */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
 import http from "http";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { appRouter } from "./routers";
 import { adminProcedure, router } from "./_core/trpc";
-import { AVISO_CERRADO, necesitaEsquema, ponerEsquema, sospechar } from "./esquemaEstado";
+import { AVISO_BOLETERIA, AVISO_CERRADO, necesitaEsquema, ponerEsquema, sospechar } from "./esquemaEstado";
 
 const cerrar = () => ponerEsquema({ estado: "cerrado", paso: "prueba", codigo: null }), abrir = () => ponerEsquema({ estado: "listo", paso: null, codigo: null });
 const procedimientos = (appRouter as any)._def.procedures as Record<string, any>;
-const afectadas = Object.keys(procedimientos).filter(necesitaEsquema);
+const afectadas = Object.keys(procedimientos).filter(r => necesitaEsquema(r, procedimientos[r]._def.type)), deBoletos = (r: string) => /^(tickets|levelPass)\.|^standTienda\.sincronizar$/.test(r);
 const QUIEN = { nadie: null, cliente: { id: 5, role: "user" }, gestorTienda: { id: 6, role: "user", adminApps: "tienda,guild,web" }, gestorFest: { id: 7, role: "user", adminApps: "fest" }, admin: { id: 1, role: "admin" } } as const;
 let s: http.Server, quien: keyof typeof QUIEN = "nadie";
 const llamar = (ruta: string) => new Promise<{ status: number; json: any }>((ok, no) => {
@@ -32,17 +32,26 @@ describe("rutas de pagos con la base sin comprobar", () => {
   });
   it("administrador: todas responden 503, sin llegar a leer lo que mandó", async () => {
     cerrar(); quien = "admin";
-    for (const r of afectadas) { const x = await llamar(r); expect([r, x.status, x.json.error.json.message]).toEqual([r, 503, AVISO_CERRADO]); }
+    for (const r of afectadas) { const x = await llamar(r); expect([r, x.status, x.json.error.json.message]).toEqual([r, 503, deBoletos(r) ? AVISO_BOLETERIA : AVISO_CERRADO]); }
+  });
+  it("boletería: todo cambio está cerrado salvo los que se decidieron, y ver sigue abierto", async () => {
+    const abiertos = ["tickets.borrarPortero", "tickets.crearPortero", "tickets.editarEvento", "tickets.editarPortero", "tickets.editarTienda", "tickets.reenviarAcceso", "tickets.reenviarComprobante", "tickets.sincronizarIngresos", "tickets.validarIngreso"];
+    const rutas = Object.keys(procedimientos).filter(r => r.startsWith("tickets.")), tipo = (r: string) => procedimientos[r]._def.type;
+    expect(rutas.filter(r => tipo(r) !== "query" && !afectadas.includes(r)).sort()).toEqual(abiertos);
+    expect(rutas.filter(r => tipo(r) === "query" && afectadas.includes(r))).toEqual([]);
+    for (const r of ["vender", "corregir", "deshacerVenta", "canjearBono", "entregarKit", "generar", "crearTipo", "editarTipo", "borrarTipo", "borrarTienda", "plantilla2027", "reiniciar2027"]) expect(afectadas).toContain(`tickets.${r}`);
+    for (const r of ["levelPass.crearPrueba", "levelPass.borrarPrueba", "standTienda.sincronizar"]) expect(afectadas).toContain(r);
+    cerrar(); quien = "admin"; for (const r of rutas) expect([r, (await llamar(r)).status === 503]).toEqual([r, afectadas.includes(r)]);
   });
   it("sin permiso se responde eso, y no cómo está la base", async () => {
     cerrar();
-    for (const [q, r, estado] of [["nadie", "stands.aprobarPago", 401], ["cliente", "stands.aprobarPago", 403], ["gestorTienda", "stands.conciliarBinance", 403], ["cliente", "avisosPagos.estado", 403], ["gestorFest", "avisosPagos.enlazar", 403], ["gestorFest", "stands.aprobarPago", 503]] as const) { quien = q; expect([q, r, (await llamar(r)).status]).toEqual([q, r, estado]); }
+    for (const [q, r, estado] of [["nadie", "stands.aprobarPago", 401], ["cliente", "stands.aprobarPago", 403], ["gestorTienda", "stands.conciliarBinance", 403], ["cliente", "avisosPagos.estado", 403], ["gestorFest", "avisosPagos.enlazar", 403], ["gestorFest", "stands.aprobarPago", 503], ["nadie", "tickets.corregir", 401], ["cliente", "tickets.corregir", 403], ["cliente", "tickets.vender", 403], ["cliente", "tickets.canjearBono", 403], ["nadie", "tickets.entregarKit", 401]] as const) { quien = q; expect([q, r, (await llamar(r)).status]).toEqual([q, r, estado]); }
   });
   it("al recuperarse, las mismas llamadas vuelven a entrar; y si algo falta otra vez, se cierran", async () => {
     abrir(); quien = "admin";
-    for (const r of ["stands.aprobarPago", "stands.conciliarBinance", "stands.registrarPago", "boletosOnline.revisar"]) expect([r, (await llamar(r)).status]).toEqual([r, 400]);   // ya mira lo que mandó: está vacío
+    for (const r of ["stands.aprobarPago", "stands.conciliarBinance", "stands.registrarPago", "boletosOnline.revisar", "tickets.corregir", "tickets.vender", "tickets.entregarKit"]) expect([r, (await llamar(r)).status]).toEqual([r, 400]);   // ya mira lo que mandó: está vacío
     sospechar("mysql=1142");
-    expect((await llamar("stands.aprobarPago")).status).toBe(503);
+    for (const r of ["stands.aprobarPago", "tickets.vender"]) expect((await llamar(r)).status).toBe(503);
   });
   it("el adminProcedure de _core también espera a la base, después del rol", async () => {
     const r = router({ avisosPagos: router({ x: adminProcedure.query(() => 1) }) }), como = (user: any) => r.createCaller({ user } as any).avisosPagos.x();

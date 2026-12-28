@@ -1,14 +1,14 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { eventTickets, ticketTypes, ticketCanjes, stores } from "../drizzle/schema";
-import { conCandado } from "./candado";
+import type { Ejecutor } from "./conexion";
 
 /**
  * Beneficios de cada tipo de boleto: cupo, VIP, kit que se entrega al llegar
  * y bonos de consumo en tiendas aliadas.
  *
- * Las columnas y la tabla de canjes se crean solas al arrancar el servidor,
- * para que no haya que correr SQL a mano.
+ * Las columnas se crean solas al arrancar el servidor, y la tabla de canjes en el paso que
+ * prepara y comprueba la base (esquemaStands.ts), para que no haya que correr SQL a mano.
  */
 export async function asegurarEsquemaBeneficios() {
   const db = await getDb();
@@ -52,7 +52,21 @@ export async function asegurarEsquemaBeneficios() {
       await db.execute(sql`ALTER TABLE stores ADD COLUMN archivado boolean NOT NULL DEFAULT false`);
       console.log("[Boletos] columna creada: stores.archivado");
     }
-    await db.execute(sql`CREATE TABLE IF NOT EXISTS ticketCanjes (
+  } catch (e) {
+    console.error("[Boletos] No se pudo preparar la tabla de beneficios:", e);
+  }
+}
+
+/**
+ * La tabla de canjes y su regla: un kit por boleto, exigido por la base. Lo hace una columna
+ * calculada (`kitDe`: el boleto, solo si la fila es de un kit) con clave única, así que
+ * también frena a la versión anterior del código, que no la conoce.
+ *
+ * No borra ni junta nada. Si ya había kits repetidos, el primero queda como el válido y los
+ * demás se marcan con `repetidoDe`, que dice de cuál lo son, y siguen ahí para revisarlos.
+ */
+export async function asegurarTablaCanjes(ex: Ejecutor) {
+  await ex.execute(sql`CREATE TABLE IF NOT EXISTS ticketCanjes (
       id int AUTO_INCREMENT PRIMARY KEY,
       ticketId int NOT NULL,
       tipo varchar(20) NOT NULL,
@@ -61,9 +75,13 @@ export async function asegurarEsquemaBeneficios() {
       creadoEn timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
       INDEX idx_canje_boleto (ticketId)
     )`);
-  } catch (e) {
-    console.error("[Boletos] No se pudo preparar la tabla de beneficios:", e);
-  }
+  const hay = async (de: string, campo: string, valor: string) => ((await ex.execute(sql`SELECT 1 FROM ${sql.raw(`INFORMATION_SCHEMA.${de}`)} WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ticketCanjes' AND ${sql.raw(campo)} = ${valor} LIMIT 1`)) as unknown as [unknown[]])[0].length > 0;
+  if (!(await hay("COLUMNS", "COLUMN_NAME", "repetidoDe"))) await ex.execute(sql`ALTER TABLE ticketCanjes ADD COLUMN repetidoDe int NULL`);
+  if (!(await hay("COLUMNS", "COLUMN_NAME", "kitDe"))) await ex.execute(sql`ALTER TABLE ticketCanjes ADD COLUMN kitDe int GENERATED ALWAYS AS (CASE WHEN tipo = 'kit' AND repetidoDe IS NULL THEN ticketId END) VIRTUAL`);
+  if (await hay("STATISTICS", "INDEX_NAME", "uniq_canje_kit")) return;
+  const [res] = await ex.execute(sql`UPDATE ticketCanjes c JOIN (SELECT ticketId, MIN(id) AS primero FROM ticketCanjes WHERE tipo = 'kit' GROUP BY ticketId HAVING COUNT(*) > 1) r ON r.ticketId = c.ticketId SET c.repetidoDe = r.primero WHERE c.tipo = 'kit' AND c.id <> r.primero AND c.repetidoDe IS NULL`) as unknown as [{ affectedRows: number }];
+  if (res.affectedRows) console.warn(`[Boletos] ${res.affectedRows} entregas de kit estaban repetidas: quedaron marcadas en ticketCanjes.repetidoDe, sin borrar ninguna`);
+  await ex.execute(sql`ALTER TABLE ticketCanjes ADD UNIQUE KEY uniq_canje_kit (kitDe)`);
 }
 
 /** Los boletos del Isekai World Fest 2027, listos para cargar en un toque */
@@ -177,42 +195,38 @@ export async function beneficiosDe(ticketId: number, tipo?: { entregaKit: string
   };
 }
 
-type BoletoConTipo = { id: number; status: string; ticketTypeId: number | null };
-
-async function tipoDe(t: BoletoConTipo) {
-  const db = await getDb();
-  if (!db || !t.ticketTypeId) return null;
-  const [tipo] = await db.select().from(ticketTypes).where(eq(ticketTypes.id, t.ticketTypeId)).limit(1);
-  return tipo ?? null;
+/**
+ * Canjear un bono y entregar el kit van con los mismos candados que corregir, anular y
+ * deshacer (tipo → boleto, en tickets.ts): lo que se decide es sobre el boleto como está en
+ * ese momento, no como estaba al escanearlo, y vale entre servidores.
+ */
+function exigirVendido(t: { status: string }) {
+  if (t.status !== "sold") throw new Error(t.status === "void" ? "Ese boleto fue anulado" : "Ese boleto no fue vendido");
 }
 
 /** Canjea un bono de consumo del boleto en una tienda aliada */
-export async function canjearBono(t: BoletoConTipo & { code: string; buyerName: string | null; buyerLastName: string | null }, userId: number, storeId?: number) {
-  if (t.status !== "sold") throw new Error(t.status === "void" ? "Ese boleto fue anulado" : "Ese boleto no fue vendido");
-  const tipo = await tipoDe(t);
-  if (!tipo || !tipo.bonos) throw new Error(`El boleto ${t.code} (${tipo?.name ?? "sin tipo"}) no trae bonos de consumo`);
-  return conCandado(`bono:${t.id}`, async () => {
-    const db = await getDb();
-    if (!db) throw new Error("Base de datos no disponible");
-    const usados = (await db.select({ id: ticketCanjes.id }).from(ticketCanjes)
+export async function canjearBono(boleto: { id: number }, userId: number, storeId?: number) {
+  const { conBoletoBloqueado } = await import("./tickets");
+  return conBoletoBloqueado(boleto.id, {}, async (tx, { t, tipos: [tipo] }) => {
+    exigirVendido(t);
+    if (!tipo?.bonos) throw new Error(`El boleto ${t.code} (${tipo?.name ?? "sin tipo"}) no trae bonos de consumo`);
+    const usados = (await tx.select({ id: ticketCanjes.id }).from(ticketCanjes)
       .where(and(eq(ticketCanjes.ticketId, t.id), eq(ticketCanjes.tipo, "bono")))).length;
     if (usados >= tipo.bonos) throw new Error(`Ya usó sus ${tipo.bonos} bonos`);
-    await db.insert(ticketCanjes).values({ ticketId: t.id, tipo: "bono", storeId: storeId ?? null, userId });
+    await tx.insert(ticketCanjes).values({ ticketId: t.id, tipo: "bono", storeId: storeId ?? null, userId });
     return { ok: true, codigo: t.code, nombre: `${t.buyerName ?? ""} ${t.buyerLastName ?? ""}`.trim(), usados: usados + 1, total: tipo.bonos, quedan: tipo.bonos - usados - 1 };
   });
 }
 
-/** Marca que se le entregó el kit (la caja Fanbox) */
-export async function entregarKit(t: BoletoConTipo & { code: string }, userId: number) {
-  if (t.status !== "sold") throw new Error(t.status === "void" ? "Ese boleto fue anulado" : "Ese boleto no fue vendido");
-  const tipo = await tipoDe(t);
-  if (!tipo?.entregaKit) throw new Error("Este boleto no trae nada que entregar");
-  return conCandado(`kit:${t.id}`, async () => {
-    const db = await getDb();
-    if (!db) throw new Error("Base de datos no disponible");
-    const [ya] = await db.select().from(ticketCanjes).where(and(eq(ticketCanjes.ticketId, t.id), eq(ticketCanjes.tipo, "kit"))).limit(1);
+/** Marca que se le entregó el kit (la caja Fanbox). Repetirlo no entrega otro: dice cuándo fue */
+export async function entregarKit(boleto: { id: number }, userId: number) {
+  const { conBoletoBloqueado } = await import("./tickets");
+  return conBoletoBloqueado(boleto.id, {}, async (tx, { t, tipos: [tipo] }) => {
+    exigirVendido(t);
+    if (!tipo?.entregaKit) throw new Error("Este boleto no trae nada que entregar");
+    const [ya] = await tx.select().from(ticketCanjes).where(and(eq(ticketCanjes.ticketId, t.id), eq(ticketCanjes.tipo, "kit"))).orderBy(ticketCanjes.id).limit(1);
     if (ya) return { ok: false as const, yaEntregado: ya.creadoEn, kit: tipo.entregaKit };
-    await db.insert(ticketCanjes).values({ ticketId: t.id, tipo: "kit", userId });
+    await tx.insert(ticketCanjes).values({ ticketId: t.id, tipo: "kit", userId });
     return { ok: true as const, kit: tipo.entregaKit };
   });
 }

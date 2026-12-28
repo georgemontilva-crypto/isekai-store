@@ -18,9 +18,11 @@ describe.skipIf(!URL_PRUEBAS)("esquema de los pagos de stands (base de datos)", 
   const comoEnMain = async () => {
     for (const t of TABLAS_NUEVAS) await db.execute(sql.raw(`DROP TABLE IF EXISTS ${t}`));
     for (const [t, c] of [["festStandPagos", "clave"], ["festStandPagos", "referenciaRevisada"], ["festStandCashea", "pagoId"]]) if (await existe(t, c)) await db.execute(sql.raw(`ALTER TABLE ${t} DROP COLUMN ${c}`));
+    if (await existe("ticketCanjes", "kitDe")) await db.execute(sql`ALTER TABLE ticketCanjes DROP INDEX uniq_canje_kit, DROP COLUMN kitDe`);
+    if (await existe("ticketCanjes", "repetidoDe")) await db.execute(sql`ALTER TABLE ticketCanjes DROP COLUMN repetidoDe`);
     await db.execute(sql`DELETE FROM festStandsMeta WHERE clave IN ('esquema', 'binance')`);
   };
-  const foto = async () => JSON.stringify([await todas(sql`SELECT id, reservaId, monto, metodo, referencia, comprobanteUrl, estado, creadoEn, revisadoEn FROM festStandPagos ORDER BY id`), await todas(sql`SELECT * FROM festStandReservas ORDER BY id`), await todas(sql`SELECT id, reservaId, cedula, total, inicial, orderId, estado, detalle, creadoEn, actualizadoEn FROM festStandCashea ORDER BY id`), await todas(sql`SELECT * FROM festStands ORDER BY id`), await todas(sql`SELECT * FROM pagosBinanceUsados ORDER BY 1`), await todas(sql`SELECT * FROM eventTickets ORDER BY id`), await todas(sql`SELECT * FROM ticketTypes ORDER BY id`), await todas(sql`SELECT * FROM festBoletoOrdenes ORDER BY id`)]);
+  const foto = async () => JSON.stringify([await todas(sql`SELECT id, reservaId, monto, metodo, referencia, comprobanteUrl, estado, creadoEn, revisadoEn FROM festStandPagos ORDER BY id`), await todas(sql`SELECT * FROM festStandReservas ORDER BY id`), await todas(sql`SELECT id, reservaId, cedula, total, inicial, orderId, estado, detalle, creadoEn, actualizadoEn FROM festStandCashea ORDER BY id`), await todas(sql`SELECT * FROM festStands ORDER BY id`), await todas(sql`SELECT * FROM pagosBinanceUsados ORDER BY 1`), await todas(sql`SELECT * FROM eventTickets ORDER BY id`), await todas(sql`SELECT * FROM ticketTypes ORDER BY id`), await todas(sql`SELECT * FROM festBoletoOrdenes ORDER BY id`), await todas(sql`SELECT id, ticketId, tipo, storeId, userId, creadoEn FROM ticketCanjes ORDER BY id`)]);
   /** Deja una lectura abierta sobre una tabla: MySQL no permite cambiarla mientras tanto */
   const ocupando = async <T,>(tabla: string, fn: () => Promise<T>) => db.transaction(async (tx: any) => { await tx.execute(sql.raw(`SELECT COUNT(*) FROM ${tabla}`)); return fn(); }) as Promise<T>;
 
@@ -28,7 +30,7 @@ describe.skipIf(!URL_PRUEBAS)("esquema de los pagos de stands (base de datos)", 
     if (!/test/.test(new URL(URL_PRUEBAS!).pathname)) throw new Error("TEST_DATABASE_URL debe apuntar a una base de pruebas");
     process.env.DATABASE_URL = URL_PRUEBAS;
     db = await (await import("./db")).getDb();
-    await (await import("./esquemaStands")).prepararEsquema();
+    await (await import("./esquemaStands")).prepararEsquema(); await (await import("./indices")).asegurarIndices();
     const m = (await todas(sql`SELECT id FROM festStands WHERE numero = 'M-01'`))[0].id;
     for (const t of ["festStandPagos", "festStandReservas", "festStandCashea", "pagosBinanceUsados"]) await db.execute(sql.raw(`DELETE FROM ${t}`));
     const r: any = await db.execute(sql`INSERT INTO festStandReservas (standId, tipo, precio, negocio, contacto, email, whatsapp, modalidad, estado, pagado) VALUES (${m}, 'mercader', 299, 'Tienda Secreta', 'Ana', 'ana@privado.test', '0414', 'abono', 'apartado', 149.5)`);
@@ -86,6 +88,8 @@ describe.skipIf(!URL_PRUEBAS)("esquema de los pagos de stands (base de datos)", 
       ["ALTER TABLE eventTickets DROP INDEX eventTickets_token_unique", "ALTER TABLE eventTickets ADD UNIQUE KEY eventTickets_token_unique (token)", "eventTickets.token (clave única)"],
       ["ALTER TABLE eventTickets DROP INDEX eventTickets_code_unique", "ALTER TABLE eventTickets ADD UNIQUE KEY eventTickets_code_unique (code)", "eventTickets.code (clave única)"],
       ["ALTER TABLE ticketTypes MODIFY id int NOT NULL, DROP PRIMARY KEY", "ALTER TABLE ticketTypes ADD PRIMARY KEY (id), MODIFY id int NOT NULL AUTO_INCREMENT", "ticketTypes.id (clave única)"],
+      ["ALTER TABLE ticketCanjes RENAME COLUMN storeId TO storeX", "ALTER TABLE ticketCanjes RENAME COLUMN storeX TO storeId", "ticketCanjes.storeId"],
+      ["ALTER TABLE ticketCanjes DROP INDEX uniq_canje_kit, ADD INDEX uniq_canje_kit (kitDe)", "ALTER TABLE ticketCanjes DROP INDEX uniq_canje_kit, ADD UNIQUE KEY uniq_canje_kit (kitDe)", "ticketCanjes.kitDe (clave única)"],
       ["ALTER TABLE stores ENGINE = MyISAM", "ALTER TABLE stores ENGINE = InnoDB", "stores"],
       ["ALTER TABLE stores RENAME COLUMN cupoBoletos TO cupoX", "ALTER TABLE stores RENAME COLUMN cupoX TO cupoBoletos", "stores.cupoBoletos"],
       ["ALTER TABLE ticketTypes RENAME COLUMN cupo TO cupoX", "ALTER TABLE ticketTypes RENAME COLUMN cupoX TO cupo", "ticketTypes.cupo"],
@@ -95,6 +99,41 @@ describe.skipIf(!URL_PRUEBAS)("esquema de los pagos de stands (base de datos)", 
     }
     await e.prepararEsquema(); expect(estado.esquemaListo()).toBe(true);
   });
+
+  it("kits repetidos de antes: no se borra ninguno, vale el primero, los demás quedan marcados, y desde ahí la base no acepta otro", async () => {
+    await comoEnMain(); const T = 900_001, meter = (t: number, tipo: string) => db.execute(sql`INSERT INTO ticketCanjes (ticketId, tipo, userId) VALUES (${t}, ${tipo}, 1)`);
+    try {
+      for (const [t, tipo] of [[T, "kit"], [T, "bono"], [T, "bono"], [T, "kit"], [T, "kit"], [T + 1, "kit"], [T + 2, "bono"]] as const) await meter(t, tipo);
+      const antes = await foto(), { e, estado } = await servidor();
+      // Cortada a medias: con las columnas puestas y sin la clave, también termina
+      await db.execute(sql`ALTER TABLE ticketCanjes ADD COLUMN repetidoDe int NULL`);
+      await e.prepararEsquema(); await e.prepararEsquema(); expect(estado.esquemaListo()).toBe(true); expect(await foto()).toBe(antes);
+      const kits = await todas(sql`SELECT id, repetidoDe, kitDe FROM ticketCanjes WHERE ticketId = ${T} AND tipo = 'kit' ORDER BY id`);
+      expect(kits.map(k => [k.repetidoDe, k.kitDe])).toEqual([[null, T], [kits[0].id, null], [kits[0].id, null]]);
+      expect(registro.join("\n")).toContain("2 entregas de kit estaban repetidas");
+      await expect(meter(T, "kit")).rejects.toMatchObject({ cause: { errno: 1062 } }); await expect(meter(T + 1, "kit")).rejects.toMatchObject({ cause: { errno: 1062 } }); await meter(T + 2, "kit"); await meter(T, "bono");
+    } finally { await db.execute(sql`DELETE FROM ticketCanjes WHERE ticketId >= ${T}`); }
+  });
+
+  it("con una tabla de boletos sin transacciones, por HTTP: los cambios responden 503 y no escriben nada, ver sigue abierto, y al repararla se abre", async () => {
+    const { default: express } = await import("express"), { createExpressMiddleware } = await import("@trpc/server/adapters/express"), { e } = await servidor(), { appRouter } = await import("./routers"); e.ritmoEsquema.baseS = 0.2;
+    const app = express(); app.use(express.json()); app.use("/t", createExpressMiddleware({ router: appRouter, createContext: ({ req, res }: any) => ({ req, res, user: { id: 1, role: "admin", email: "a@a.test" } }) as any }));
+    const s = app.listen(0); await new Promise(r => s.on("listening", r));
+    const ir = async (ruta: string, entrada: object, ver = false) => { const x = encodeURIComponent(JSON.stringify({ json: entrada })); return (await fetch(`http://127.0.0.1:${(s.address() as any).port}/t/${ruta}${ver ? `?input=${x}` : ""}`, ver ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ json: entrada }) })).status; };
+    const nuevo = async (q: any) => Number(((await db.execute(q)) as any)[0].insertId);
+    const ev = await nuevo(sql`INSERT INTO events (name, startDate, endDate, location, active, createdAt) VALUES ('prueba-503', CURDATE(), CURDATE(), 'X', 1, NOW())`), tipo = await nuevo(sql`INSERT INTO ticketTypes (eventId, name, priceUsd, days, active, entregaKit, bonos) VALUES (${ev}, 'Caja', 79, 2, 1, 'Caja', 2)`), tienda = await nuevo(sql`INSERT INTO stores (name, active) VALUES ('prueba-503', 1)`);
+    const id = await nuevo(sql`INSERT INTO eventTickets (eventId, token, code, status, ticketTypeId, storeId, buyerName, soldAt) VALUES (${ev}, 'prueba503', 'IW-P503', 'sold', ${tipo}, ${tienda}, 'N', NOW())`), nulo = await nuevo(sql`INSERT INTO eventTickets (eventId, token, code, status, ticketTypeId, storeId, buyerName, soldAt) VALUES (${ev}, 'prueba503n', 'IW-N503', 'void', ${tipo}, ${tienda}, 'N', NOW())`);
+    const cambios: [string, object][] = [["corregir", { id, buyerName: "Otro" }], ["corregir", { id, status: "void" }], ["corregir", { id: nulo, status: "sold" }], ["deshacerVenta", { id }], ["entregarKit", { token: "prueba503" }], ["canjearBono", { token: "prueba503" }], ["editarTipo", { id: tipo, cupo: 5 }], ["borrarTipo", { id: tipo }], ["borrarTienda", { id: tienda }], ["generar", { eventId: ev, cantidad: 1 }], ["vender", { token: "prueba503", ticketTypeId: tipo, buyerName: "N", buyerLastName: "A", buyerPhone: "0000" }]];
+    try {
+      await db.execute(sql`ALTER TABLE ticketTypes ENGINE = MyISAM`); await e.arrancarEsquema([]); const antes = await foto();
+      for (const [r, x] of cambios) expect([r, await ir(`tickets.${r}`, x)]).toEqual([r, 503]);
+      for (const [r, x] of [["listar", { eventId: ev }], ["escanear", { token: "prueba503" }], ["beneficios", { token: "prueba503" }], ["resumen", { eventId: ev }], ["detalle", { id }]] as const) expect([r, await ir(`tickets.${r}`, x, true)]).toEqual([r, 200]);
+      expect(await ir("tickets.editarEvento", { id: ev, active: false })).toBe(200);   // cerrar una venta se puede siempre
+      expect(await foto()).toBe(antes);
+      await db.execute(sql`ALTER TABLE ticketTypes ENGINE = InnoDB`); await vi.waitFor(async () => expect(await ir("tickets.corregir", { id, buyerName: "Otro" })).toBe(200), 8000);
+      expect([await ir("tickets.entregarKit", { token: "prueba503" }), await ir("tickets.corregir", { id, status: "void" })]).toEqual([200, 400]);
+    } finally { e.detenerEsquema(); s.close(); await db.execute(sql`ALTER TABLE ticketTypes ENGINE = InnoDB`); await db.execute(sql`DELETE FROM ticketCanjes WHERE ticketId = ${id}`); for (const [t, c, v] of [["eventTickets", "eventId", ev], ["ticketTypes", "eventId", ev], ["events", "id", ev], ["stores", "id", tienda]] as const) await db.execute(sql`DELETE FROM ${sql.raw(t)} WHERE ${sql.raw(c)} = ${v}`); }
+  }, 30_000);
 
   it("con la tabla ocupada se rinde pronto en vez de dejar la web esperando, y luego lo logra", async () => {
     await comoEnMain(); const antes = await foto(), { e, estado } = await servidor();

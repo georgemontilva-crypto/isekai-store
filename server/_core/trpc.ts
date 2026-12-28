@@ -3,7 +3,7 @@ import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 import type { TrpcContext } from "./context";
 import { ERROR_GENERICO, esDeBase } from "../errores";
-import { AVISO_CERRADO, esquemaListo, necesitaEsquema } from "../esquemaEstado";
+import { avisoCerrado, esquemaListo, necesitaEsquema } from "../esquemaEstado";
 
 const t = initTRPC.context<TrpcContext>().create({
   transformer: superjson,
@@ -12,11 +12,11 @@ const t = initTRPC.context<TrpcContext>().create({
 });
 
 /**
- * Los pagos de stands esperan a que su base esté comprobada (esquemaStands.ts). Va
+ * Los pagos de stands y los cambios de boletos esperan a que su base esté comprobada (esquemaStands.ts). Va
  * siempre después de la sesión y el rol: a quien no tiene permiso no se le dice cómo está.
  */
-export const conEsquema = t.middleware(({ path, next }) => {
-  if (necesitaEsquema(path) && !esquemaListo()) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: AVISO_CERRADO });
+export const conEsquema = t.middleware(({ path, type, next }) => {
+  if (necesitaEsquema(path, type) && !esquemaListo()) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: avisoCerrado(path) });
   return next();
 });
 

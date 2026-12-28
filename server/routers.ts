@@ -165,11 +165,11 @@ const gateProcedure = protectedProcedure.use(async ({ ctx, next }) => {
 });
 
 /** Portal de tiendas: admin también entra, para poder probarlo */
-const storeProcedure = protectedProcedure.use(async ({ ctx, next }) => {
+const storeProcedure = conSesion.use(async ({ ctx, next }) => {
   const p = await permisosDe(ctx.user);
   if (!p.admin && !p.tienda) throw new TRPCError({ code: "FORBIDDEN", message: "Solo para tiendas autorizadas" });
   return next({ ctx: { ...ctx, permisos: p } });
-});
+}).use(conEsquema);
 
 /** Rueda de negocios: el administrador y el staff que él autoriza por correo */
 const ruedaProcedure = protectedProcedure.use(async ({ ctx, next }) => {

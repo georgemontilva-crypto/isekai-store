@@ -1,5 +1,5 @@
 /**
- * ¿Las tablas de pagos de stands están como este código las necesita? Lo pone
+ * ¿Las tablas de los pagos de stands y de los boletos están como este código las necesita? Lo pone
  * esquemaStands.ts después de comprobarlo en la base; hasta entonces, cerrado.
  */
 export type EstadoEsquema = { estado: "preparando" | "listo" | "cerrado"; paso: string | null; codigo: string | null };
@@ -20,5 +20,20 @@ export function sospechar(codigo: string) {
 
 /** Rutas que leen o escriben las tablas nuevas. La lista pública de mesas no: es la de siempre */
 const RUTAS = /^(stands\.(?!publico$)|avisosPagos\.|standTienda\.(comprarExtra|revisarExtra|extras)$|boletosOnline\.(verificar|revisar)$)/;
-export const necesitaEsquema = (ruta: string) => RUTAS.test(ruta);
+/**
+ * De la boletería se cierran TODOS los cambios menos estos: uno nuevo nace cerrado hasta que
+ * alguien decida lo contrario. Ver (escanear, listar, buscar) sigue abierto siempre.
+ *   - validarIngreso y sincronizarIngresos: la puerta no se frena. Su freno a la doble
+ *     entrada es la clave única de ticketCheckins, que no depende de estas tablas.
+ *   - editarEvento y editarTienda: con ellas se cierra una venta o se suspende un punto.
+ *   - Las demás solo mandan un correo o cambian al personal de la puerta.
+ */
+const BOLETERIA_ABIERTA = new Set(["validarIngreso", "sincronizarIngresos", "editarEvento", "editarTienda", "reenviarComprobante", "reenviarAcceso", "crearPortero", "editarPortero", "borrarPortero"].map(r => `tickets.${r}`));
+/** Fuera de tickets.*, lo que también crea o borra boletos, o pone el cupo de una tienda */
+const OTRAS_DE_BOLETOS = new Set(["levelPass.crearPrueba", "levelPass.borrarPrueba", "standTienda.sincronizar"]);
+const cambiaBoletos = (ruta: string, tipo: string) => OTRAS_DE_BOLETOS.has(ruta) || (ruta.startsWith("tickets.") && tipo !== "query" && !BOLETERIA_ABIERTA.has(ruta));
+
+export const necesitaEsquema = (ruta: string, tipo: string) => RUTAS.test(ruta) || cambiaBoletos(ruta, tipo);
+export const avisoCerrado = (ruta: string) => (RUTAS.test(ruta) ? AVISO_CERRADO : AVISO_BOLETERIA);
+export const AVISO_BOLETERIA = "La boletería está en mantenimiento por unos minutos. No se guardó ningún cambio: espera un momento antes de repetirlo.";
 export const AVISO_CERRADO = "Los pagos de stands están en mantenimiento por unos minutos. No repitas tu pago: guarda el comprobante e intenta de nuevo en un momento.";
