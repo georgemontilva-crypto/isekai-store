@@ -6,6 +6,7 @@ import { sanearHtmlBlog } from "./blogHtml";
 import { notifyOwner, notifyCosplayApproved, notifyCosplayRejected, notifyCosplayActivity, sendEmail, notifyCosplayReferralEarned, notifyQuoteReady } from "./_core/notification";
 import { io } from "./_core/socket";
 import { storageDelete } from "./storage";
+import { soloConsulta } from "./mantenimiento";
 import { drizzle } from "drizzle-orm/mysql2";
 import {
   CartItem,
@@ -851,6 +852,7 @@ export async function submitOrderReceipt(
   orderId: number,
   data: { receiptUrl: string; paymentReference: string; receiptHolder: string }
 ) {
+  soloConsulta();
   const db = await getDb();
   if (!db) throw new Error("DB not available");
   await db.update(orders).set({
@@ -865,6 +867,7 @@ export async function verifyOrderPayment(
   orderId: number,
   approved: boolean
 ) {
+  soloConsulta();
   const db = await getDb();
   if (!db) throw new Error("DB not available");
 
@@ -887,6 +890,7 @@ export async function verifyOrderPayment(
 }
 
 export async function updateOrderPaymentStatus(orderNumber: string, paymentStatus: string) {
+  soloConsulta();
   const db = await getDb();
   if (!db) throw new Error("DB not available");
   // 'paid' is Bold's conceptual status; map to 'approved' for the DB enum
@@ -910,6 +914,7 @@ export async function createManualOrder(input: {
   notes?: string;
   shippingAddress?: { street: string; city: string; state: string; country: string; zip: string };
 }) {
+  soloConsulta();
   const db = await getDb();
   if (!db) throw new Error('DB not available');
   const orderNumber = `IW-${Date.now()}-MAN`;
@@ -2221,6 +2226,7 @@ export async function creditCashToReferrer(
   orderNumber: string,
   tickets: number = 0,
 ) {
+  soloConsulta();
   const db = await getDb();
   if (!db) throw new Error("DB not available");
 
@@ -2285,6 +2291,7 @@ export async function getCashWithdrawals(status?: string) {
 }
 
 export async function processWithdrawal(id: number, status: string, notes?: string) {
+  soloConsulta();
   const db = await getDb();
   if (!db) throw new Error("DB not available");
   const withdrawal = (await db.select().from(cosplayCashWithdrawals)
@@ -2322,6 +2329,7 @@ export async function getUserById(id: number) {
 }
 
 export async function requestCashWithdrawal(cosplayerId: number, amount: number, paymentMethod: string, paymentDetails: string) {
+  soloConsulta();
   const db = await getDb();
   if (!db) throw new Error("DB not available");
   // El descuento solo ocurre si el saldo alcanza EN ESE MOMENTO: con dos
@@ -2347,6 +2355,7 @@ function filasAfectadas(res: any): number {
  * Devuelve false si no alcanzó (no se descuenta nada).
  */
 async function descontarSaldoCosplayer(cosplayerId: number, amount: number): Promise<boolean> {
+  soloConsulta();
   const db = await getDb();
   if (!db) throw new Error("DB not available");
   if (!(amount > 0)) return false;
@@ -2405,6 +2414,7 @@ export async function resumenAntesDeEliminar(cosplayerId: number) {
  * que se le pagó, y hacen falta para cuadrar cuentas.
  */
 export async function deleteCosplayer(cosplayerId: number) {
+  soloConsulta();
   const db = await getDb();
   if (!db) return;
 
@@ -3372,6 +3382,7 @@ export async function getFinanceSummary() {
  * contrario esas unidades quedarían descontadas para siempre sin venta detrás.
  */
 export async function deleteOrder(id: number) {
+  soloConsulta();
   const db = await getDb();
   if (!db) return { ok: false };
 
@@ -3460,6 +3471,7 @@ export async function editQuote(id: number, data: {
  * dinero recibido.
  */
 export async function registrarAbono(orderId: number, monto: number, nota?: string, pago?: { metodo?: string; referencia?: string; comprobante?: string }) {
+  soloConsulta();
   const db = await getDb();
   if (!db) throw new Error("DB not available");
 
@@ -3516,6 +3528,7 @@ export async function crearAbono(data: {
   /** Si es del admin, se da por aprobado y suma de inmediato */
   autoAprobar?: boolean;
 }) {
+  soloConsulta();
   const db = await getDb();
   if (!db) throw new Error("DB not available");
 
@@ -3554,6 +3567,7 @@ export async function crearAbono(data: {
 
 /** Suma el abono al pedido y ajusta su estado */
 export async function aplicarAbono(orderId: number, monto: number) {
+  soloConsulta();
   const db = await getDb();
   if (!db) throw new Error("DB not available");
 
@@ -3589,6 +3603,7 @@ export async function aplicarAbono(orderId: number, monto: number) {
 
 /** Aprueba un abono pendiente y lo suma al pedido */
 export async function aprobarAbono(abonoId: number) {
+  soloConsulta();
   const db = await getDb();
   if (!db) throw new Error("DB not available");
 
@@ -3603,6 +3618,7 @@ export async function aprobarAbono(abonoId: number) {
 }
 
 export async function rechazarAbono(abonoId: number) {
+  soloConsulta();
   const db = await getDb();
   if (!db) return;
   // Un abono aprobado ya se sumó al pedido: rechazarlo después dejaba el dinero contado
@@ -3737,6 +3753,7 @@ export async function marcarPedidoPagado(
   orderId: number,
   opciones: { montoPagado?: number; forzarCompleto?: boolean } = {},
 ) {
+  soloConsulta();
   const db = await getDb();
   if (!db) throw new Error("DB not available");
 
@@ -3866,6 +3883,7 @@ async function motivoSinComision(pedido: { customerEmail: string | null; referra
 }
 
 export async function revisarComisiones(soloMirar = true) {
+  if (!soloMirar) soloConsulta();
   const db = await getDb();
   if (!db) return { pendientes: [], pagadas: 0, total: 0, noPagadas: [] as { orderNumber: string; motivo: string }[] };
 
@@ -3928,6 +3946,7 @@ export async function revisarComisiones(soloMirar = true) {
  * Solo para los que no se pueden pagar.
  */
 export async function descartarComision(orderNumber: string) {
+  soloConsulta();
   const db = await getDb();
   if (!db) throw new Error("Base de datos no disponible");
   const [pedido] = await db.select().from(orders).where(eq(orders.orderNumber, orderNumber)).limit(1);
@@ -3951,6 +3970,7 @@ export async function descartarComision(orderNumber: string) {
  * Es seguro repetirla: solo paga lo que no tiene apunte en el libro.
  */
 export function iniciarRevisionComisiones() {
+  return;   // en mantenimiento no se acredita nada
   const CADA = 5 * 60 * 1000;
 
   const revisar = async () => {

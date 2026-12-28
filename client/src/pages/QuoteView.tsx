@@ -332,6 +332,12 @@ export default function QuoteView() {
               Verificamos tu pago y te confirmamos por correo.
             </p>
           </div>
+        ) : !yaPagada || (cotizacion.saldoPendiente ?? 0) > 0.01 ? (
+          /* En mantenimiento no se muestra a dónde pagar: el pago no se podría enviar */
+          <div className="rounded-2xl border border-[#ffd700]/30 bg-[#ffd700]/10 px-5 py-4 text-center" role="status">
+            <p className="font-bold text-[#ffd700]">Los pagos están en mantenimiento</p>
+            <p className="mt-1 text-sm text-[#b4b4c2]">No transfieras todavía: vuelve a abrir este enlace en un rato. Si ya pagaste, guarda el comprobante.</p>
+          </div>
         ) : yaPagada && (cotizacion.saldoPendiente ?? 0) > 0.01 ? (
           /* Queda saldo: el cliente puede pagarlo aquí mismo */
           <>

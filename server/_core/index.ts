@@ -123,6 +123,7 @@ async function startServer() {
   });
   const server = createServer(app);
   // Para un vigilante externo: 503 mientras los pagos de stands estén cerrados
+  app.get("/api/salud/cobros", (_req, res) => { res.setHeader("Cache-Control", "no-store"); res.status(503).json({ cobros: "mantenimiento" }); });
   app.get("/api/salud/stands", (_req, res) => { const { estado } = estadoEsquema(); res.setHeader("Cache-Control", "no-store"); res.status(estado === "listo" ? 200 : 503).json({ stands: estado }); });
 
   // Security headers

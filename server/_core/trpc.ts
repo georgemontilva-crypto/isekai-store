@@ -4,6 +4,7 @@ import superjson from "superjson";
 import type { TrpcContext } from "./context";
 import { ERROR_GENERICO, esDeBase } from "../errores";
 import { avisoCerrado, esquemaListo, necesitaEsquema } from "../esquemaEstado";
+import { AVISO_COBROS, mueveDinero } from "../mantenimiento";
 
 const t = initTRPC.context<TrpcContext>().create({
   transformer: superjson,
@@ -17,6 +18,7 @@ const t = initTRPC.context<TrpcContext>().create({
  */
 export const conEsquema = t.middleware(({ path, type, next }) => {
   if (necesitaEsquema(path, type) && !esquemaListo()) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: avisoCerrado(path) });
+  if (mueveDinero(path)) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: AVISO_COBROS });
   return next();
 });
 

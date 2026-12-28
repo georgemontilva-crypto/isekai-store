@@ -3,6 +3,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { orderItems, orders, quotes, users } from "../drizzle/schema";
 import { createAuthToken, crearAbono, createQuote, getDb, insertAdminNotification, updateOrderStatus, upsertUser } from "./db";
 import { storagePut } from "./storage";
+import { soloConsulta } from "./mantenimiento";
 import { enlaceTienda } from "./_core/apps";
 import { notifyQuoteReady, sendEmail } from "./_core/notification";
 
@@ -116,6 +117,7 @@ export async function crearEncargo(input: {
  * Pago Móvil por WhatsApp). El primero crea el pedido del encargo.
  */
 export async function registrarPagoEncargo(quoteId: number, pago: { monto: number; metodo?: string; referencia?: string; comprobante?: string }) {
+  soloConsulta();
   const db = await getDb();
   if (!db) throw new Error("Base de datos no disponible");
   const [q] = await db.select().from(quotes).where(eq(quotes.id, quoteId)).limit(1);
