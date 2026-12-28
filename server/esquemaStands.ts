@@ -32,14 +32,17 @@ const COLUMNAS: Record<string, string> = {
   festStandsMeta: "clave valor",
   pagosBinanceUsados: "transactionId uso monto pagador creadoEn",
   festBinanceConciliaciones: "id pagoId adminId referenciaAntes referenciaDespues usoAntes motivo creadoEn",
-  festBoletoOrdenes: "id metodo referencia estado",
+  festBoletoOrdenes: "id clave eventId ticketTypeId cantidad monto metodo referencia estado verificacion lote revisadoEn",
+  // Las de la boletería ya existían: no se crean aquí, solo se comprueba que emitir y aprobar puedan ir juntos
+  ticketTypes: "id eventId name priceUsd active cupo",
+  eventTickets: "id eventId token code status ticketTypeId storeId buyerName buyerLastName buyerPhone buyerEmail priceUsd rateBs priceBs cashea soldAt batch",
   festMisionExtras: "id metodo referencia estado",
   festAvisosTelegram: "id evento tipo pagoId stand monto saldo moneda conComprobante ocurrioEn estado intentos proximoEn codigo repetido enviadoEn",
   festAvisosTurno: "id turno turnoHasta pausaHasta motivo",
   festAvisosEnlaces: "id adminId codigoHuella tokenHuella creadoEn venceEn comprobaciones chatId nombre verificadoEn",
 };
 /** Las claves únicas son las que impiden cobrar o avisar dos veces */
-const UNICAS = ["festStandPagos.clave", "festAvisosTelegram.evento", "festAvisosEnlaces.codigoHuella", "pagosBinanceUsados.transactionId", "festStandsMeta.clave", "festStands.numero"];
+const UNICAS = ["festStandPagos.clave", "festAvisosTelegram.evento", "festAvisosEnlaces.codigoHuella", "pagosBinanceUsados.transactionId", "festStandsMeta.clave", "festStands.numero", "festBoletoOrdenes.clave", "eventTickets.token", "eventTickets.code"];
 
 class EsquemaInvalido extends Error { constructor(public falta: string) { super(`Falta ${falta}`); } }
 
@@ -52,7 +55,8 @@ export async function validarEsquema(ex: Ejecutor) {
     if (!tablas.some(x => iguales(x.t, t) && iguales(x.e ?? "", "InnoDB"))) throw new EsquemaInvalido(t);
     for (const c of cs.split(" ")) if (!columnas.some(x => iguales(x.t, t) && iguales(x.c, c))) throw new EsquemaInvalido(`${t}.${c}`);
   }
-  for (const u of UNICAS) { const [t, c] = u.split("."); if (!unicas.some(x => iguales(x.t, t) && iguales(x.c, c))) throw new EsquemaInvalido(`${u} (clave única)`); }
+  // La primera columna de cada tabla es su llave: sin ella, bloquear una fila bloquearía la tabla o ninguna
+  for (const u of [...UNICAS, ...Object.entries(COLUMNAS).map(([t, cs]) => `${t}.${cs.split(" ")[0]}`)]) { const [t, c] = u.split("."); if (!unicas.some(x => iguales(x.t, t) && iguales(x.c, c))) throw new EsquemaInvalido(`${u} (clave única)`); }
   for (const [n, q] of [["festAvisosTurno: su fila", sql`SELECT 1 FROM festAvisosTurno WHERE id = 1`], ["festStandsMeta: binance", sql`SELECT 1 FROM festStandsMeta WHERE clave = 'binance'`]] as const) {
     if (!filas(await ex.execute(q)).length) throw new EsquemaInvalido(n);
   }

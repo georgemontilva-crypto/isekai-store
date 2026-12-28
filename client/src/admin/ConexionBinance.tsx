@@ -15,10 +15,10 @@ export default function ConexionBinance() {
             <div><dt>Clave</dt><dd>{e.claves ? "Puesta en Railway" : "Falta en Railway (BINANCE_API_KEY y BINANCE_API_SECRET)"}</dd></div>
             <div><dt>Aprobación automática</dt><dd>{e.automatica ? "Encendida" : "Apagada (BINANCE_AUTO_APPROVAL_ENABLED)"}</dd></div>
           </dl>
-          <div className="eq-acciones"><button type="button" className="pa-accion" disabled={!e.claves || probar.isPending} onClick={() => probar.mutate()}>{probar.isPending ? "Probando…" : "Probar conexión"}</button></div>
-          <p className="pa-tenue">Solo comprueba que se puede leer. No aprueba ni mueve nada.</p>
+          <div className="eq-acciones"><button type="button" className="pa-accion" disabled={probar.isPending} onClick={() => probar.mutate()}>{probar.isPending ? "Probando…" : "Probar conexión"}</button></div>
+          <p className="pa-tenue">{e.claves ? "Comprueba que Binance atienda y que la clave pueda leer." : "Sin claves comprueba solo si Binance atiende desde el servidor."} No aprueba ni mueve nada.</p>
           {probar.isError && <p className="notice" role="alert">{probar.error.message}</p>}
-          {r && <p className={`notice${r.ok ? " notice--info" : ""}`} role="status">{r.ok ? "Funciona. " : "No funciona. "}{r.mensaje} <small>({r.codigo})</small></p>}
+          {r && <p className={`notice${r.ok || r.codigo === "sin_claves" ? " notice--info" : ""}`} role="status">{r.ok ? "Funciona. " : r.codigo === "sin_claves" ? "" : "No funciona. "}{r.mensaje} <small>({r.codigo})</small></p>}
         </>
       )}
     </details>

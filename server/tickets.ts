@@ -3,6 +3,7 @@ import { nanoid } from "nanoid";
 import { getDb } from "./db";
 import { diaDelEventoVE, fechaVE, fechaDeEvento } from "@shared/diaEvento";
 import { conCandado } from "./candado";
+import { enTransaccion, type Tx } from "./transaccion";
 import { precioCashea, aceptaCashea, CASHEA_MINIMO_USD } from "../shared/payment";
 import { notifyTicketPurchased } from "./_core/notification";
 import {
@@ -185,23 +186,30 @@ export async function tiendaEnLinea() {
 }
 
 /**
- * Boletos digitales: nacen ya vendidos (compra por la web). Respeta el cupo del tipo
- * (VIP, FanBox). Va dentro de la transacción de quien aprueba la compra, que tiene que
- * tener ya el candado `cupo:<tipo>` de la venta en tienda.
+ * Bloquea el tipo de boleto hasta que termine la transacción. Es el candado del cupo, el
+ * mismo para la venta en tienda y para la compra por la web, y lo guarda MySQL: vale
+ * entre servidores. Quien lo consigue cuenta lo vendido y vende antes de soltarlo.
  */
-export async function emitirBoletosVendidos(db: Pick<NonNullable<Awaited<ReturnType<typeof getDb>>>, "select" | "insert">, d: {
+const bloquearTipo = async (tx: Tx, id: number) => (await tx.select().from(ticketTypes).where(eq(ticketTypes.id, id)).limit(1).for("update"))[0];
+const vendidosDelTipo = async (tx: Tx, id: number) => Number((await tx.select({ n: sql<number>`COUNT(*)` }).from(eventTickets)
+  .where(and(eq(eventTickets.ticketTypeId, id), eq(eventTickets.status, "sold"))))[0].n);
+
+/**
+ * Boletos digitales: nacen ya vendidos (compra por la web). Respeta el cupo del tipo
+ * (VIP, FanBox) y va dentro de la transacción de quien aprueba la compra.
+ */
+export async function emitirBoletosVendidos(db: Tx, d: {
   ticketTypeId: number; cantidad: number; storeId: number; lote: string;
   buyerName: string; buyerLastName: string; buyerPhone: string; buyerEmail: string;
 }) {
-  const [tipo] = await db.select().from(ticketTypes).where(eq(ticketTypes.id, d.ticketTypeId)).limit(1).for("update");
+  const tipo = await bloquearTipo(db, d.ticketTypeId);
   if (!tipo) throw new Error("Ese tipo de boleto ya no existe");
   const [ev] = await db.select().from(events).where(eq(events.id, tipo.eventId)).limit(1);
   if (!ev) throw new Error("El evento ya no existe");
 
   if (tipo.cupo != null) {
-    const [{ n }] = await db.select({ n: sql<number>`COUNT(*)` }).from(eventTickets)
-      .where(and(eq(eventTickets.ticketTypeId, tipo.id), eq(eventTickets.status, "sold")));
-    if (Number(n) + d.cantidad > tipo.cupo) throw new Error(`Ya no quedan suficientes boletos «${tipo.name}» (quedan ${Math.max(0, tipo.cupo - Number(n))})`);
+    const n = await vendidosDelTipo(db, tipo.id);
+    if (n + d.cantidad > tipo.cupo) throw new Error(`Ya no quedan suficientes boletos «${tipo.name}» (quedan ${Math.max(0, tipo.cupo - n)})`);
   }
   const [rateRow] = await db.select().from(siteSettings).where(eq(siteSettings.key, "bs_rate")).limit(1);
   const tasa = parseFloat(rateRow?.value ?? "0") || 0;
@@ -417,21 +425,21 @@ export async function venderBoleto(data: {
   const [evVenta] = await db.select().from(events).where(eq(events.id, t.eventId)).limit(1);
   if (!evVenta?.active) throw new Error("La venta de este evento está cerrada");
 
-  // Cupo: VIP y Fanbox tienen un número fijo. Se cuenta y se vende dentro del
-  // mismo candado para que dos tiendas no vendan el último a la vez.
-  if (tipo.cupo != null) {
-    return conCandado(`cupo:${tipo.id}`, async () => {
-      const [{ n }] = await db.select({ n: sql<number>`COUNT(*)` }).from(eventTickets)
-        .where(and(eq(eventTickets.ticketTypeId, tipo.id), eq(eventTickets.status, "sold")));
-      if (Number(n) >= tipo.cupo!) throw new Error(`Se agotaron los boletos «${tipo.name}» (${tipo.cupo} de ${tipo.cupo} vendidos)`);
-      return completarVenta(db, t, tipo, data);
-    });
-  }
-  return completarVenta(db, t, tipo, data);
+  // Cupo: VIP y Fanbox tienen un número fijo. Se cuenta y se vende con el tipo
+  // bloqueado en la base, el mismo candado de la compra por la web, para que dos
+  // puntos de venta no vendan el último a la vez. El candado de este servidor solo
+  // evita que sus propias ventas ocupen conexiones mientras esperan su turno.
+  const venta = await conCandado(`cupo:${tipo.id}`, () => enTransaccion(async tx => {
+    const actual = await bloquearTipo(tx, tipo.id);
+    if (!actual?.active) throw new Error("Ese tipo de boleto ya no está a la venta");
+    if (actual.cupo != null && await vendidosDelTipo(tx, tipo.id) >= actual.cupo) throw new Error(`Se agotaron los boletos «${actual.name}» (${actual.cupo} de ${actual.cupo} vendidos)`);
+    return { tipo: actual, ...(await marcarVendido(tx, t, actual, data)) };
+  }));
+  return enviarComprobante(db, t, venta, data);
 }
 
-async function completarVenta(
-  db: NonNullable<Awaited<ReturnType<typeof getDb>>>,
+async function marcarVendido(
+  db: Tx,
   t: typeof eventTickets.$inferSelect,
   tipo: typeof ticketTypes.$inferSelect,
   data: { token: string; ticketTypeId: number; buyerName: string; buyerLastName: string; buyerPhone: string; buyerEmail?: string; storeId: number; userId: number; cashea?: boolean },
@@ -469,7 +477,15 @@ async function completarVenta(
   if (!afectadas) {
     throw new Error("Ese boleto acaba de venderse en otro dispositivo");
   }
+  return { precioUsd, precioBs, tasa };
+}
 
+async function enviarComprobante(
+  db: NonNullable<Awaited<ReturnType<typeof getDb>>>,
+  t: typeof eventTickets.$inferSelect,
+  { tipo, precioUsd, precioBs, tasa }: { tipo: typeof ticketTypes.$inferSelect; precioUsd: number; precioBs: number | null; tasa: number },
+  data: { buyerName: string; buyerLastName: string; buyerEmail?: string; storeId: number },
+) {
   // Comprobante para el comprador. No detiene la venta si falla: el boleto
   // ya está vendido y el correo se puede reenviar después.
   if (data.buyerEmail) {

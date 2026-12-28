@@ -268,7 +268,7 @@ export async function verificarPagoBinance(d: { transactionId: string; montoUsd:
 
 // ─── Probar la conexión (solo lectura) ─────────────────────────────────────
 const EXPLICACION: Record<string, string> = {
-  sin_claves: "Faltan BINANCE_API_KEY y BINANCE_API_SECRET en Railway.",
+  sin_claves: "Binance atiende desde el servidor. Faltan BINANCE_API_KEY y BINANCE_API_SECRET en Railway para leer los pagos.",
   base_no_permitida: "BINANCE_API_BASE no es una dirección oficial de Binance. Bórrala.",
   http_451: "Binance no atiende desde la región del servidor. No se arregla con la clave ni con la IP: hay que seguir con revisión a mano.",
   http_403: "Binance bloqueó la conexión desde esta IP.",
@@ -279,20 +279,24 @@ const EXPLICACION: Record<string, string> = {
   "binance_-1021": "El reloj del servidor no coincide con el de Binance.",
   tiempo_agotado: "Binance no respondió a tiempo.", sin_conexion: "No se pudo conectar con Binance.",
 };
-export type PruebaBinance = { ok: boolean; paso: "configuracion" | "alcance" | "pagos" | "permisos"; codigo: string; mensaje: string; ipRestringida: boolean | null };
+/** `alcance`: ¿Binance atiende desde este servidor? null si no se llegó a saber */
+export type PruebaBinance = { ok: boolean; paso: "configuracion" | "alcance" | "pagos" | "permisos"; codigo: string; mensaje: string; alcance: boolean | null; ipRestringida: boolean | null };
 
 /**
- * ¿Podemos consultar los pagos? Prueba, en orden: que Binance atienda desde aquí (sin
- * clave), la misma consulta que usa la verificación, y qué permisos tiene la clave.
+ * ¿Podemos consultar los pagos? Prueba, en orden: que Binance atienda desde aquí (una
+ * consulta pública, sin clave), la misma consulta que usa la verificación, y qué permisos
+ * tiene la clave. Sin claves se queda en el primer paso: sirve para saber si vale la pena
+ * ponerlas. Si Binance no atiende, se detiene ahí y la clave no se envía.
  * Nada de lo que responde Binance sale de esta función: ni pagos, ni cuántos hay.
  * No aprueba, no guarda y no enciende nada.
  */
 export async function probarBinance(): Promise<PruebaBinance> {
-  let paso: PruebaBinance["paso"] = "configuracion";
-  const mal = (codigo: string, ipRestringida: boolean | null = null): PruebaBinance => ({ ok: false, paso, codigo, mensaje: EXPLICACION[codigo] ?? "Binance respondió algo inesperado. Intenta más tarde.", ipRestringida });
-  if (!binanceConfigurado()) return mal("sin_claves");
+  let paso: PruebaBinance["paso"] = "alcance", alcance: boolean | null = null;
+  const mal = (codigo: string, ipRestringida: boolean | null = null): PruebaBinance => ({ ok: false, paso, codigo, mensaje: EXPLICACION[codigo] ?? "Binance respondió algo inesperado. Intenta más tarde.", alcance, ipRestringida });
   try {
-    paso = "alcance"; await pedirBinance("/api/v3/time", null);
+    if (!(Number((await pedirBinance("/api/v3/time", null)).serverTime) > 0)) return mal("respuesta_rara");
+    alcance = true;
+    if (!binanceConfigurado()) { paso = "configuracion"; return mal("sin_claves"); }
     paso = "pagos";
     const p = await pedirBinance("/sapi/v1/pay/transactions", { startTime: Date.now() - 60_000, limit: 1 });
     if (String(p.code) !== "000000" || !Array.isArray(p.data)) return mal("respuesta_rara");
@@ -301,6 +305,11 @@ export async function probarBinance(): Promise<PruebaBinance> {
     if (r.enableReading !== true) return mal("sin_lectura");
     const ip = r.ipRestrict === true;
     if (Object.entries(r).some(([k, v]) => v === true && /^(enable|permits)/.test(k) && k !== "enableReading" && k !== "enableFixReadOnly")) return { ...mal("permisos_de_mas", ip), mensaje: "La clave puede hacer más que leer. Bórrala en Binance y crea otra de solo lectura." };
-    return { ok: true, paso, codigo: "ok", ipRestringida: ip, mensaje: ip ? "Conecta, lee los pagos y la clave es de solo lectura, limitada por IP." : "Conecta, lee los pagos y la clave es de solo lectura, pero sirve desde cualquier IP. Limítala en Binance." };
-  } catch (e) { return mal(e instanceof FalloBinance ? e.codigo : "error"); }
+    return { ok: true, paso, codigo: "ok", alcance, ipRestringida: ip, mensaje: ip ? "Conecta, lee los pagos y la clave es de solo lectura, limitada por IP." : "Conecta, lee los pagos y la clave es de solo lectura, pero sirve desde cualquier IP. Limítala en Binance." };
+  } catch (e) {
+    const codigo = e instanceof FalloBinance ? e.codigo : "error";
+    // Rechazó desde aquí: es una respuesta, no una duda
+    if (paso === "alcance" && /^http_(451|403|418)$/.test(codigo)) alcance = false;
+    return mal(codigo);
+  }
 }

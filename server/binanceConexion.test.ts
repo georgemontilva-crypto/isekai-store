@@ -18,7 +18,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); process.env = { .
 describe("probar la conexión con Binance", () => {
   it("consulta lo justo, en orden, solo con GET y solo a Binance; no enseña nada de los pagos", async () => {
     const r = await probarBinance();
-    expect(r).toEqual({ ok: true, paso: "permisos", codigo: "ok", ipRestringida: true, mensaje: expect.stringContaining("solo lectura") });
+    expect(r).toEqual({ ok: true, paso: "permisos", codigo: "ok", alcance: true, ipRestringida: true, mensaje: expect.stringContaining("solo lectura") });
     expect(pedidas.map(p => p.url.split("?")[0])).toEqual(["https://api.binance.com/api/v3/time", "https://api.binance.com/sapi/v1/pay/transactions", "https://api.binance.com/sapi/v1/account/apiRestrictions"]);
     expect(pedidas.every(p => !p.init.method && p.init.redirect === "error")).toBe(true);
     expect(pedidas[0].init.headers).toEqual({});                                   // la primera va sin clave
@@ -49,10 +49,44 @@ describe("probar la conexión con Binance", () => {
       for (const x of ["203.0.113.9", "restricted", SECRETO, CLAVE, "signature"]) expect(JSON.stringify(r) + registro).not.toContain(x);
     }
   });
-  it("sin claves no llama a nadie, y la clave nunca va a una dirección que no sea de Binance", async () => {
+  it("la clave nunca va a una dirección que no sea de Binance", async () => {
     for (const b of ["https://api.binance.com.malo.test", "http://api.binance.com", "https://malo.test", "https://api.binance.com@malo.test"]) { process.env.BINANCE_API_BASE = b; expect(await probarBinance(), b).toMatchObject({ ok: false, codigo: "base_no_permitida" }); }
-    delete process.env.BINANCE_API_SECRET; expect(await probarBinance()).toMatchObject({ ok: false, codigo: "sin_claves" });
     expect(pedidas).toEqual([]);
+  });
+});
+
+describe("probar la conexión sin claves", () => {
+  const sin = () => { delete process.env.BINANCE_API_KEY; delete process.env.BINANCE_API_SECRET; };
+  it("una sola consulta pública, sin clave ni firma: dice que Binance atiende y que faltan las claves", async () => {
+    for (const falta of [["BINANCE_API_KEY"], ["BINANCE_API_SECRET"], ["BINANCE_API_KEY", "BINANCE_API_SECRET"]]) {
+      Object.assign(process.env, { BINANCE_API_KEY: CLAVE, BINANCE_API_SECRET: SECRETO }); for (const f of falta) delete process.env[f]; pedidas = [];
+      expect(await probarBinance()).toMatchObject({ ok: false, paso: "configuracion", codigo: "sin_claves", alcance: true, ipRestringida: null });
+      expect(pedidas.map(p => p.url)).toEqual(["https://api.binance.com/api/v3/time"]); expect(pedidas[0].init.headers).toEqual({});
+    }
+  });
+  it("aunque la automática esté encendida, sin claves no aprueba ni consulta pagos", async () => {
+    sin(); process.env.BINANCE_AUTO_APPROVAL_ENABLED = "true"; await probarBinance();
+    expect(await verificarPagoBinance({ transactionId: "M_P_71505104267788288", montoUsd: 1, usos: [] })).toEqual({ ok: false, motivo: "sin_configurar" });
+    expect(pedidas).toHaveLength(1);
+  });
+  it("con 451 se detiene, con claves o sin ellas: la clave no sale y no se intenta por otra dirección", async () => {
+    responder = () => ({ status: 451, json: { code: 0, msg: "restricted location 203.0.113.9" } });
+    for (const claves of [true, false]) { if (!claves) sin(); pedidas = [];
+      const r = await probarBinance(); expect(r).toMatchObject({ ok: false, paso: "alcance", codigo: "http_451", alcance: false });
+      expect(pedidas.map(p => p.url)).toEqual(["https://api.binance.com/api/v3/time"]); expect(JSON.stringify(r)).not.toContain("203.0"); }
+  });
+  it("no confunde un corte ni una página ajena con que Binance atienda", async () => {
+    sin();
+    for (const [r, c] of [[new Error("x"), "sin_conexion"], [{ status: 503, json: {} }, "http_503"], [{ status: 200, json: "<html>" }, "respuesta_rara"], [{ status: 200, json: { ok: true } }, "respuesta_rara"]] as const) { responder = () => r as any; expect(await probarBinance()).toMatchObject({ ok: false, codigo: c, alcance: null }); }
+  });
+  it("solo el administrador con acceso completo, y con límite de pruebas", async () => {
+    sin(); const { appRouter } = await import("./routers"); (await import("./esquemaEstado")).ponerEsquema({ estado: "listo", paso: null, codigo: null });
+    const como = (user: any) => appRouter.createCaller({ user, req: { headers: {} }, res: {} } as any).stands;
+    for (const [u, code] of [[null, "UNAUTHORIZED"], [{ id: 5, role: "user" }, "FORBIDDEN"], [{ id: 6, role: "user", adminApps: "tienda,fest,guild,web" }, "FORBIDDEN"]] as const) for (const f of ["probarBinance", "estadoBinance"] as const) await expect(como(u)[f]()).rejects.toMatchObject({ code });
+    expect(pedidas).toEqual([]);
+    for (let i = 0; i < 6; i++) expect((await como({ id: i, role: "admin" }).probarBinance()).codigo).toBe("sin_claves");
+    await expect(como({ id: 9, role: "admin" }).probarBinance()).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });   // el límite es de todos, no de cada quien
+    expect(pedidas).toHaveLength(6);
   });
 });
 

@@ -89,14 +89,16 @@ La transacción se anota en `pagosBinanceUsados` al aprobar, en la misma transac
 
 La transacción, el estado de la compra y sus boletos se guardan juntos o no se guarda nada. Las compras que el código anterior dejó aprobadas sin boletos salen en el panel como «Aprobada sin boletos», con un botón para emitirlos una sola vez.
 
+**Cupo (VIP, FanBox).** La venta en tienda y la compra por la web bloquean la misma fila de `ticketTypes` en MySQL antes de contar lo vendido, así que el último boleto no se vende dos veces aunque haya varios servidores. El tope de boletos de cada tienda con stand (`cupoBoletos`) todavía se ordena solo dentro de cada servidor.
+
 ## Conexión con Binance
 
 | Variable | Para qué |
 |---|---|
-| `BINANCE_API_KEY`, `BINANCE_API_SECRET` | Clave de solo lectura. Con ellas solo funciona «Probar conexión» |
+| `BINANCE_API_KEY`, `BINANCE_API_SECRET` | Clave de solo lectura. Con ellas «Probar conexión» comprueba también la clave |
 | `BINANCE_AUTO_APPROVAL_ENABLED` | `true` para que apruebe pagos sola. Cualquier otro valor, o vacío, es apagado |
 
-En el panel, con acceso completo: Stands → Mesas y ajustes → Conexión con Binance → **Probar conexión**. Comprueba que Binance atienda desde el servidor, que se pueda leer el historial de pagos y que la clave sea de solo lectura. Devuelve un código, nunca pagos ni la clave.
+En el panel, con acceso completo: Stands → Mesas y ajustes → Conexión con Binance → **Probar conexión**. Primero hace una consulta pública, sin clave, para saber si Binance atiende desde el servidor; si no atiende, se detiene y la clave no se envía. Sin claves termina ahí. Con ellas comprueba además que se pueda leer el historial de pagos y que la clave sea de solo lectura. Devuelve un código, nunca pagos ni la clave.
 
 `http_451` significa que Binance no atiende desde la región del servidor. No se arregla con la clave ni con una IP fija: hay que seguir con revisión a mano.
 
@@ -105,6 +107,7 @@ En el panel, con acceso completo: Stands → Mesas y ajustes → Conexión con B
 `server/esquemaStands.ts` prepara las tablas y comprueba tablas, columnas, claves únicas y motor **antes** de aceptar visitas.
 
 - Un solo servidor migra a la vez. Los pasos se pueden repetir y completan lo que otro dejó a medias.
+- Comprueba también `eventTickets` y `ticketTypes`, que no crea: tienen que ser InnoDB y conservar sus claves únicas para que la compra y sus boletos se guarden juntos.
 - Si la base no queda lista, los pagos de stands y sus avisos responden 503 y no arranca ningún envío. La portada, la tienda y la lista de mesas siguen abiertas.
 - Se reintenta solo, de 5 s a 5 min. Si el usuario de la base pierde un permiso o desaparece una tabla en marcha, también se cierra.
 - **Correo, apagado por defecto.** Solo se envía si `SCHEMA_ALERTS_ENV` es igual al nombre del entorno en Railway (`RAILWAY_ENVIRONMENT_NAME`), así que una copia del entorno no lo manda. Sale uno al segundo fallo y otro al volver, aunque haya varios servidores. En las pruebas no sale nunca.
@@ -123,6 +126,23 @@ Solo agrega: cuatro tablas de avisos y conciliación, las que falten de stands, 
 La versión anterior vuelve a permitir los fallos corregidos (saldo, Cashea y transacciones de Binance repetidas): mientras esté puesta, aprueba los pagos de a uno y revisa cada número de transacción. Al volver a esta versión, los pagos aprobados mientras tanto también cuentan como usados.
 
 ## Pruebas
+
+Para comprobar una base antes de publicar, sin leer datos:
+
+```sql
+SELECT table_name, engine FROM information_schema.tables
+ WHERE table_schema = DATABASE() AND table_name IN ('eventTickets','ticketTypes','festBoletoOrdenes','festStandPagos','festStandReservas','festStands');
+SELECT table_name, index_name, column_name FROM information_schema.statistics
+ WHERE table_schema = DATABASE() AND non_unique = 0 AND table_name IN ('eventTickets','ticketTypes','festBoletoOrdenes');
+```
+
+Todas tienen que decir InnoDB, y `eventTickets` tener claves únicas en `id`, `token` y `code`.
+
+### Entorno de pruebas aparte
+
+Además de su propia base y su `JWT_SECRET`, tiene que llevar **las seis `URL_APP_*` con su propia dirección**. Sin ellas detecta que el panel real responde y manda allá a quien entre. Sin claves de Resend, R2, Google, Mailchimp, VAPID, Telegram ni Binance no sale nada a nombre de Isekai.
+
+### Cómo se corren
 
 Necesitan un MySQL de pruebas, en una base cuyo nombre contenga `test`. Telegram, Cashea y Binance están simulados.
 

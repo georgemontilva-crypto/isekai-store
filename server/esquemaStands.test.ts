@@ -20,7 +20,7 @@ describe.skipIf(!URL_PRUEBAS)("esquema de los pagos de stands (base de datos)", 
     for (const [t, c] of [["festStandPagos", "clave"], ["festStandPagos", "referenciaRevisada"], ["festStandCashea", "pagoId"]]) if (await existe(t, c)) await db.execute(sql.raw(`ALTER TABLE ${t} DROP COLUMN ${c}`));
     await db.execute(sql`DELETE FROM festStandsMeta WHERE clave IN ('esquema', 'binance')`);
   };
-  const foto = async () => JSON.stringify([await todas(sql`SELECT id, reservaId, monto, metodo, referencia, comprobanteUrl, estado, creadoEn, revisadoEn FROM festStandPagos ORDER BY id`), await todas(sql`SELECT * FROM festStandReservas ORDER BY id`), await todas(sql`SELECT id, reservaId, cedula, total, inicial, orderId, estado, detalle, creadoEn, actualizadoEn FROM festStandCashea ORDER BY id`), await todas(sql`SELECT * FROM festStands ORDER BY id`), await todas(sql`SELECT * FROM pagosBinanceUsados ORDER BY 1`)]);
+  const foto = async () => JSON.stringify([await todas(sql`SELECT id, reservaId, monto, metodo, referencia, comprobanteUrl, estado, creadoEn, revisadoEn FROM festStandPagos ORDER BY id`), await todas(sql`SELECT * FROM festStandReservas ORDER BY id`), await todas(sql`SELECT id, reservaId, cedula, total, inicial, orderId, estado, detalle, creadoEn, actualizadoEn FROM festStandCashea ORDER BY id`), await todas(sql`SELECT * FROM festStands ORDER BY id`), await todas(sql`SELECT * FROM pagosBinanceUsados ORDER BY 1`), await todas(sql`SELECT * FROM eventTickets ORDER BY id`), await todas(sql`SELECT * FROM ticketTypes ORDER BY id`), await todas(sql`SELECT * FROM festBoletoOrdenes ORDER BY id`)]);
   /** Deja una lectura abierta sobre una tabla: MySQL no permite cambiarla mientras tanto */
   const ocupando = async <T,>(tabla: string, fn: () => Promise<T>) => db.transaction(async (tx: any) => { await tx.execute(sql.raw(`SELECT COUNT(*) FROM ${tabla}`)); return fn(); }) as Promise<T>;
 
@@ -75,6 +75,22 @@ describe.skipIf(!URL_PRUEBAS)("esquema de los pagos de stands (base de datos)", 
     await db.execute(sql`ALTER TABLE festAvisosTelegram DROP INDEX uniq_aviso_evento`);
     await expect(e.prepararEsquema()).rejects.toThrow("festAvisosTelegram.evento (clave única)");
     await db.execute(sql`ALTER TABLE festAvisosTelegram ADD UNIQUE KEY uniq_aviso_evento (evento)`);
+    await e.prepararEsquema(); expect(estado.esquemaListo()).toBe(true);
+  });
+
+  it("tampoco si los boletos no pueden ir en la misma transacción que su compra", async () => {
+    const { e, estado } = await servidor();
+    for (const [romper, arreglar, falta] of [
+      ["ALTER TABLE eventTickets DROP INDEX idx_boletos_correo, ENGINE = MyISAM", "ALTER TABLE eventTickets ADD INDEX idx_boletos_correo (buyerEmail), ENGINE = InnoDB", "eventTickets"],
+      ["ALTER TABLE ticketTypes ENGINE = MyISAM", "ALTER TABLE ticketTypes ENGINE = InnoDB", "ticketTypes"],
+      ["ALTER TABLE eventTickets DROP INDEX eventTickets_token_unique", "ALTER TABLE eventTickets ADD UNIQUE KEY eventTickets_token_unique (token)", "eventTickets.token (clave única)"],
+      ["ALTER TABLE eventTickets DROP INDEX eventTickets_code_unique", "ALTER TABLE eventTickets ADD UNIQUE KEY eventTickets_code_unique (code)", "eventTickets.code (clave única)"],
+      ["ALTER TABLE ticketTypes MODIFY id int NOT NULL, DROP PRIMARY KEY", "ALTER TABLE ticketTypes ADD PRIMARY KEY (id), MODIFY id int NOT NULL AUTO_INCREMENT", "ticketTypes.id (clave única)"],
+      ["ALTER TABLE ticketTypes RENAME COLUMN cupo TO cupoX", "ALTER TABLE ticketTypes RENAME COLUMN cupoX TO cupo", "ticketTypes.cupo"],
+    ]) {
+      await db.execute(sql.raw(romper));
+      try { await expect(e.prepararEsquema(), falta).rejects.toThrow(`Falta ${falta}`); expect(estado.esquemaListo()).toBe(false); } finally { await db.execute(sql.raw(arreglar)); }
+    }
     await e.prepararEsquema(); expect(estado.esquemaListo()).toBe(true);
   });
 
