@@ -1,6 +1,8 @@
 import { sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { io } from "./_core/socket";
+import { conCandado } from "./candado";
+import { DIAS_SALDO, finDelPlazo, fechaLimite } from "../shared/stands";
 
 /** Aviso en vivo: la página de stands y el admin se actualizan solos */
 export function avisarCambio() {
@@ -17,13 +19,19 @@ function sincronizarTiendas() {
  *
  * - Cada stand es una mesa numerada (M-01…, G-01…, GG-01…) de un tipo:
  *   Mercader, Gremio o Gran Gremio. Puede tener su punto en el plano (x, y en %).
- * - Quien compra elige su mesa, deja sus datos y reporta su pago: abono del
- *   30% o pago completo. Eso crea una SOLICITUD con el pago en revisión.
+ * - Quien compra elige su mesa, deja sus datos y reporta su pago: completo, o
+ *   el 50 % ahora y el resto en 15 días. Eso crea una SOLICITUD con el pago
+ *   en revisión.
+ * - Cashea se atiende a mano: la solicitud queda anotada (casheaPedidaEn) y la
+ *   tienda sigue por WhatsApp. Cuando paga, el admin toca «Pagó con Cashea».
  * - La mesa NO se bloquea mientras se revisa: queda tomada solo cuando el
  *   admin confirma un pago. Esa confirmación es atómica: si dos personas
  *   pidieron la misma mesa, gana el primer pago confirmado y el segundo avisa.
- * - Con abono la mesa queda «Apartada» con saldo pendiente; al completar el
- *   pago queda «Pagada».
+ * - Con el 50 % la mesa queda «Apartada» con saldo pendiente y fecha límite
+ *   (venceEn); al completar el pago queda «Pagada». Si el plazo se vence, el
+ *   panel lo avisa: nada se anula solo, eso lo decide el administrador.
+ * - Las reservas hechas antes de esta regla no tienen fecha límite (venceEn
+ *   vacío) hasta que el administrador les ponga una.
  *
  * Las tablas se crean solas al arrancar (no hay que correr SQL a mano).
  */
@@ -136,10 +144,12 @@ export const PLANO_STANDS: [string, TipoStand, number, number][] = [
   ["M-60", "mercader", 77.34, 63.55],
 ];
 
-/** Porcentaje del abono para apartar */
-export const ABONO_PCT = 30;
+/** Primer pago para apartar; el resto se paga en DIAS_SALDO días */
+export const ABONO_PCT = 50;
 
 const filas = <T>(r: unknown): T[] => ((r as [T[]])?.[0] ?? []) as T[];
+/** Los TIMESTAMP crudos llegan como texto sin zona horaria: se piden en segundos y se mandan en ISO */
+const iso = (segundos: unknown): string | null => (segundos == null ? null : new Date(Number(segundos) * 1000).toISOString());
 
 export async function asegurarTablasStands() {
   const db = await getDb();
@@ -187,6 +197,11 @@ export async function asegurarTablasStands() {
       revisadoEn timestamp NULL,
       INDEX idx_pago_reserva (reservaId)
     )`);
+    // Plazo para pagar el resto y solicitudes de Cashea por WhatsApp
+    const columnas = new Set(filas<{ c: string }>(await db.execute(sql`SELECT COLUMN_NAME AS c FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'festStandReservas'`)).map(x => x.c));
+    for (const [c, tipo] of [["plazoDias", "int NULL"], ["venceEn", "timestamp NULL"], ["casheaPedidaEn", "timestamp NULL"]] as const) {
+      if (!columnas.has(c)) await db.execute(sql.raw(`ALTER TABLE festStandReservas ADD COLUMN \`${c}\` ${tipo}`));
+    }
     // Las mesas se crean la primera vez con su numeración
     const [[{ n }]] = await db.execute(sql`SELECT COUNT(*) AS n FROM festStands`) as unknown as [[{ n: number }]];
     if (Number(n) === 0) {
@@ -253,8 +268,8 @@ export async function crearSolicitud(d: DatosSolicitud) {
   const t = TIPOS_STAND[stand.tipo];
   const monto = d.modalidad === "abono" ? Math.round(t.precio * ABONO_PCT) / 100 : t.precio;
   const res = await db.execute(sql`INSERT INTO festStandReservas
-    (standId, tipo, precio, negocio, contacto, email, whatsapp, rif, modalidad)
-    VALUES (${stand.id}, ${stand.tipo}, ${t.precio}, ${d.negocio}, ${d.contacto}, ${d.email}, ${d.whatsapp}, ${d.rif ?? null}, ${d.modalidad})`);
+    (standId, tipo, precio, negocio, contacto, email, whatsapp, rif, modalidad, plazoDias)
+    VALUES (${stand.id}, ${stand.tipo}, ${t.precio}, ${d.negocio}, ${d.contacto}, ${d.email}, ${d.whatsapp}, ${d.rif ?? null}, ${d.modalidad}, ${d.modalidad === "abono" ? DIAS_SALDO : null})`);
   const reservaId = Number((res as any)?.[0]?.insertId);
   const insPago = await db.execute(sql`INSERT INTO festStandPagos (reservaId, monto, metodo, referencia, comprobanteUrl)
     VALUES (${reservaId}, ${monto}, ${d.metodo}, ${d.referencia}, ${d.comprobanteUrl ?? null})`);
@@ -275,7 +290,7 @@ export async function crearSolicitud(d: DatosSolicitud) {
   // Aviso al admin (no frena la solicitud si falla)
   try {
     const { insertAdminNotification } = await import("./db");
-    await insertAdminNotification({ type: "new_order", title: "Nueva solicitud de stand", body: `${stand.numero} · ${t.nombre} · ${d.negocio} · $${monto} (${d.modalidad === "abono" ? `abono ${ABONO_PCT}%` : "pago completo"})` });
+    await insertAdminNotification({ type: "new_order", title: "Nueva solicitud de stand", body: `${stand.numero} · ${t.nombre} · ${d.negocio} · $${monto} (${d.modalidad === "abono" ? `primer pago del ${ABONO_PCT}%` : "pago completo"})` });
     const { enviarPushAdmins } = await import("./push");
     await enviarPushAdmins({ titulo: `🏪 Stand ${stand.numero} · ${d.negocio}`, cuerpo: `${t.nombre} · reportó $${monto}. Revisa el pago.`, url: "/admin?tab=stands", etiqueta: `stand-${reservaId}` });
   } catch (e) { console.warn("[Stands] aviso al admin:", e); }
@@ -286,17 +301,23 @@ export async function crearSolicitud(d: DatosSolicitud) {
 /** Todo para el admin: mesas, solicitudes y pagos */
 export async function panelStands() {
   const db = await getDb();
-  if (!db) return { stands: [], reservas: [], pagos: [], cashea: { activo: false, ordenes: [] } };
+  if (!db) return { stands: [], reservas: [], pagos: [], cashea: { activo: false, ordenes: [] }, whatsapp: "" };
   const stands = filas<any>(await db.execute(sql`SELECT * FROM festStands ORDER BY tipo, numero`))
     .map(s => ({ ...s, x: s.x === null ? null : Number(s.x), y: s.y === null ? null : Number(s.y) }));
-  const reservas = filas<any>(await db.execute(sql`SELECT r.*, s.numero FROM festStandReservas r JOIN festStands s ON s.id = r.standId ORDER BY r.creadoEn DESC`))
-    .map(r => ({ ...r, precio: Number(r.precio), pagado: Number(r.pagado) }));
-  const pagos = filas<any>(await db.execute(sql`SELECT * FROM festStandPagos ORDER BY creadoEn DESC`))
-    .map(p => ({ ...p, monto: Number(p.monto) }));
+  const reservas = filas<any>(await db.execute(sql`SELECT r.*, s.numero, UNIX_TIMESTAMP(r.creadoEn) AS creadoTs, UNIX_TIMESTAMP(r.confirmadaEn) AS confirmadaTs,
+      UNIX_TIMESTAMP(r.venceEn) AS venceTs, UNIX_TIMESTAMP(r.casheaPedidaEn) AS casheaTs
+    FROM festStandReservas r JOIN festStands s ON s.id = r.standId ORDER BY r.creadoEn DESC`))
+    .map(({ creadoTs, confirmadaTs, venceTs, casheaTs, ...r }) => ({
+      ...r, precio: Number(r.precio), pagado: Number(r.pagado),
+      creadoEn: iso(creadoTs), confirmadaEn: iso(confirmadaTs), venceEn: iso(venceTs), casheaPedidaEn: iso(casheaTs),
+    }));
+  const pagos = filas<any>(await db.execute(sql`SELECT *, UNIX_TIMESTAMP(creadoEn) AS creadoTs FROM festStandPagos ORDER BY creadoEn DESC`))
+    .map(({ creadoTs, ...p }) => ({ ...p, monto: Number(p.monto), creadoEn: iso(creadoTs) }));
   // Enlace personal de cada tienda para pagar su saldo, y las órdenes de Cashea
   const saldo = await import("./standSaldo");
+  const { whatsappDeVentas } = await import("./standCashea");
   return {
-    stands, pagos,
+    stands, pagos, whatsapp: await whatsappDeVentas(),
     reservas: reservas.map(r => ({ ...r, enlaceSaldo: saldo.enlaceDeSaldo(Number(r.id)) })),
     cashea: { activo: saldo.casheaConfig().activo, ordenes: await saldo.casheaPanel() },
   };
@@ -308,6 +329,16 @@ export async function panelStands() {
  * ella. Devuelve error claro si otra persona la confirmó antes.
  */
 export async function aprobarPago(pagoId: number, montoReal?: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Base de datos no disponible");
+  const [de] = filas<{ reservaId: number }>(await db.execute(sql`SELECT reservaId FROM festStandPagos WHERE id = ${pagoId} LIMIT 1`));
+  if (!de) throw new Error("Pago no encontrado");
+  // De a uno por reserva: lo pagado se lee y se vuelve a escribir, y dos
+  // aprobaciones a la vez (doble toque, dos personas) perderían una de las dos
+  return conCandado(`stand-pago:${de.reservaId}`, () => aprobarPagoEnTurno(pagoId, montoReal));
+}
+
+async function aprobarPagoEnTurno(pagoId: number, montoReal?: number) {
   const db = await getDb();
   if (!db) throw new Error("Base de datos no disponible");
   const [pago] = filas<any>(await db.execute(sql`SELECT * FROM festStandPagos WHERE id = ${pagoId} LIMIT 1`));
@@ -330,8 +361,14 @@ export async function aprobarPago(pagoId: number, montoReal?: number) {
     throw new Error(`La mesa ${otra?.numero ?? ""} ya es de «${otra?.negocio ?? "otra tienda"}». Asígnale otra mesa libre a esta solicitud antes de aprobar.`);
   }
   await db.execute(sql`UPDATE festStandPagos SET estado = 'aprobado', monto = ${monto}, revisadoEn = NOW() WHERE id = ${pagoId}`);
+  // El plazo para el resto empieza con el primer pago confirmado, no con la solicitud
+  const plazo = !completo && reserva.plazoDias && !reserva.confirmadaEn ? finDelPlazo(Number(reserva.plazoDias)) : null;
   await db.execute(sql`UPDATE festStandReservas SET pagado = ${pagado}, estado = ${completo ? "pagado" : "apartado"},
     confirmadaEn = COALESCE(confirmadaEn, NOW()) WHERE id = ${reserva.id}`);
+  if (completo) await db.execute(sql`UPDATE festStandReservas SET venceEn = NULL, casheaPedidaEn = NULL WHERE id = ${reserva.id}`);
+  else if (plazo) await db.execute(sql`UPDATE festStandReservas SET venceEn = FROM_UNIXTIME(${Math.floor(plazo.getTime() / 1000)}) WHERE id = ${reserva.id}`);
+  const [{ venceTs }] = filas<{ venceTs: number | null }>(await db.execute(sql`SELECT UNIX_TIMESTAMP(venceEn) AS venceTs FROM festStandReservas WHERE id = ${reserva.id}`));
+  const limite = venceTs ? fechaLimite(new Date(Number(venceTs) * 1000)) : null;
 
   // Pagado por completo: se emite la factura (una sola vez)
   let factura: { numero: string; url: string } | null = null;
@@ -365,12 +402,13 @@ export async function aprobarPago(pagoId: number, montoReal?: number) {
         ${fila("Precio del stand", `$${Number(reserva.precio).toFixed(2)}`)}
         ${fila("Pagado hasta hoy", `$${pagado.toFixed(2)}`)}
         ${fila(saldo > 0 ? (ordenCashea ? "Resto (con Cashea)" : "Saldo pendiente") : "Saldo", saldo > 0 ? `$${saldo.toFixed(2)}` : "Pagado ✓")}
+        ${saldo > 0 && limite ? fila("Fecha límite del saldo", limite) : ""}
         ${factura ? fila("Factura", `N.º ${factura.numero}`) : ""}
       </table>
       ${factura ? `<div style="text-align:center;margin:20px 0 4px"><a href="${factura.url}" class="btn">Ver y descargar tu factura →</a></div>
       <p style="text-align:center;color:#9a93a6;font-size:13px">Ábrela y toca «Imprimir o guardar en PDF» para conservarla.</p>` : ""}
       ${saldo > 0 && ordenCashea ? `<p>Con este pago queda cubierta tu inicial. Ahora cerramos tu orden de Cashea n.º ${ordenCashea.orderId ?? ""}: el resto lo pagas en cuotas a Cashea. Te avisamos por correo cuando tu stand quede pagado.</p>
-      <div style="text-align:center;margin:20px 0 4px"><a href="${enlaceSaldo}" class="btn">Ver tu stand →</a></div>` : saldo > 0 ? `<p>El saldo de <strong>$${saldo.toFixed(2)}</strong> lo puedes pagar cuando quieras antes del evento, desde tu enlace personal${casheaActivo ? ": de contado o en cuotas con Cashea" : ""}. Guarda este correo para tenerlo a mano.</p>
+      <div style="text-align:center;margin:20px 0 4px"><a href="${enlaceSaldo}" class="btn">Ver tu stand →</a></div>` : saldo > 0 ? `<p>El saldo de <strong>$${saldo.toFixed(2)}</strong> ${limite ? `se paga a más tardar el <strong>${limite}</strong>` : "lo puedes pagar antes del evento"}, desde tu enlace personal${casheaActivo ? ": de contado o en cuotas con Cashea" : ""}. Guarda este correo para tenerlo a mano.</p>
       <div style="text-align:center;margin:20px 0 4px"><a href="${enlaceSaldo}" class="btn">Pagar el saldo de tu stand →</a></div>
       <p style="text-align:center;color:#9a93a6;font-size:13px">¿Dudas? Escríbenos a <a href="mailto:ventas@isekaiworld.co">ventas@isekaiworld.co</a>.</p>` : ""}
       <div style="text-align:center;margin:24px 0"><a href="https://www.isekaiworld.co/stands" ${saldo > 0 ? 'style="color:#9a93a6"' : 'class="btn"'}>Ver el plano de stands →</a></div>
@@ -417,8 +455,8 @@ export async function ventaDirecta(d: {
   const t = TIPOS_STAND[stand.tipo];
   const modalidad = d.monto + 0.009 >= t.precio ? "completo" : "abono";
   const res = await db.execute(sql`INSERT INTO festStandReservas
-    (standId, tipo, precio, negocio, contacto, email, whatsapp, modalidad, notas)
-    VALUES (${stand.id}, ${stand.tipo}, ${t.precio}, ${d.negocio}, ${d.contacto}, ${d.email ?? ""}, ${d.whatsapp ?? ""}, ${modalidad}, ${"Venta registrada en el admin"})`);
+    (standId, tipo, precio, negocio, contacto, email, whatsapp, modalidad, plazoDias, notas)
+    VALUES (${stand.id}, ${stand.tipo}, ${t.precio}, ${d.negocio}, ${d.contacto}, ${d.email ?? ""}, ${d.whatsapp ?? ""}, ${modalidad}, ${modalidad === "abono" && d.metodo !== "cashea" ? DIAS_SALDO : null}, ${"Venta registrada en el admin"})`);
   const reservaId = Number((res as any)?.[0]?.insertId);
   const p = await db.execute(sql`INSERT INTO festStandPagos (reservaId, monto, metodo, referencia) VALUES (${reservaId}, ${d.monto}, ${d.metodo}, ${d.referencia ?? ""})`);
   const pagoId = Number((p as any)?.[0]?.insertId);
@@ -429,9 +467,35 @@ export async function ventaDirecta(d: {
 export async function registrarPagoAdmin(reservaId: number, monto: number, metodo: string, referencia: string) {
   const db = await getDb();
   if (!db) throw new Error("Base de datos no disponible");
+  const [r] = filas<{ precio: string; pagado: string; estado: string }>(await db.execute(sql`SELECT precio, pagado, estado FROM festStandReservas WHERE id = ${reservaId} LIMIT 1`));
+  if (!r) throw new Error("Reserva no encontrada");
+  if (r.estado === "pagado") throw new Error("Este stand ya está pagado por completo");
+  const falta = Math.round((Number(r.precio) - Number(r.pagado)) * 100) / 100;
+  if (monto > falta + 0.009) throw new Error(`Son más de los $${falta.toFixed(2)} que faltan por pagar`);
   const res = await db.execute(sql`INSERT INTO festStandPagos (reservaId, monto, metodo, referencia) VALUES (${reservaId}, ${monto}, ${metodo}, ${referencia})`);
   const pagoId = Number((res as any)?.[0]?.insertId);
-  return aprobarPago(pagoId);
+  try { return await aprobarPago(pagoId); }
+  catch (e) {
+    // No se pudo aprobar (la mesa la tomó otra tienda): que no quede como un pago por revisar que nadie envió
+    await db.execute(sql`DELETE FROM festStandPagos WHERE id = ${pagoId} AND estado = 'pendiente'`);
+    throw e;
+  }
+}
+
+/** Cambiar la fecha límite del saldo (día completo, hora de Venezuela) o quitarla */
+export async function fijarPlazo(reservaId: number, dia: string | null) {
+  const db = await getDb();
+  if (!db) throw new Error("Base de datos no disponible");
+  const [r] = filas<{ estado: string }>(await db.execute(sql`SELECT estado FROM festStandReservas WHERE id = ${reservaId} LIMIT 1`));
+  if (!r) throw new Error("Reserva no encontrada");
+  if (r.estado !== "apartado") throw new Error("Solo se pone plazo a un stand apartado que todavía debe saldo");
+  if (dia) {
+    const fin = new Date(`${dia}T23:59:59-04:00`);
+    if (Number.isNaN(fin.getTime())) throw new Error("Esa fecha no es válida");
+    await db.execute(sql`UPDATE festStandReservas SET venceEn = FROM_UNIXTIME(${Math.floor(fin.getTime() / 1000)}) WHERE id = ${reservaId}`);
+  } else await db.execute(sql`UPDATE festStandReservas SET venceEn = NULL WHERE id = ${reservaId}`);
+  avisarCambio();
+  return { ok: true };
 }
 
 /** Corregir los datos de contacto de una reserva. El correo es con el que la tienda recibe sus accesos. */

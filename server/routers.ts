@@ -1510,9 +1510,12 @@ export const appRouter = router({
     /** Mapa y disponibles (público, sin datos de compradores) */
     publico: publicProcedure.query(async () => {
       const { standsPublicos, TIPOS_STAND, ABONO_PCT } = await import("./stands");
+      const { DIAS_SALDO } = await import("../shared/stands");
       const r = await standsPublicos();
       const { casheaConfig } = await import("./standSaldo");
-      return { ...r, tipos: TIPOS_STAND, abonoPct: ABONO_PCT, cashea: { activo: casheaConfig().activo } };
+      const { whatsappDeVentas } = await import("./standCashea");
+      const activo = casheaConfig().activo;
+      return { ...r, tipos: TIPOS_STAND, abonoPct: ABONO_PCT, diasSaldo: DIAS_SALDO, cashea: { activo, porWhatsapp: !activo && Boolean(await whatsappDeVentas()) } };
     }),
     solicitar: publicProcedure
       .input(z.object({
@@ -1534,6 +1537,32 @@ export const appRouter = router({
         }
         const { crearSolicitud } = await import("./stands");
         try { return await crearSolicitud(input); }
+        catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
+      }),
+    /** Cashea a mano: deja la solicitud anotada y devuelve el enlace para seguir por WhatsApp */
+    pedirCashea: publicProcedure
+      .input(z.object({
+        standId: z.number().int().positive(),
+        negocio: z.string().trim().min(2).max(150).transform(v => v.replace(/[<>]/g, "")),
+        contacto: z.string().trim().min(2).max(150).transform(v => v.replace(/[<>]/g, "")),
+        email: z.string().trim().toLowerCase().email().max(320),
+        whatsapp: z.string().trim().max(40).transform(v => (v.trim().startsWith("+") ? "+" : "") + v.replace(/[^0-9]/g, ""))
+          .refine(v => { const d = v.replace(/\D/g, "").length; return d >= 7 && d <= 20; }, "WhatsApp inválido"),
+        rif: z.string().trim().max(40).optional(),
+      }))
+      .mutation(async ({ input, ctx }) => {
+        if (!limitarPorUsuario(`stand:${clientIp(ctx.req)}`, 10, 60 * 60 * 1000)) {
+          throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Demasiadas solicitudes. Intenta más tarde." });
+        }
+        try { return await (await import("./standCashea")).pedirCasheaNueva(input); }
+        catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
+      }),
+    pedirCasheaSaldo: publicProcedure.input(z.object({ clave: z.string().trim().max(40) }))
+      .mutation(async ({ input, ctx }) => {
+        if (!limitarPorUsuario(`stand-saldo:${clientIp(ctx.req)}`, 10, 60 * 60 * 1000)) {
+          throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Demasiados intentos. Intenta más tarde." });
+        }
+        try { return await (await import("./standCashea")).pedirCasheaSaldo(input.clave); }
         catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
       }),
     /** Reserva nueva pagando todo con Cashea: guarda la solicitud y prepara el botón */
@@ -1572,6 +1601,31 @@ export const appRouter = router({
       .mutation(async ({ input }) => {
         try { return await (await import("./stands")).registrarPagoAdmin(input.reservaId, input.monto, input.metodo, input.referencia); }
         catch (e: any) { throw new TRPCError({ code: "CONFLICT", message: e.message }); }
+      }),
+    /** «Pagó con Cashea»: cierra lo que falta de una reserva que pagó por fuera de la web */
+    pagoCashea: adminProcedure
+      .input(z.object({ reservaId: z.number().int().positive(), orden: z.string().trim().max(60).default("") }))
+      .mutation(async ({ input }) => {
+        try { return await (await import("./standCashea")).pagoCashea(input.reservaId, input.orden); }
+        catch (e: any) { throw new TRPCError({ code: "CONFLICT", message: e.message }); }
+      }),
+    descartarCashea: adminProcedure.input(z.object({ reservaId: z.number().int().positive() }))
+      .mutation(async ({ input }) => {
+        try { return await (await import("./standCashea")).descartarCashea(input.reservaId); }
+        catch (e: any) { throw new TRPCError({ code: "CONFLICT", message: e.message }); }
+      }),
+    /** Fecha límite del saldo; vacía la quita */
+    fijarPlazo: adminProcedure
+      .input(z.object({ reservaId: z.number().int().positive(), dia: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable() }))
+      .mutation(async ({ input }) => {
+        try { return await (await import("./stands")).fijarPlazo(input.reservaId, input.dia); }
+        catch (e: any) { throw new TRPCError({ code: "CONFLICT", message: e.message }); }
+      }),
+    /** El WhatsApp al que escriben las tiendas para pagar con Cashea; vacío apaga la opción */
+    guardarWhatsapp: adminProcedure.input(z.object({ numero: z.string().trim().max(40) }))
+      .mutation(async ({ input }) => {
+        try { return await (await import("./standCashea")).guardarWhatsapp(input.numero); }
+        catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
       }),
     /** Corregir negocio, contacto, correo o WhatsApp de una reserva */
     editarContacto: adminProcedure

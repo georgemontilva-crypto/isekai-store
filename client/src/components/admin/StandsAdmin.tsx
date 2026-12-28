@@ -8,7 +8,7 @@ import { confirmar, dinero, fechaRelativa } from "./ui";
 import { useStandsSocket } from "@/hooks/useStandsSocket";
 
 /**
- * Admin de la venta de stands: revisar pagos (abono 30% o completo), ver lo
+ * Admin de la venta de stands: revisar pagos (primer pago o completo), ver lo
  * que falta por cobrar a cada tienda y ubicar las mesas en el plano.
  */
 const NOMBRE: Record<string, string> = { mercader: "Mercader", gremio: "Gremio", gran_gremio: "Gran Gremio" };
@@ -88,7 +88,7 @@ export default function StandsAdmin() {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-[16px] font-bold text-[#111]">{r.negocio} <span className="text-[13px] font-semibold text-[#888]">· {r.contacto}</span></p>
-                    <p className="text-[13px] text-[#555]">Stand <b>{r.numero}</b> · {NOMBRE[r.tipo]} · {dinero(r.precio)} · {r.modalidad === "abono" ? "abono 30%" : "pago completo"}</p>
+                    <p className="text-[13px] text-[#555]">Stand <b>{r.numero}</b> · {NOMBRE[r.tipo]} · {dinero(r.precio)} · {r.modalidad === "abono" ? "primer pago" : "pago completo"}</p>
                     <p className="text-[12px] text-[#888]">{r.email} · {r.whatsapp}{r.rif ? ` · ${r.rif}` : ""} · {fechaRelativa(p.creadoEn).texto}</p>
                   </div>
                   <div className="text-right">
@@ -254,7 +254,7 @@ function VentaDirecta({ stands, onListo }: { stands: any[]; onListo: () => void 
         <input value={email} onChange={e => setEmail(e.target.value)} placeholder="Correo (le llega la confirmación)" type="email" className={campoAdm} />
         <div className="flex gap-2">
           <input value={monto} onChange={e => setMonto(e.target.value)} placeholder="Monto recibido USD *" inputMode="decimal" className={`${campoAdm} min-w-0 flex-1`} />
-          {precio > 0 && <button type="button" onClick={() => setMonto(String(Math.round(precio * 30) / 100))} className="shrink-0 rounded-lg border border-[#e8e8ea] px-2 text-[12px] font-semibold">30%</button>}
+          {precio > 0 && <button type="button" onClick={() => setMonto(String(Math.round(precio * 50) / 100))} className="shrink-0 rounded-lg border border-[#e8e8ea] px-2 text-[12px] font-semibold">50%</button>}
           {precio > 0 && <button type="button" onClick={() => setMonto(String(precio))} className="shrink-0 rounded-lg border border-[#e8e8ea] px-2 text-[12px] font-semibold">Todo</button>}
         </div>
         <select value={metodo} onChange={e => setMetodo(e.target.value)} className={campoAdm}>

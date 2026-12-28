@@ -1,18 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
-import { ArrowLeft, Check, Copy, Loader2, Map as MapaIcono, Store, Upload } from "lucide-react";
+import { ArrowLeft, Check, Copy, Loader2, Map as MapaIcono, MessageCircle, Store, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { useSEO } from "@/hooks/useSEO";
 import { useStandsSocket } from "@/hooks/useStandsSocket";
 import MapaStands, { COLOR_TIPO, type MesaPlano } from "@/components/fest/MapaStands";
 import { PAGO_MOVIL, BINANCE_PAY_ID, RECARGO_CASHEA_PCT, aceptaCashea, precioCashea } from "@shared/payment";
+import { DIAS_SALDO } from "@shared/stands";
 import { montarBotonCashea, mensajeDeError } from "@/lib/cashea";
 
 /**
  * Tienda de stands del Isekai World Fest (/stands).
  * Se elige el tipo (Mercader, Gremio, Gran Gremio), la mesa numerada en el
- * plano o en la lista, y se reporta el pago (abono del 30% o completo).
+ * plano o en la lista, y se paga: completo, o la mitad ahora y el resto en 15
+ * días. Quien quiere Cashea sigue por WhatsApp: ese pago se atiende a mano.
  * La mesa queda reservada cuando Isekai confirma el pago.
  */
 type Tipo = "mercader" | "gremio" | "gran_gremio";
@@ -34,7 +36,7 @@ export default function Stands() {
   const { data: settings } = trpc.settings.getAll.useQuery();
   const [tipo, setTipo] = useState<Tipo | null>(null);
   const [mesaId, setMesaId] = useState<number | null>(null);
-  const [hecho, setHecho] = useState<{ numero: string; monto: number; tipo: string; aprobado?: boolean } | null>(null);
+  const [hecho, setHecho] = useState<Hecho | null>(null);
 
   const mesas = (data?.stands ?? []) as MesaPlano[];
   const mesa = mesas.find(m => m.id === mesaId) ?? null;
@@ -48,6 +50,25 @@ export default function Stands() {
     setMesaId(m.id);
     window.setTimeout(() => document.getElementById("stand-formulario")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
   };
+
+  if (hecho?.whatsapp) {
+    return (
+      <main className="min-h-[100svh] bg-[#06050a] px-5 py-16 text-white">
+        <div className="mx-auto max-w-md text-center">
+          <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-full bg-[#16a34a]/20"><MessageCircle size={28} className="text-[#4ade80]" /></div>
+          <h1 className="text-[26px] font-black leading-tight">Falta un paso: escríbenos por WhatsApp</h1>
+          <p className="mt-4 text-[15px] leading-relaxed text-[#bfb8c9]">
+            Anotamos que quieres el stand <b className="text-white">{hecho.numero}</b> · {hecho.tipo} con Cashea. Toca el botón, envía el mensaje y te mandamos tu enlace de Cashea por el chat.
+          </p>
+          <p className="mt-3 text-[15px] leading-relaxed text-[#bfb8c9]">La mesa queda <b className="text-white">reservada a tu nombre</b> cuando se confirme tu pago. Hasta entonces sigue disponible para otros.</p>
+          <div className="mt-8 flex flex-col gap-3">
+            <a href={hecho.whatsapp} target="_blank" rel="noreferrer" className="flex items-center justify-center gap-2 rounded-full bg-[#16a34a] py-4 text-[16px] font-black"><MessageCircle size={18} /> Abrir WhatsApp</a>
+            <button onClick={() => { setHecho(null); setMesaId(null); }} className="rounded-full border border-white/15 py-3.5 font-semibold">Volver a los stands</button>
+          </div>
+        </div>
+      </main>
+    );
+  }
 
   if (hecho) {
     return (
@@ -83,7 +104,7 @@ export default function Stands() {
         <p className="text-[11px] font-bold uppercase tracking-[0.25em] text-[#ff3d9e]">14 y 15 de agosto 2027 · Maracaibo</p>
         <h1 className="mt-2 text-[34px] font-black leading-[1.05] sm:text-[46px]">Reserva tu stand</h1>
         <p className="mt-3 max-w-2xl text-[15px] leading-relaxed text-[#bfb8c9]">
-          Elige el tipo de stand y tu mesa en el plano. Apártala con un abono del {data?.abonoPct ?? 30}%{(data as any)?.cashea?.activo ? ", págala completa o llévala en cuotas con Cashea" : " o págala completa"}: en cuanto confirmemos tu pago, esa mesa es tuya y nadie más puede tomarla.
+          Elige el tipo de stand y tu mesa en el plano. Págala completa, o paga la mitad ahora y el resto en {data?.diasSaldo ?? DIAS_SALDO} días{data?.cashea?.activo || data?.cashea?.porWhatsapp ? ", o llévala en cuotas con Cashea" : ""}. En cuanto confirmemos tu pago, esa mesa es tuya y nadie más puede tomarla.
         </p>
 
         <MiStand />
@@ -167,7 +188,7 @@ export default function Stands() {
           </div>
         </div>
 
-        {mesa && tipos && <Formulario mesa={mesa} tipos={tipos} abonoPct={data?.abonoPct ?? 30} tasa={parseFloat(settings?.["bs_rate"] ?? "")} cashea={Boolean((data as any)?.cashea?.activo)} onListo={setHecho} />}
+        {mesa && tipos && <Formulario mesa={mesa} tipos={tipos} abonoPct={data?.abonoPct ?? 50} dias={data?.diasSaldo ?? DIAS_SALDO} tasa={parseFloat(settings?.["bs_rate"] ?? "")} cashea={Boolean(data?.cashea?.activo)} casheaWhatsapp={Boolean(data?.cashea?.porWhatsapp)} onListo={setHecho} />}
       </section>
     </main>
   );
@@ -240,19 +261,26 @@ function MiStand() {
     </section>
   );
 }
+type Hecho = { numero: string; monto: number; tipo: string; aprobado?: boolean; /** Pidió Cashea: enlace para seguir por WhatsApp */ whatsapp?: string };
 type Encontrado = { clave: string; numero: string; plan: string; saldo: number };
 
-function Formulario({ mesa, tipos, abonoPct, tasa, cashea, onListo }: {
-  mesa: MesaPlano; tipos: Record<string, { nombre: string; precio: number }>; abonoPct: number; tasa: number;
+function Formulario({ mesa, tipos, abonoPct, dias, tasa, cashea, casheaWhatsapp, onListo }: {
+  mesa: MesaPlano; tipos: Record<string, { nombre: string; precio: number }>; abonoPct: number; dias: number; tasa: number;
   /** Cashea está activo: se puede reservar pagando todo el stand en cuotas */
   cashea: boolean;
-  onListo: (r: { numero: string; monto: number; tipo: string; aprobado?: boolean }) => void;
+  /** Cashea se atiende a mano: se anota la solicitud y se sigue por WhatsApp */
+  casheaWhatsapp: boolean;
+  onListo: (r: Hecho) => void;
 }) {
   const t = tipos[mesa.tipo];
   const totalCashea = precioCashea(t.precio);
-  const hayCashea = cashea && aceptaCashea(totalCashea);
-  const [modalidad, setModalidad] = useState<"abono" | "completo" | "cashea">(hayCashea ? "cashea" : "abono");
+  const hayCashea = (cashea || casheaWhatsapp) && aceptaCashea(totalCashea);
+  const [modalidad, setModalidad] = useState<"abono" | "completo" | "cashea">("completo");
   const conCashea = modalidad === "cashea" && hayCashea;
+  const pedirCashea = trpc.stands.pedirCashea.useMutation({
+    onSuccess: r => { onListo({ numero: r.numero, tipo: r.tipo, monto: 0, whatsapp: r.enlace }); window.scrollTo({ top: 0 }); },
+    onError: e => { toast.error(e.message.includes("WhatsApp inválido") ? "Revisa el número de WhatsApp" : mensajeDeError(e, "No pudimos anotar tu solicitud. Revisa tus datos e intenta de nuevo."), { duration: 8000 }); void utils.stands.publico.invalidate(); },
+  });
   const [cedula, setCedula] = useState("");
   const [botonListo, setBotonListo] = useState(false);
   const [preparando, setPreparando] = useState(false);
@@ -274,7 +302,8 @@ function Formulario({ mesa, tipos, abonoPct, tasa, cashea, onListo }: {
     onError: e => toast.error(e.message.includes("WhatsApp") ? "Revisa el número de WhatsApp" : e.message.includes("email") ? "Revisa el correo" : e.message),
   });
 
-  const monto = modalidad === "abono" ? Math.round(t.precio * abonoPct) / 100 : t.precio;
+  const mitad = Math.round(t.precio * abonoPct) / 100;
+  const monto = modalidad === "abono" ? mitad : t.precio;
   const cedulaNumeros = cedula.replace(/\D/g, "");
   const datosListos = negocio.trim().length >= 2 && contacto.trim().length >= 2 && /\S+@\S+\.\S+/.test(email) && whatsapp.replace(/\D/g, "").length >= 7;
   const listoCashea = datosListos && cedulaNumeros.length >= 6 && cedulaNumeros.length <= 10;
@@ -336,29 +365,25 @@ function Formulario({ mesa, tipos, abonoPct, tasa, cashea, onListo }: {
         </p>
       )}
       <p className={`${etiqueta} mt-6`}>¿Cómo quieres pagar?</p>
-      {hayCashea && (
-        <button type="button" aria-pressed={conCashea} onClick={() => setModalidad("cashea")}
-          className="mb-2 flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-3 text-left"
-          style={conCashea ? { borderColor: "#ff3d9e", background: "rgba(255,61,158,0.12)" } : { borderColor: "rgba(255,255,255,0.12)" }}>
-          <span>
-            <span className="block text-[14px] font-bold">En cuotas con Cashea</span>
-            <span className="block text-[13px] text-[#cfc9d8]">Pagas una inicial y el resto en cuotas</span>
-          </span>
-          <span className="text-[15px] font-black">{dinero(totalCashea)}</span>
-        </button>
-      )}
-      <div className="grid grid-cols-2 gap-2">
-        {(["abono", "completo"] as const).map(m => (
-          <button key={m} type="button" onClick={() => setModalidad(m)}
-            className="rounded-xl border px-3 py-3 text-left"
-            style={modalidad === m ? { borderColor: "#ff3d9e", background: "rgba(255,61,158,0.12)" } : { borderColor: "rgba(255,255,255,0.12)" }}>
-            <p className="text-[14px] font-bold">{m === "abono" ? `Abono ${abonoPct}%` : "Pago completo"}</p>
-            <p className="text-[13px] text-[#cfc9d8]">{dinero(m === "abono" ? Math.round(t.precio * abonoPct) / 100 : t.precio)}</p>
+      <div className="grid gap-2" role="radiogroup" aria-label="Cómo quieres pagar">
+        {([
+          ["completo", "Pago completo", "Un solo pago y tu stand queda listo", dinero(t.precio)],
+          ["abono", `${abonoPct}% ahora y ${100 - abonoPct}% después`, `Tienes ${dias} días para pagar los otros ${dinero(t.precio - mitad)}`, dinero(mitad)],
+          ...(hayCashea ? [["cashea", "En cuotas con Cashea", cashea ? "Pagas una inicial y el resto en cuotas" : "Te enviamos tu enlace por WhatsApp", dinero(totalCashea)] as const] : []),
+        ] as const).map(([id, titulo, detalle, precio]) => (
+          <button key={id} type="button" role="radio" aria-checked={modalidad === id} onClick={() => setModalidad(id)}
+            className="flex w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-3 text-left"
+            style={modalidad === id ? { borderColor: "#ff3d9e", background: "rgba(255,61,158,0.12)" } : { borderColor: "rgba(255,255,255,0.12)" }}>
+            <span className="min-w-0">
+              <span className="block text-[15px] font-bold">{titulo}</span>
+              <span className="block text-[13px] text-[#cfc9d8]">{detalle}</span>
+            </span>
+            <span className="shrink-0 text-[17px] font-black">{precio}</span>
           </button>
         ))}
       </div>
       {conCashea && <p className="mt-2 text-[12px] leading-relaxed text-[#9a93a6]">Con Cashea el stand cuesta {dinero(totalCashea)}: su precio de {dinero(t.precio)} más {RECARGO_CASHEA_PCT} % por pagar en cuotas. Cashea define tu inicial y tus cuotas según tu nivel.</p>}
-      {modalidad === "abono" && <p className="mt-2 text-[12px] text-[#9a93a6]">Con el abono la mesa queda apartada a tu nombre; el saldo de {dinero(t.precio - monto)} se paga después.</p>}
+      {modalidad === "abono" && <p className="mt-2 text-[12px] leading-relaxed text-[#9a93a6]">Con el primer pago confirmado la mesa queda apartada a tu nombre. Los {dias} días cuentan desde ese momento y te enviamos la fecha límite por correo.</p>}
 
       <div className="mt-6 grid gap-4 sm:grid-cols-2">
         <label><span className={etiqueta}>Nombre de tu tienda o marca *</span><input value={negocio} onChange={e => setNegocio(e.target.value)} maxLength={150} className={campo} /></label>
@@ -368,7 +393,16 @@ function Formulario({ mesa, tipos, abonoPct, tasa, cashea, onListo }: {
         <label className="sm:col-span-2"><span className={etiqueta}>RIF o cédula (opcional)</span><input value={rif} onChange={e => setRif(e.target.value)} maxLength={40} className={campo} /></label>
       </div>
 
-      {conCashea ? (
+      {conCashea && !cashea ? (
+        <>
+          <button type="button" disabled={!datosListos || !mesa.libre || pedirCashea.isPending}
+            onClick={() => pedirCashea.mutate({ standId: mesa.id, negocio, contacto, email, whatsapp, rif: rif || undefined })}
+            className="mt-6 flex w-full items-center justify-center gap-2 rounded-full bg-[#16a34a] py-4 text-[16px] font-black disabled:opacity-40">
+            {pedirCashea.isPending ? <Loader2 size={18} className="animate-spin" /> : <MessageCircle size={18} />} Continuar por WhatsApp
+          </button>
+          <p className="mt-3 text-center text-[12px] text-[#8d8697]">Te enviamos tu enlace de Cashea por WhatsApp. La mesa queda reservada cuando se confirme el pago.</p>
+        </>
+      ) : conCashea ? (
         <>
           <label className="mt-6 block">
             <span className={etiqueta}>Tu cédula, la misma de tu cuenta de Cashea *</span>

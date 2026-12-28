@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useRoute } from "wouter";
-import { ArrowLeft, Check, Clock, Copy, Loader2, Upload } from "lucide-react";
+import { ArrowLeft, Check, Clock, Copy, Loader2, MessageCircle, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { useSEO } from "@/hooks/useSEO";
 import { PAGO_MOVIL, BINANCE_PAY_ID } from "@shared/payment";
+import { diasRestantes, fechaLimite } from "@shared/stands";
 import { montarBotonCashea, mensajeDeError } from "@/lib/cashea";
 
 /**
@@ -88,7 +89,9 @@ export default function StandSaldo() {
                 {ordenViva
                   ? <Linea k="El resto" v="En cuotas con Cashea" fuerte />
                   : <Linea k={d.saldo > 0 ? "Te falta por pagar" : "Saldo"} v={d.saldo > 0 ? dinero(d.saldo) : "Pagado"} fuerte />}
+                {d.vence && !ordenViva && <Linea k="Fecha límite" v={fechaLimite(d.vence)} />}
               </dl>
+              {d.vence && !ordenViva && d.enRevision <= 0 && <p className={`mt-3 text-[13px] font-semibold ${diasRestantes(d.vence) < 0 ? "text-[#fca5a5]" : "text-[#fbbf24]"}`}>{plazo(diasRestantes(d.vence))}</p>}
             </section>
 
             {d.estado === "pagado" ? (
@@ -143,6 +146,7 @@ export default function StandSaldo() {
                     {forma === "cashea" && d.cashea.disponible
                       ? <ConCashea clave={clave} plan={d.cashea} precio={d.precio} pagado={d.pagado} />
                       : <DeContado clave={clave} porPagar={porPagar} tasa={tasa} alTerminar={alReportar} />}
+                    {d.casheaWhatsapp.disponible && <CasheaPorWhatsapp clave={clave} saldo={d.saldo} recargoPct={d.casheaWhatsapp.recargoPct} />}
                   </>
                 )}
               </>
@@ -151,6 +155,27 @@ export default function StandSaldo() {
         )}
       </div>
     </main>
+  );
+}
+
+const plazo = (dias: number) => dias < 0 ? "El plazo ya venció. Paga cuanto antes o escríbenos para conservar tu stand." : dias === 0 ? "Vence hoy." : dias === 1 ? "Te queda 1 día." : `Te quedan ${dias} días.`;
+
+/** Cashea atendido a mano: avisa al equipo y abre WhatsApp con el mensaje escrito */
+function CasheaPorWhatsapp({ clave, saldo, recargoPct }: { clave: string; saldo: number; recargoPct: number }) {
+  const [enlace, setEnlace] = useState("");
+  const pedir = trpc.stands.pedirCasheaSaldo.useMutation({
+    onSuccess: r => setEnlace(r.enlace),
+    onError: e => toast.error(mensaje(e, "No pudimos preparar el mensaje. Escríbenos a ventas@isekaiworld.co."), { duration: 8000 }),
+  });
+  const boton = "mt-4 flex w-full items-center justify-center gap-2 rounded-full py-3.5 text-[15px] font-black";
+  return (
+    <section className="mt-5 rounded-3xl border border-white/10 bg-white/[0.03] p-5 sm:p-6" aria-label="Pago con Cashea">
+      <p className="text-[16px] font-black">¿Prefieres Cashea?</p>
+      <p className="mt-1 text-[14px] leading-relaxed text-[#bfb8c9]">{enlace ? "Listo. Envíanos el mensaje y te mandamos tu enlace de Cashea por el chat." : `Paga tus ${dinero(saldo)} en cuotas, con ${recargoPct} % adicional. Te enviamos tu enlace por WhatsApp.`}</p>
+      {enlace
+        ? <a href={enlace} target="_blank" rel="noreferrer" className={`${boton} bg-[#16a34a]`}><MessageCircle size={17} /> Abrir WhatsApp</a>
+        : <button type="button" disabled={pedir.isPending} onClick={() => pedir.mutate({ clave })} className={`${boton} border border-white/20 disabled:opacity-40`}>{pedir.isPending ? <Loader2 size={17} className="animate-spin" /> : <MessageCircle size={17} />} Pagar con Cashea</button>}
+    </section>
   );
 }
 
