@@ -1405,27 +1405,7 @@ export const appRouter = router({
   // ─── Venta de stands del Fest ─────────────────────────────────────────────
   /** Compra de boletos por la web */
   boletosOnline: router({
-    catalogo: publicProcedure.query(async () => (await import("./boletosOnline")).catalogo()),
-    comprar: publicProcedure
-      .input(z.object({
-        ticketTypeId: z.number().int().positive(),
-        cantidad: z.number().int().min(1).max(6),
-        nombre: z.string().trim().min(2).max(100).transform(v => v.replace(/[<>]/g, "")),
-        apellido: z.string().trim().min(2).max(100).transform(v => v.replace(/[<>]/g, "")),
-        telefono: z.string().trim().max(40).transform(v => (v.trim().startsWith("+") ? "+" : "") + v.replace(/[^0-9]/g, ""))
-          .refine(v => { const d = v.replace(/\D/g, "").length; return d >= 7 && d <= 20; }, "Teléfono inválido"),
-        email: z.string().trim().toLowerCase().email().max(320),
-        metodo: z.enum(["pago_movil", "crypto"]),
-        referencia: z.string().trim().min(3).max(120).transform(v => v.replace(/[<>\s]/g, "")),
-        comprobanteUrl: enlaceWeb.max(600).optional(),
-      }))
-      .mutation(async ({ input, ctx }) => {
-        if (!limitarPorUsuario(`boleto-web:${clientIp(ctx.req)}`, 12, 60 * 60 * 1000)) {
-          throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Demasiados intentos. Prueba más tarde." });
-        }
-        try { return await (await import("./boletosOnline")).crearOrden(input); }
-        catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
-      }),
+    // La venta está en la app de Boletería. Aquí quedan las compras hechas antes en esta web
     estado: publicProcedure
       .input(z.object({ clave: z.string().regex(/^[A-Za-z0-9]{16,40}$/) }))
       .query(async ({ input }) => (await import("./boletosOnline")).estadoOrden(input.clave)),

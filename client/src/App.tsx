@@ -1,3 +1,4 @@
+import { COMPRAR_BOLETOS } from "@shared/boleteria";
 import { useEffect, useRef, useState, lazy, Suspense, type ReactNode } from "react";
 import "@/lib/invitacion";
 import { Toaster } from "@/components/ui/sonner";
@@ -519,7 +520,7 @@ function LayoutPass() {
             </span>
           </a>
           <nav className="flex shrink-0 items-center gap-0.5 font-pt-display text-[13px] font-semibold" aria-label="Enlaces">
-            <a href="/boletos" className="rounded-full px-2.5 py-2 text-pt-texto-2 transition-colors hover:text-pt-texto sm:px-3"><span className="sm:hidden">Comprar</span><span className="hidden sm:inline">Comprar boletos</span></a>
+            <a href={COMPRAR_BOLETOS} className="rounded-full px-2.5 py-2 text-pt-texto-2 transition-colors hover:text-pt-texto sm:px-3"><span className="sm:hidden">Comprar</span><span className="hidden sm:inline">Comprar boletos</span></a>
             <a href={enLaWeb("/")} className="rounded-full px-2.5 py-2 text-pt-texto-2 transition-colors hover:text-pt-texto sm:px-3"><span className="sm:hidden">Web</span><span className="hidden sm:inline">Ir a la web</span></a>
             {isAuthenticated && (
               <button type="button" onClick={() => logout()} title={user?.email ?? undefined} className="rounded-full px-2.5 py-2 text-pt-texto-2 transition-colors hover:text-pt-texto sm:px-3">Salir</button>

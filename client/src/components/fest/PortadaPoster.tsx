@@ -1,3 +1,4 @@
+import { COMPRAR_BOLETOS } from "@shared/boleteria";
 import { useEffect, useRef } from "react";
 import { ChevronRight, Map as MapaIcono, Store, Ticket } from "lucide-react";
 import ManaParticulas from "@/components/fest/ManaParticulas";
@@ -90,7 +91,7 @@ export default function PortadaPoster({
         <p className="pk-mono pk-hero-dato">{fecha} &nbsp;/&nbsp; {lugar}</p>
         <div className="pk-hero-acciones">
           {textoBoletos && (
-            <a href="/boletos" className="pk-hero-stands">
+            <a href={COMPRAR_BOLETOS} className="pk-hero-stands">
               <Ticket size={17} strokeWidth={2} /> {textoBoletos} <ChevronRight size={16} />
             </a>
           )}

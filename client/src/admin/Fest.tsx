@@ -5,6 +5,7 @@ import TableroFest from "@/components/admin/TableroFest";
 import TarjetaRuedaPrensa from "@/components/admin/TarjetaRuedaPrensa";
 import { Panel, Badge, Confirmar, dinero } from "./ui";
 import Stands, { useStands } from "./Stands";
+import { BOLETERIA, COMPRAR_BOLETOS } from "@shared/boleteria";
 import { useSubirImagen } from "./Tienda";
 import { useEvento, ComprasWeb, Boletos, Tipos, Equipo, Codigos, Eventos, PuestaAPunto, LevelPass, DiaDelEvento, TiendasConStand, type Tipo, type Orden, type Extra } from "./Boleteria";
 
@@ -253,7 +254,12 @@ export default function Fest({ vista, ir }: { vista: VistaFest; ir: (v: VistaFes
     <>
       {eventos.length > 1 && evento && ["boletos", "evento", "levelpass", "dia"].includes(vista) && <label className="pa-select bol__evento">Evento<select value={evento.id} onChange={e => elegir(Number(e.target.value))}>{eventos.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label>}
       {vista === "hoy" && <Resumen ir={ir} />}
-      {vista === "boletos" && <><ComprasWeb />{evento ? <><Boletos evento={evento} tipos={listaTipos} /><Codigos evento={evento} /></> : sinEvento}</>}
+      {vista === "boletos" && <>
+        <Panel title="Boletos" lead="La venta, los pagos y los QR están en la app de Boletería. La web solo tiene el botón que lleva a comprar.">
+          <div className="eq-acciones"><a className="btn btn--small" href={`${BOLETERIA}/admin/pedidos`} target="_blank" rel="noreferrer">Abrir la Boletería</a><a className="btn btn--ghost btn--small" href={COMPRAR_BOLETOS} target="_blank" rel="noreferrer">Ver la página de compra</a></div>
+        </Panel>
+        <details className="sta__ajuste"><summary>Boletería anterior de la web</summary><ComprasWeb />{evento ? <><Boletos evento={evento} tipos={listaTipos} /><Codigos evento={evento} /></> : sinEvento}</details>
+      </>}
       {vista === "evento" && <>{evento ? <Tipos evento={evento} tipos={listaTipos} /> : null}<Eventos eventos={eventos} actual={evento} /><PuestaAPunto evento={evento} /></>}
       {vista === "equipo" && <><Equipo /><TiendasConStand /></>}
       {vista === "levelpass" && <>{evento ? <LevelPass evento={evento} /> : sinEvento}<JefeRaid /></>}

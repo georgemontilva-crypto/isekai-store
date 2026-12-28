@@ -501,6 +501,7 @@ export default function HomeEvento() {
         etiqueta={e.etiquetaAnio}
         lista={lista}
         onInsignia={() => ir("pk-rangos")}
+        textoBoletos={en ? "Buy tickets" : "Comprar boletos"}
         onMapa={MAPA_DISPONIBLE ? () => ir("pk-evento") : undefined}
         textoMapa={MAPA_DISPONIBLE ? (en ? "See the event map" : "Ver el mapa del evento") : undefined}
       />
