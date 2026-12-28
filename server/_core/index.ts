@@ -582,6 +582,8 @@ async function startServer() {
     void recuperarCampanasInterrumpidas();
     // Reduce poco a poco las imágenes que se subieron sin optimizar
     iniciarOptimizacionImagenes();
+    // Avisos privados de pagos de stands por Telegram (apagados salvo PAYMENTS_ALERTS_ENABLED=true)
+    void import("../avisosTelegram").then(m => m.iniciarAvisos()).catch(() => console.error("[Avisos] no se pudo iniciar"));
     // Apps aparte: revisa si ya responden en su dirección
     vigilarApps();
     // Reinicio único del jefe del raid (2.000.000 de vida, todos en cero)

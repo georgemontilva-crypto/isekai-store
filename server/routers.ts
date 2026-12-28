@@ -1486,6 +1486,27 @@ export const appRouter = router({
       }),
   }),
 
+  // ─── Avisos de pagos por Telegram ──────────────────────────────────────────
+  // Este grupo no está en permisosAdmin.ts a propósito: solo lo usa el
+  // administrador con acceso completo, nunca un gestor.
+  avisosPagos: router({
+    estado: adminProcedure.query(async () => (await import("./avisosTelegram")).estadoAvisos()),
+    enlazar: adminProcedure.mutation(async ({ ctx }) => {
+      if (!limitarPorUsuario(`telegram-enlace:${ctx.user.id}`, 10, 60 * 60 * 1000)) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Demasiados intentos. Intenta más tarde." });
+      try { return await (await import("./telegramEnlace")).iniciarEnlace(ctx.user.id); }
+      catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
+    }),
+    comprobar: adminProcedure.mutation(async ({ ctx }) => {
+      try { return await (await import("./telegramEnlace")).comprobarEnlace(ctx.user.id); }
+      catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
+    }),
+    probar: adminProcedure.mutation(async ({ ctx }) => {
+      if (!limitarPorUsuario(`telegram-prueba:${ctx.user.id}`, 5, 60 * 60 * 1000)) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Demasiadas pruebas. Intenta más tarde." });
+      try { return await (await import("./avisosTelegram")).enviarPrueba(); }
+      catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
+    }),
+  }),
+
   stands: router({
     /** Mapa y disponibles (público, sin datos de compradores) */
     publico: publicProcedure.query(async () => {

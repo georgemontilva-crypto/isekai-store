@@ -2,9 +2,11 @@ import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { DIAS_SALDO, diasRestantes, fechaLimite } from "@shared/stands";
 import { trpc } from "@/lib/trpc";
+import { useAuth } from "@/_core/hooks/useAuth";
 import { useStandsSocket } from "@/hooks/useStandsSocket";
 import MapaStands, { type MesaPlano } from "@/components/fest/MapaStands";
 import { Panel, Badge, Confirmar, dinero, fecha, paraWhatsApp } from "./ui";
+import AvisosTelegram from "./AvisosTelegram";
 
 /**
  * Stands del World Fest.
@@ -66,6 +68,7 @@ type Pestana = "hacer" | "deben" | "pagados" | "ajustes";
 
 export default function Stands() {
   const utils = trpc.useUtils();
+  const { user: yo } = useAuth();
   const refrescar = () => { void utils.stands.invalidate(); };
   useStandsSocket(refrescar);   // cada comprobante nuevo aparece sin recargar
   const st = useStands();
@@ -119,6 +122,7 @@ export default function Stands() {
           {vista === "ajustes" && (
             <>
               <WhatsappCashea numero={st.whatsapp} casheaActivo={st.casheaActivo} />
+              {yo?.role === "admin" && <AvisosTelegram />}
               <details className="sta__ajuste"><summary>Mesas a la venta</summary><Mesas mesas={mesas} alCambiar={refrescar} /></details>
               <details className="sta__ajuste"><summary>Plano del recinto</summary><Plano mesas={mesas} alCambiar={refrescar} /></details>
               {ordenes.length > 0 && <details className="sta__ajuste"><summary>Órdenes de Cashea hechas en la web</summary><OrdenesCashea ordenes={ordenes} alCambiar={refrescar} /></details>}

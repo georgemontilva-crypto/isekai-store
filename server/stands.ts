@@ -2,6 +2,8 @@ import { sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { io } from "./_core/socket";
 import { conCandado } from "./candado";
+import { enTransaccion } from "./transaccion";
+import { ESPERA_VERIFICACION_S, anotarAviso, pedirDespacho } from "./avisosTelegram";
 import { DIAS_SALDO, finDelPlazo, fechaLimite } from "../shared/stands";
 
 /** Aviso en vivo: la página de stands y el admin se actualizan solos */
@@ -267,12 +269,19 @@ export async function crearSolicitud(d: DatosSolicitud) {
   if (stand.estado !== "libre") throw new Error(`El stand ${stand.numero} ya fue reservado. Elige otro, por favor.`);
   const t = TIPOS_STAND[stand.tipo];
   const monto = d.modalidad === "abono" ? Math.round(t.precio * ABONO_PCT) / 100 : t.precio;
-  const res = await db.execute(sql`INSERT INTO festStandReservas
-    (standId, tipo, precio, negocio, contacto, email, whatsapp, rif, modalidad, plazoDias)
-    VALUES (${stand.id}, ${stand.tipo}, ${t.precio}, ${d.negocio}, ${d.contacto}, ${d.email}, ${d.whatsapp}, ${d.rif ?? null}, ${d.modalidad}, ${d.modalidad === "abono" ? DIAS_SALDO : null})`);
-  const reservaId = Number((res as any)?.[0]?.insertId);
-  const insPago = await db.execute(sql`INSERT INTO festStandPagos (reservaId, monto, metodo, referencia, comprobanteUrl)
-    VALUES (${reservaId}, ${monto}, ${d.metodo}, ${d.referencia}, ${d.comprobanteUrl ?? null})`);
+  // La solicitud, su pago y el aviso quedan guardados juntos, o ninguno
+  const { reservaId, pagoId } = await enTransaccion(async tx => {
+    const res = await tx.execute(sql`INSERT INTO festStandReservas
+      (standId, tipo, precio, negocio, contacto, email, whatsapp, rif, modalidad, plazoDias)
+      VALUES (${stand.id}, ${stand.tipo}, ${t.precio}, ${d.negocio}, ${d.contacto}, ${d.email}, ${d.whatsapp}, ${d.rif ?? null}, ${d.modalidad}, ${d.modalidad === "abono" ? DIAS_SALDO : null})`);
+    const reservaId = Number((res as any)?.[0]?.insertId);
+    const insPago = await tx.execute(sql`INSERT INTO festStandPagos (reservaId, monto, metodo, referencia, comprobanteUrl)
+      VALUES (${reservaId}, ${monto}, ${d.metodo}, ${d.referencia}, ${d.comprobanteUrl ?? null})`);
+    const pagoId = Number((insPago as any)?.[0]?.insertId);
+    await anotarAviso(tx, "reportado", pagoId, d.metodo === "crypto" ? ESPERA_VERIFICACION_S : 0);
+    return { reservaId, pagoId };
+  });
+  pedirDespacho();
   // Binance Pay: con el número de transacción se verifica solo. Si coincide,
   // la mesa queda reservada al instante; si no, sigue a revisión manual.
   let avisoBinance: string | null = null;
@@ -281,7 +290,7 @@ export async function crearSolicitud(d: DatosSolicitud) {
       const { verificarPagoBinance, MENSAJE_BINANCE } = await import("./binancePay");
       const v = await verificarPagoBinance({ transactionId: d.referencia, montoUsd: monto, uso: `stand:${reservaId}` });
       if (v.ok) {
-        await aprobarPago(Number((insPago as any)?.[0]?.insertId));
+        await aprobarPago(pagoId);
         return { ok: true, reservaId, numero: stand.numero, monto, tipo: t.nombre, aprobado: true, aviso: null as string | null };
       }
       avisoBinance = MENSAJE_BINANCE[v.motivo] ?? null;
@@ -341,32 +350,40 @@ export async function aprobarPago(pagoId: number, montoReal?: number) {
 async function aprobarPagoEnTurno(pagoId: number, montoReal?: number) {
   const db = await getDb();
   if (!db) throw new Error("Base de datos no disponible");
-  const [pago] = filas<any>(await db.execute(sql`SELECT * FROM festStandPagos WHERE id = ${pagoId} LIMIT 1`));
-  if (!pago) throw new Error("Pago no encontrado");
-  if (pago.estado === "aprobado") return { ok: true, yaEstaba: true };
-  const [reserva] = filas<any>(await db.execute(sql`SELECT * FROM festStandReservas WHERE id = ${pago.reservaId} LIMIT 1`));
-  if (!reserva) throw new Error("Solicitud no encontrada");
-  if (reserva.estado === "rechazada") throw new Error("Esta solicitud fue rechazada");
+  // La mesa, el pago, lo pagado y el aviso se guardan juntos: si algo falla a la mitad, no queda nada a medias
+  const hecho = await enTransaccion(async tx => {
+    const [pago] = filas<any>(await tx.execute(sql`SELECT * FROM festStandPagos WHERE id = ${pagoId} LIMIT 1 FOR UPDATE`));
+    if (!pago) throw new Error("Pago no encontrado");
+    if (pago.estado === "aprobado") return null;
+    const [reserva] = filas<any>(await tx.execute(sql`SELECT * FROM festStandReservas WHERE id = ${pago.reservaId} LIMIT 1 FOR UPDATE`));
+    if (!reserva) throw new Error("Solicitud no encontrada");
+    if (reserva.estado === "rechazada") throw new Error("Esta solicitud fue rechazada");
 
-  const monto = montoReal ?? Number(pago.monto);
-  const pagado = Number(reserva.pagado) + monto;
-  const completo = pagado + 0.009 >= Number(reserva.precio);
-  const estadoMesa = completo ? "pagado" : "apartado";
+    const monto = montoReal ?? Number(pago.monto);
+    const pagado = Number(reserva.pagado) + monto;
+    const completo = pagado + 0.009 >= Number(reserva.precio);
+    const estadoMesa = completo ? "pagado" : "apartado";
 
-  // Toma de la mesa: atómica. Solo si está libre o ya es de esta solicitud.
-  const [res] = await db.execute(sql`UPDATE festStands SET estado = ${estadoMesa}, reservaId = ${reserva.id}
-    WHERE id = ${reserva.standId} AND (estado = 'libre' OR reservaId = ${reserva.id})`) as any;
-  if (!res?.affectedRows) {
-    const [otra] = filas<any>(await db.execute(sql`SELECT s.numero, r.negocio FROM festStands s LEFT JOIN festStandReservas r ON r.id = s.reservaId WHERE s.id = ${reserva.standId}`));
-    throw new Error(`La mesa ${otra?.numero ?? ""} ya es de «${otra?.negocio ?? "otra tienda"}». Asígnale otra mesa libre a esta solicitud antes de aprobar.`);
-  }
-  await db.execute(sql`UPDATE festStandPagos SET estado = 'aprobado', monto = ${monto}, revisadoEn = NOW() WHERE id = ${pagoId}`);
-  // El plazo para el resto empieza con el primer pago confirmado, no con la solicitud
-  const plazo = !completo && reserva.plazoDias && !reserva.confirmadaEn ? finDelPlazo(Number(reserva.plazoDias)) : null;
-  await db.execute(sql`UPDATE festStandReservas SET pagado = ${pagado}, estado = ${completo ? "pagado" : "apartado"},
-    confirmadaEn = COALESCE(confirmadaEn, NOW()) WHERE id = ${reserva.id}`);
-  if (completo) await db.execute(sql`UPDATE festStandReservas SET venceEn = NULL, casheaPedidaEn = NULL WHERE id = ${reserva.id}`);
-  else if (plazo) await db.execute(sql`UPDATE festStandReservas SET venceEn = FROM_UNIXTIME(${Math.floor(plazo.getTime() / 1000)}) WHERE id = ${reserva.id}`);
+    // Toma de la mesa: atómica. Solo si está libre o ya es de esta solicitud.
+    const [res] = await tx.execute(sql`UPDATE festStands SET estado = ${estadoMesa}, reservaId = ${reserva.id}
+      WHERE id = ${reserva.standId} AND (estado = 'libre' OR reservaId = ${reserva.id})`) as any;
+    if (!res?.affectedRows) {
+      const [otra] = filas<any>(await tx.execute(sql`SELECT s.numero, r.negocio FROM festStands s LEFT JOIN festStandReservas r ON r.id = s.reservaId WHERE s.id = ${reserva.standId}`));
+      throw new Error(`La mesa ${otra?.numero ?? ""} ya es de «${otra?.negocio ?? "otra tienda"}». Asígnale otra mesa libre a esta solicitud antes de aprobar.`);
+    }
+    await tx.execute(sql`UPDATE festStandPagos SET estado = 'aprobado', monto = ${monto}, revisadoEn = NOW() WHERE id = ${pagoId}`);
+    // El plazo para el resto empieza con el primer pago confirmado, no con la solicitud
+    const plazo = !completo && reserva.plazoDias && !reserva.confirmadaEn ? finDelPlazo(Number(reserva.plazoDias)) : null;
+    await tx.execute(sql`UPDATE festStandReservas SET pagado = ${pagado}, estado = ${completo ? "pagado" : "apartado"},
+      confirmadaEn = COALESCE(confirmadaEn, NOW()) WHERE id = ${reserva.id}`);
+    if (completo) await tx.execute(sql`UPDATE festStandReservas SET venceEn = NULL, casheaPedidaEn = NULL WHERE id = ${reserva.id}`);
+    else if (plazo) await tx.execute(sql`UPDATE festStandReservas SET venceEn = FROM_UNIXTIME(${Math.floor(plazo.getTime() / 1000)}) WHERE id = ${reserva.id}`);
+    await anotarAviso(tx, completo ? "liquidado" : "abono", pagoId);
+    return { reserva, monto, pagado, completo };
+  });
+  if (!hecho) return { ok: true, yaEstaba: true };
+  pedirDespacho();
+  const { reserva, monto, pagado, completo } = hecho;
   const [{ venceTs }] = filas<{ venceTs: number | null }>(await db.execute(sql`SELECT UNIX_TIMESTAMP(venceEn) AS venceTs FROM festStandReservas WHERE id = ${reserva.id}`));
   const limite = venceTs ? fechaLimite(new Date(Number(venceTs) * 1000)) : null;
 
@@ -423,15 +440,19 @@ async function aprobarPagoEnTurno(pagoId: number, montoReal?: number) {
 export async function rechazarPago(pagoId: number) {
   const db = await getDb();
   if (!db) throw new Error("Base de datos no disponible");
-  const [pago] = filas<any>(await db.execute(sql`SELECT * FROM festStandPagos WHERE id = ${pagoId} LIMIT 1`));
-  if (!pago) throw new Error("Pago no encontrado");
-  if (pago.estado === "aprobado") throw new Error("Ese pago ya fue aprobado");
-  await db.execute(sql`UPDATE festStandPagos SET estado = 'rechazado', revisadoEn = NOW() WHERE id = ${pagoId}`);
-  // Si la solicitud no tenía nada confirmado, queda rechazada
-  const [r] = filas<any>(await db.execute(sql`SELECT * FROM festStandReservas WHERE id = ${pago.reservaId}`));
-  if (r && r.estado === "pendiente" && Number(r.pagado) === 0) {
-    await db.execute(sql`UPDATE festStandReservas SET estado = 'rechazada' WHERE id = ${r.id}`);
-  }
+  await enTransaccion(async tx => {
+    const [pago] = filas<any>(await tx.execute(sql`SELECT * FROM festStandPagos WHERE id = ${pagoId} LIMIT 1 FOR UPDATE`));
+    if (!pago) throw new Error("Pago no encontrado");
+    if (pago.estado === "aprobado") throw new Error("Ese pago ya fue aprobado");
+    await tx.execute(sql`UPDATE festStandPagos SET estado = 'rechazado', revisadoEn = NOW() WHERE id = ${pagoId}`);
+    // Si la solicitud no tenía nada confirmado, queda rechazada
+    const [r] = filas<any>(await tx.execute(sql`SELECT * FROM festStandReservas WHERE id = ${pago.reservaId} FOR UPDATE`));
+    if (r && r.estado === "pendiente" && Number(r.pagado) === 0) {
+      await tx.execute(sql`UPDATE festStandReservas SET estado = 'rechazada' WHERE id = ${r.id}`);
+    }
+    await anotarAviso(tx, "rechazado", pagoId);
+  });
+  pedirDespacho();
   avisarCambio();
   return { ok: true };
 }
@@ -536,9 +557,14 @@ export async function cambiarMesa(reservaId: number, standId: number) {
 export async function anularReserva(reservaId: number) {
   const db = await getDb();
   if (!db) throw new Error("Base de datos no disponible");
-  await db.execute(sql`UPDATE festStands SET estado = 'libre', reservaId = NULL WHERE reservaId = ${reservaId}`);
-  await db.execute(sql`UPDATE festStandReservas SET estado = 'rechazada' WHERE id = ${reservaId}`);
-  await db.execute(sql`UPDATE festStandPagos SET estado = 'rechazado', revisadoEn = NOW() WHERE reservaId = ${reservaId} AND estado = 'pendiente'`);
+  await enTransaccion(async tx => {
+    const enRevision = filas<{ id: number }>(await tx.execute(sql`SELECT id FROM festStandPagos WHERE reservaId = ${reservaId} AND estado = 'pendiente' FOR UPDATE`));
+    await tx.execute(sql`UPDATE festStandReservas SET estado = 'rechazada' WHERE id = ${reservaId}`);
+    await tx.execute(sql`UPDATE festStands SET estado = 'libre', reservaId = NULL WHERE reservaId = ${reservaId}`);
+    await tx.execute(sql`UPDATE festStandPagos SET estado = 'rechazado', revisadoEn = NOW() WHERE reservaId = ${reservaId} AND estado = 'pendiente'`);
+    for (const p of enRevision) await anotarAviso(tx, "rechazado", Number(p.id));
+  });
+  pedirDespacho();
   avisarCambio();
   sincronizarTiendas();
   return { ok: true };

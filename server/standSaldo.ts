@@ -5,6 +5,8 @@ import { ENV } from "./_core/env";
 import { RECARGO_CASHEA_PCT, aceptaCashea, precioCashea } from "../shared/payment";
 import { TIPOS_STAND, aprobarPago, avisarCambio, type TipoStand } from "./stands";
 import { fechaLimite } from "../shared/stands";
+import { enTransaccion } from "./transaccion";
+import { ESPERA_VERIFICACION_S, anotarAviso, pedirDespacho } from "./avisosTelegram";
 
 /**
  * Saldo de un stand: la página donde cada tienda paga lo que le falta.
@@ -204,8 +206,13 @@ export async function reportarPagoSaldo(clave: string, d: { monto: number; metod
   if (monto < 1) throw new Error("Indica el monto que pagaste.");
   if (monto > porPagar + 0.009) throw new Error(`El monto supera lo que falta por pagar ($${porPagar.toFixed(2)}).`);
 
-  const pagoId = insertado(await db.execute(sql`INSERT INTO festStandPagos (reservaId, monto, metodo, referencia, comprobanteUrl)
-    VALUES (${r.id}, ${monto}, ${d.metodo}, ${d.referencia}, ${d.comprobanteUrl ?? null})`));
+  const pagoId = await enTransaccion(async tx => {
+    const id = insertado(await tx.execute(sql`INSERT INTO festStandPagos (reservaId, monto, metodo, referencia, comprobanteUrl)
+      VALUES (${r.id}, ${monto}, ${d.metodo}, ${d.referencia}, ${d.comprobanteUrl ?? null})`));
+    await anotarAviso(tx, "reportado", id, d.metodo === "crypto" ? ESPERA_VERIFICACION_S : 0);
+    return id;
+  });
+  pedirDespacho();
 
   // Binance Pay: con el número de transacción se verifica solo
   let aviso: string | null = null;
