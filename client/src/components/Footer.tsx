@@ -9,6 +9,9 @@ import { useAntiSpam } from "@/hooks/useAntiSpam";
 /** Cuántas colecciones se listan en el footer antes del enlace "Ver más" */
 const FOOTER_COLLECTIONS_LIMIT = 6;
 
+/** En Ajustes se suele escribir la dirección sin https://, y el navegador la tomaba como una página de esta web */
+const enlaceExterno = (u: string) => (/^https?:\/\//i.test(u.trim()) ? u.trim() : `https://${u.trim().replace(/^\/+/, "")}`);
+
 export default function Footer() {
   const { t } = useLang();
   const [email, setEmail] = useState("");
@@ -102,7 +105,7 @@ export default function Footer() {
                   return (
                     <a
                       key={name}
-                      href={url}
+                      href={enlaceExterno(url)}
                       target="_blank"
                       rel="noopener noreferrer"
                       aria-label={name}

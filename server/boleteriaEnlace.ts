@@ -3,6 +3,7 @@ import type { Express } from "express";
 import { rateLimit } from "express-rate-limit";
 import { sql } from "drizzle-orm";
 import { getDb } from "./db";
+import { claveDeLimite } from "./_core/ip";
 
 /**
  * Conexión con la app de Boletería (repositorio boleteriaisekai).
@@ -46,7 +47,7 @@ export function respuestaStands(filas: Fila[]) {
 }
 
 export function registerBoleteriaEnlace(app: Express) {
-  app.get(RUTA, rateLimit({ windowMs: 60_000, max: 30, standardHeaders: true, legacyHeaders: false }), async (req, res) => {
+  app.get(RUTA, rateLimit({ keyGenerator: claveDeLimite, windowMs: 60_000, max: 30, standardHeaders: true, legacyHeaders: false }), async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Robots-Tag", "noindex, nofollow");
     const clave = process.env.BOLETERIA_PUBLIC_KEY;
