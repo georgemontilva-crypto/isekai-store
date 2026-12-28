@@ -7,8 +7,10 @@
  *   2. Después del commit, un despachador aparte los envía. Que Telegram falle o
  *      tarde no frena ni deshace un pago.
  *
- * Un solo destino, fijo en el servidor: TELEGRAM_ADMIN_CHAT_ID. El bot no lee
- * órdenes ni le contesta a nadie; ver telegramEnlace.ts para saber cuál es ese chat.
+ * Un solo destino. Para que salga algo tienen que coincidir a la vez las variables
+ * del servidor (interruptor, token y chat) y un emparejamiento guardado que hizo un
+ * administrador con ESE token y ESE chat (telegramEnlace.ts). Cambiar cualquiera de
+ * los dos, sin volver a emparejar, lo deja cerrado.
  *
  * El mensaje lleva el código del stand, montos, fecha y estado. Nunca la tienda,
  * el contacto, el correo, el teléfono, la cédula, la referencia ni el comprobante.
@@ -20,11 +22,12 @@
 import crypto from "crypto";
 import { sql } from "drizzle-orm";
 import { getDb } from "./db";
-import { errnoDe, type Tx } from "./transaccion";
+import { ENV } from "./_core/env";
+import { enTransaccion, errnoDe, type Tx } from "./transaccion";
 
 export type TipoAviso = "reportado" | "abono" | "liquidado" | "rechazado";
 export type AvisoGuardado = {
-  id: number; tipo: TipoAviso | "prueba"; stand: string; monto: number; saldo: number; moneda: string; conComprobante: boolean; ocurrioEn: Date;
+  id: number; tipo: TipoAviso | "prueba"; stand: string; monto: number; saldo: number; moneda: string; conComprobante: boolean; ocurrioEn: Date; repetido?: boolean;
 };
 
 export const MAX_INTENTOS = 8;
@@ -32,7 +35,10 @@ export const MAX_INTENTOS = 8;
 export const HORAS_VIGENCIA = 48;
 /** Un pago con Binance suele verificarse solo en segundos: se espera antes de pedir que alguien lo valide */
 export const ESPERA_VERIFICACION_S = 120;
-const RESERVA_S = 120;
+/** Un envío tarda 10 s como mucho; el turno se renueva antes de cada uno */
+const TURNO_S = 60;
+/** Telegram pide cerca de un mensaje por segundo en cada chat */
+export const ritmo = { ms: 1100 };
 const CADA_MS = 15_000;
 
 // ─── Configuración (solo variables del servidor) ───────────────────────────
@@ -44,7 +50,29 @@ export function configAvisos(env: NodeJS.ProcessEnv = process.env) {
     token: /^\d{6,14}:[A-Za-z0-9_-]{30,80}$/.test(token) ? token : null,
     chat: /^[1-9]\d{4,15}$/.test(chat) ? chat : null,
   };
-  return { ...c, operativo: Boolean(c.encendido && c.token && c.chat) };
+  return { ...c, completo: Boolean(c.encendido && c.token && c.chat) };
+}
+
+/** El bot que esperamos. Solo cambia en un entorno de pruebas, que usa el suyo */
+export const BOT = /^\w{5,32}$/.test(process.env.TELEGRAM_BOT_USERNAME ?? "") ? process.env.TELEGRAM_BOT_USERNAME! : "Isekaiworldfestbot";
+
+/** Marca del token para reconocerlo sin guardarlo. Sin JWT_SECRET no se puede leer ni adivinar */
+export const huellaToken = (token: string) => crypto.createHmac("sha256", ENV.cookieSecret).update(`telegram:${BOT.toLowerCase()}:${token}`).digest("hex");
+
+/** ¿Un administrador, que lo sigue siendo, emparejó este token con este chat? */
+export async function destinoVerificado(c = configAvisos()): Promise<boolean> {
+  const db = await getDb();
+  if (!db || !c.token || !c.chat || !ENV.cookieSecret) return false;
+  return filas(await db.execute(sql`SELECT 1 FROM festAvisosEnlaces e JOIN users u ON u.id = e.adminId AND u.role = 'admin'
+    WHERE e.tokenHuella = ${huellaToken(c.token)} AND e.chatId = ${c.chat} AND e.verificadoEn IS NOT NULL LIMIT 1`)).length > 0;
+}
+
+/** ¿El token es de nuestro bot? Devuelve null si lo es, o el código del fallo */
+export async function identidadDelBot(token: string): Promise<{ codigo: string; esperar?: number } | null> {
+  const r = await llamarTelegram(token, "getMe", {});
+  if (!r.ok) return r;
+  const yo = r.resultado;
+  return yo?.is_bot === true && String(yo.id) === token.split(":")[0] && String(yo.username).toLowerCase() === BOT.toLowerCase() ? null : { codigo: "otro_bot" };
 }
 
 const filas = <T>(r: unknown): T[] => ((r as [T[]])?.[0] ?? []) as T[];
@@ -67,12 +95,35 @@ export async function asegurarTablaAvisos() {
     estado varchar(20) NOT NULL DEFAULT 'pendiente',
     intentos int NOT NULL DEFAULT 0,
     proximoEn timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    reclamo char(36) NULL,
-    reclamoHasta timestamp NULL,
     codigo varchar(40) NULL,
+    repetido tinyint NOT NULL DEFAULT 0,
     enviadoEn timestamp NULL,
     UNIQUE KEY uniq_aviso_evento (evento),
-    INDEX idx_aviso_cola (estado, proximoEn)
+    INDEX idx_aviso_cola (estado, id)
+  )`);
+  // Una sola fila: quién está enviando y hasta cuándo hay que esperar. Vale para todos los avisos y todos los servidores
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS festAvisosTurno (
+    id tinyint PRIMARY KEY,
+    turno char(36) NULL,
+    turnoHasta timestamp(3) NULL,
+    pausaHasta timestamp(3) NULL,
+    motivo varchar(40) NULL
+  )`);
+  await db.execute(sql`INSERT IGNORE INTO festAvisosTurno (id) VALUES (1)`);
+  // Emparejamientos: del token solo la huella, y del código solo su resumen
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS festAvisosEnlaces (
+    id int AUTO_INCREMENT PRIMARY KEY,
+    adminId int NOT NULL,
+    codigoHuella char(64) NOT NULL,
+    tokenHuella char(64) NOT NULL,
+    creadoEn timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    venceEn timestamp NOT NULL,
+    comprobaciones int NOT NULL DEFAULT 0,
+    chatId varchar(20) NULL,
+    nombre varchar(60) NULL,
+    verificadoEn timestamp NULL,
+    UNIQUE KEY uniq_enlace_codigo (codigoHuella),
+    INDEX idx_enlace_destino (tokenHuella, chatId)
   )`);
 }
 
@@ -94,6 +145,8 @@ export async function anotarAviso(tx: Tx, tipo: TipoAviso, pagoId: number, esper
       FROM festStandPagos p JOIN festStandReservas r ON r.id = p.reservaId JOIN festStands s ON s.id = r.standId
       WHERE p.id = ${pagoId}
       ON DUPLICATE KEY UPDATE evento = festAvisosTelegram.evento`);
+    // Ya se decidió sobre este pago: si «por validar» seguía en la cola, ya no sale
+    if (tipo !== "reportado") await tx.execute(sql`UPDATE festAvisosTelegram SET estado = 'omitido', codigo = 'ya_revisado' WHERE evento = ${`pago:${pagoId}:reportado`} AND estado = 'pendiente'`);
   } catch (e) {
     if (errnoDe(e) === 1213) throw e;
     console.error(`[Avisos] no se pudo anotar: tipo=${tipo} pago=${pagoId} mysql=${errnoDe(e) ?? "?"}`);
@@ -105,8 +158,11 @@ export const PANEL_STANDS = `${(process.env.URL_APP_ADMIN || "https://admin.isek
 const dinero = (n: number, moneda: string) => `${n.toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, ".")} ${moneda}`;
 const cuando = (d: Date) => `${new Intl.DateTimeFormat("es-VE", { timeZone: "America/Caracas", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d)} (hora de Venezuela)`;
 
+/** El mismo suceso lleva siempre el mismo número, también si se reenvía */
+const numero = (a: AvisoGuardado) => `Aviso n.º ${a.id}${a.repetido ? " (reenvío: puede que ya te haya llegado)" : ""}`;
+
 export function textoAviso(a: AvisoGuardado): string {
-  if (a.tipo === "prueba") return ["🔔 Prueba de avisos", "Este chat recibirá los avisos de pagos de stands.", `Fecha: ${cuando(a.ocurrioEn)}`, "", `Aviso n.º ${a.id}`].join("\n");
+  if (a.tipo === "prueba") return ["🔔 Prueba de avisos", "Este chat recibirá los avisos de pagos de stands.", `Fecha: ${cuando(a.ocurrioEn)}`, "", numero(a)].join("\n");
   const [titulo, monto, saldo, estado] = {
     reportado: [a.conComprobante ? "🧾 Comprobante por validar" : "🧾 Pago reportado sin comprobante, por validar", "Monto reportado", "Saldo actual, sin contar este reporte", "por validar. Todavía no está confirmado"],
     abono: ["✅ Abono validado", "Monto validado", "Saldo restante", "apartado, con saldo pendiente"],
@@ -114,7 +170,7 @@ export function textoAviso(a: AvisoGuardado): string {
     rechazado: ["❌ Pago rechazado", "Monto rechazado", "Saldo, sin contar este pago", "rechazado"],
   }[a.tipo];
   return [titulo, `Stand: ${a.stand}`, `${monto}: ${dinero(a.monto, a.moneda)}`, `${saldo}: ${dinero(a.saldo, a.moneda)}`, `Fecha: ${cuando(a.ocurrioEn)}`, `Estado: ${estado}`,
-    "", `Panel (pide tu sesión): ${PANEL_STANDS}`, `Aviso n.º ${a.id}`].join("\n");
+    "", `Panel (pide tu sesión): ${PANEL_STANDS}`, numero(a)].join("\n");
 }
 
 // ─── Llamadas a Telegram ───────────────────────────────────────────────────
@@ -134,11 +190,13 @@ export async function llamarTelegram(token: string, metodo: string, cuerpo: obje
   const j: any = await r.json().catch(() => null);
   if (r.ok && j?.ok === true) return { ok: true, resultado: j.result };
   const espera = Number(j?.parameters?.retry_after);
-  return { ok: false, codigo: `http_${r.status}`, ...(Number.isFinite(espera) && espera > 0 ? { esperar: Math.min(espera, 3600) } : {}) };
+  return { ok: false, codigo: `http_${r.status}`, ...(Number.isFinite(espera) && espera > 0 ? { esperar: Math.min(espera, 86_400) } : {}) };
 }
 
 /** Token o chat mal puestos, o el bot bloqueado: insistir cada pocos segundos no lo arregla */
-const DE_CONFIGURACION = /^http_40[0134]$/;
+const DE_CONFIGURACION = /^(http_40[134]|otro_bot)$/;
+/** Pudo llegar aunque no nos lo confirmaran */
+const DUDOSO = /^(tiempo_agotado|sin_conexion|http_5\d\d)$/;
 /** 30 s, 1 min, 2 min… hasta 1 h, con algo de azar. Respeta la espera que pida Telegram */
 export function segundosDeEspera(intentos: number, r: { codigo: string; esperar?: number }, azar = Math.random()): number {
   const base = Math.min(3600, 30 * 2 ** (intentos - 1)) * (0.8 + azar * 0.4);
@@ -146,83 +204,130 @@ export function segundosDeEspera(intentos: number, r: { codigo: string; esperar?
 }
 
 // ─── 2. Despachar (después del commit) ─────────────────────────────────────
-export type Resumen = { enviados: number; fallidos: number; reintentos: number; omitidos: number };
+/**
+ * Un solo servidor envía a la vez: el que tiene el turno, guardado en la base. La
+ * pausa también está en la base y es común a todos los avisos: si Telegram pide
+ * esperar o falla, nadie envía nada hasta que se cumpla, ni otro servidor ni otro
+ * aviso. Por eso salen en orden: uno no adelanta a otro anterior que está fallando.
+ * La única excepción es el pago de Binance que espera su verificación automática.
+ */
+export type Resumen = { enviados: number; fallidos: number; reintentos: number };
 let enCurso: Promise<Resumen> | null = null;
+/** Última vez que Telegram confirmó de quién es el token */
+let identidad: { huella: string; hasta: number } | null = null;
 
-export function despacharAvisos(pausaMs = 1100): Promise<Resumen> {
+export function despacharAvisos(pausaMs = ritmo.ms): Promise<Resumen> {
   enCurso ??= despachar(pausaMs).finally(() => { enCurso = null; });
   return enCurso;
 }
 
 async function despachar(pausaMs: number): Promise<Resumen> {
-  const total: Resumen = { enviados: 0, fallidos: 0, reintentos: 0, omitidos: 0 }, c = configAvisos(), db = await getDb();
-  if (!c.operativo || !db) return total;
-  // Quedó a medias (el servidor se reinició): vuelve a la cola, o se da por fallido si ya no le quedan intentos
-  await db.execute(sql`UPDATE festAvisosTelegram SET estado = IF(intentos >= ${MAX_INTENTOS}, 'fallido', 'pendiente'), codigo = 'interrumpido', reclamo = NULL
-    WHERE estado = 'enviando' AND reclamoHasta < NOW()`);
-  await db.execute(sql`UPDATE festAvisosTelegram SET estado = 'fallido', codigo = 'vencido' WHERE estado = 'pendiente' AND ocurrioEn < NOW() - INTERVAL ${HORAS_VIGENCIA} HOUR`);
-  // Ya lo aprobaron o rechazaron antes de que saliera: pedir que lo validen confundiría
-  total.omitidos = afectadas(await db.execute(sql`UPDATE festAvisosTelegram a LEFT JOIN festStandPagos p ON p.id = a.pagoId SET a.estado = 'omitido', a.codigo = 'ya_revisado'
-    WHERE a.estado = 'pendiente' AND a.tipo = 'reportado' AND (p.id IS NULL OR p.estado <> 'pendiente')`));
+  const total: Resumen = { enviados: 0, fallidos: 0, reintentos: 0 }, c = configAvisos(), db = await getDb();
+  if (!c.completo || !db || !(await destinoVerificado(c))) return total;
+  const turno = crypto.randomUUID();
+  if (!afectadas(await db.execute(sql`UPDATE festAvisosTurno SET turno = ${turno}, turnoHasta = NOW(3) + INTERVAL ${TURNO_S} SECOND
+    WHERE id = 1 AND (turno IS NULL OR turnoHasta < NOW(3)) AND (pausaHasta IS NULL OR pausaHasta <= NOW(3))`))) return total;
+  const pausar = (segundos: number, motivo: string | null) => db.execute(sql`UPDATE festAvisosTurno SET pausaHasta = NOW(3) + INTERVAL ${Math.round(segundos * 1000) * 1000} MICROSECOND, motivo = ${motivo} WHERE id = 1 AND turno = ${turno}`);
+  try {
+    // El turno es nuestro: lo que siga «enviando» lo dejó a medias un servidor que se cayó. No sabemos si llegó
+    await db.execute(sql`UPDATE festAvisosTelegram SET estado = IF(intentos >= ${MAX_INTENTOS}, 'fallido', 'pendiente'), codigo = 'interrumpido', repetido = 1 WHERE estado = 'enviando'`);
 
-  const cola = filas<{ id: number }>(await db.execute(sql`SELECT id FROM festAvisosTelegram WHERE estado = 'pendiente' AND proximoEn <= NOW() ORDER BY id LIMIT 20`));
-  for (let i = 0; i < cola.length; i++) {
-    const { id } = cola[i];
-    // Lo toma uno solo, aunque durante un despliegue haya dos servidores a la vez
-    const reclamo = crypto.randomUUID();
-    if (!afectadas(await db.execute(sql`UPDATE festAvisosTelegram SET estado = 'enviando', reclamo = ${reclamo}, reclamoHasta = NOW() + INTERVAL ${RESERVA_S} SECOND, intentos = intentos + 1
-      WHERE id = ${id} AND estado = 'pendiente' AND proximoEn <= NOW()`))) continue;
-    if (i > 0 && pausaMs) await new Promise(r => setTimeout(r, pausaMs)); // Telegram pide cerca de un mensaje por segundo en cada chat
-    const [f] = filas<any>(await db.execute(sql`SELECT *, UNIX_TIMESTAMP(ocurrioEn) AS ts FROM festAvisosTelegram WHERE id = ${id}`));
-    const r = await llamarTelegram(c.token!, "sendMessage", {
-      chat_id: c.chat, text: textoAviso({ id, tipo: f.tipo, stand: f.stand, monto: Number(f.monto), saldo: Number(f.saldo), moneda: f.moneda, conComprobante: Boolean(Number(f.conComprobante)), ocurrioEn: new Date(Number(f.ts) * 1000) }),
-      link_preview_options: { is_disabled: true }, protect_content: true,
-    });
-    const n = Number(f.intentos);
-    if (r.ok) {
-      await db.execute(sql`UPDATE festAvisosTelegram SET estado = 'enviado', enviadoEn = NOW(), codigo = NULL, reclamo = NULL WHERE id = ${id} AND reclamo = ${reclamo}`);
-      total.enviados++;
-    } else {
-      const fin = n >= MAX_INTENTOS;
-      await db.execute(sql`UPDATE festAvisosTelegram SET estado = ${fin ? "fallido" : "pendiente"}, codigo = ${r.codigo}, reclamo = NULL,
-        proximoEn = NOW() + INTERVAL ${segundosDeEspera(n, r)} SECOND WHERE id = ${id} AND reclamo = ${reclamo}`);
+    for (let i = 0; i < 20; i++) {
+      const f = await tomarSiguiente(turno);
+      if (!f) break;
+      // Antes de mandar un dato de pagos, Telegram tiene que confirmar que el token es de nuestro bot
+      const huella = huellaToken(c.token!);
+      let mal: Awaited<ReturnType<typeof identidadDelBot>> = null;
+      if (identidad?.huella !== huella || identidad.hasta < Date.now()) {
+        mal = await identidadDelBot(c.token!);
+        identidad = mal ? null : { huella, hasta: Date.now() + 10 * 60_000 };
+      }
+      const r: Respuesta = mal ? { ok: false, ...mal } : await llamarTelegram(c.token!, "sendMessage", {
+        chat_id: c.chat, text: textoAviso({ id: f.id, tipo: f.tipo, stand: f.stand, monto: Number(f.monto), saldo: Number(f.saldo), moneda: f.moneda, conComprobante: Boolean(Number(f.conComprobante)), ocurrioEn: new Date(Number(f.ts) * 1000), repetido: Boolean(Number(f.repetido)) }),
+        link_preview_options: { is_disabled: true }, protect_content: true,
+      });
+      console.log(`[Avisos] aviso=${f.id} tipo=${f.tipo} intento=${f.intentos} resultado=${r.ok ? "enviado" : r.codigo}`);
+      if (r.ok) {
+        await db.execute(sql`UPDATE festAvisosTelegram SET estado = 'enviado', enviadoEn = NOW(), codigo = NULL WHERE id = ${f.id} AND estado = 'enviando'`);
+        total.enviados++;
+        await pausar(pausaMs / 1000, null);
+        if (pausaMs) await new Promise(x => setTimeout(x, pausaMs));
+        continue;
+      }
+      // El límite de Telegram y un token o chat mal puestos no son culpa del aviso: no le gastan intentos (vence a las 48 h)
+      const deTodos = r.codigo === "http_429" || DE_CONFIGURACION.test(r.codigo) || mal !== null, fin = !deTodos && f.intentos >= MAX_INTENTOS;
+      if (DE_CONFIGURACION.test(r.codigo)) identidad = null;
+      await pausar(segundosDeEspera(deTodos ? 2 : f.intentos, r), r.codigo); // primero la pausa: si nos caemos aquí, se respeta
+      await db.execute(sql`UPDATE festAvisosTelegram SET estado = ${fin ? "fallido" : "pendiente"}, codigo = ${r.codigo}, intentos = intentos - ${deTodos ? 1 : 0},
+        repetido = IF(${!mal && DUDOSO.test(r.codigo) ? 1 : 0}, 1, repetido) WHERE id = ${f.id} AND estado = 'enviando'`);
       fin ? total.fallidos++ : total.reintentos++;
+      break;
     }
-    console.log(`[Avisos] aviso=${id} tipo=${f.tipo} intento=${n} resultado=${r.ok ? "enviado" : r.codigo}`);
-    // Si el problema es del token, del chat o del límite, los demás fallarían igual: se dejan sin gastarles intentos
-    if (!r.ok && (DE_CONFIGURACION.test(r.codigo) || r.codigo === "http_429")) break;
+  } finally {
+    await db.execute(sql`UPDATE festAvisosTurno SET turno = NULL, turnoHasta = NULL WHERE id = 1 AND turno = ${turno}`).catch(() => {});
   }
   return total;
 }
 
+type Tomado = { id: number; tipo: AvisoGuardado["tipo"]; pagoId: number | null; stand: string; monto: string; saldo: string; moneda: string; conComprobante: number; repetido: number; intentos: number; ts: number };
+/**
+ * El aviso más antiguo que toca enviar, marcado como «enviando». Todo se comprueba en
+ * la misma transacción: que el turno siga siendo nuestro, que el destino siga
+ * verificado y que un «por validar» siga sin validar. Aprobar o rechazar un pago
+ * modifica esta misma fila, así que o lo quita de la cola antes, o pasa después.
+ */
+async function tomarSiguiente(turno: string): Promise<Tomado | null> {
+  if (!configAvisos().completo || !(await destinoVerificado())) return null;
+  return enTransaccion(async tx => {
+    if (!afectadas(await tx.execute(sql`UPDATE festAvisosTurno SET turnoHasta = NOW(3) + INTERVAL ${TURNO_S} SECOND WHERE id = 1 AND turno = ${turno}`))) return null;
+    for (;;) {
+      const [f] = filas<Tomado & { viejo: number }>(await tx.execute(sql`SELECT *, UNIX_TIMESTAMP(ocurrioEn) AS ts, ocurrioEn < NOW() - INTERVAL ${HORAS_VIGENCIA} HOUR AS viejo
+        FROM festAvisosTelegram WHERE estado = 'pendiente' AND proximoEn <= NOW() ORDER BY id LIMIT 1 FOR UPDATE`));
+      if (!f) return null;
+      const quitar = (estado: string, codigo: string) => tx.execute(sql`UPDATE festAvisosTelegram SET estado = ${estado}, codigo = ${codigo} WHERE id = ${f.id}`);
+      if (Number(f.viejo)) { await quitar("fallido", "vencido"); continue; }
+      if (f.tipo === "reportado") {
+        const [p] = filas<{ estado: string }>(await tx.execute(sql`SELECT estado FROM festStandPagos WHERE id = ${f.pagoId}`));
+        if (p?.estado !== "pendiente") { await quitar("omitido", "ya_revisado"); continue; }
+      }
+      await tx.execute(sql`UPDATE festAvisosTelegram SET estado = 'enviando', intentos = intentos + 1 WHERE id = ${f.id}`);
+      return { ...f, intentos: Number(f.intentos) + 1 };
+    }
+  });
+}
+
 /** Se llama después del commit. No se espera: el pago ya terminó */
 export function pedirDespacho() {
-  if (!configAvisos().operativo) return;
+  if (!configAvisos().completo) return;
   setImmediate(() => { despacharAvisos().catch(e => console.error(`[Avisos] despachador: mysql=${errnoDe(e) ?? "?"}`)); });
 }
 
 export async function iniciarAvisos() {
   const c = configAvisos();
-  console.log(`[Avisos] Telegram: ${!c.encendido ? "apagado" : c.operativo ? "encendido" : `encendido sin configurar (${[!c.token && "falta el token", !c.chat && "falta el chat"].filter(Boolean).join(", ")})`}`);
   await asegurarTablaAvisos();
+  const falta = [!c.token && "falta el token", !c.chat && "falta el chat", c.completo && !(await destinoVerificado(c)) && "este token y este chat no están emparejados"].filter(Boolean);
+  console.log(`[Avisos] Telegram: ${!c.encendido ? "apagado" : falta.length ? `cerrado (${falta.join(", ")})` : "encendido"}`);
   setInterval(pedirDespacho, CADA_MS).unref();
 }
 
 // ─── Para el panel ─────────────────────────────────────────────────────────
 /** Solo dice si cada cosa está puesta; nunca su valor */
 export async function estadoAvisos() {
-  const c = configAvisos(), db = await getDb();
+  const c = configAvisos(), db = await getDb(), verificado = await destinoVerificado(c);
   const ultimos = db ? filas<any>(await db.execute(sql`SELECT id, tipo, stand, estado, intentos, codigo, UNIX_TIMESTAMP(COALESCE(enviadoEn, ocurrioEn)) AS ts FROM festAvisosTelegram ORDER BY id DESC LIMIT 15`)) : [];
+  const [t] = db ? filas<any>(await db.execute(sql`SELECT motivo, UNIX_TIMESTAMP(pausaHasta) AS ts FROM festAvisosTurno WHERE id = 1 AND pausaHasta > NOW(3) AND motivo IS NOT NULL`)) : [];
   return {
-    encendido: c.encendido, token: Boolean(c.token), chat: Boolean(c.chat), operativo: c.operativo,
+    encendido: c.encendido, token: Boolean(c.token), chat: Boolean(c.chat), verificado, operativo: c.completo && verificado,
+    pausa: t ? { motivo: String(t.motivo), hasta: new Date(Number(t.ts) * 1000).toISOString() } : null,
     ultimos: ultimos.map(u => ({ id: Number(u.id), tipo: String(u.tipo), stand: String(u.stand), estado: String(u.estado), intentos: Number(u.intentos), codigo: u.codigo ? String(u.codigo) : null, en: new Date(Number(u.ts) * 1000).toISOString() })),
   };
 }
 
-/** Un aviso de prueba, por la misma cola y al mismo chat fijo */
+/** Un aviso de prueba, por la misma cola y al mismo chat */
 export async function enviarPrueba() {
-  const db = await getDb();
-  if (!db || !configAvisos().operativo) throw new Error("Los avisos todavía no están encendidos y configurados en Railway");
+  const db = await getDb(), c = configAvisos();
+  if (!db || !c.completo) throw new Error("Los avisos todavía no están encendidos y configurados en Railway");
+  if (!(await destinoVerificado(c))) throw new Error("El chat de Railway no está verificado con este bot. Verifícalo primero.");
   await db.execute(sql`INSERT INTO festAvisosTelegram (evento, tipo, stand, monto, saldo) VALUES (${`prueba:${crypto.randomUUID()}`}, 'prueba', '-', 0, 0)`);
   pedirDespacho();
   return { ok: true };

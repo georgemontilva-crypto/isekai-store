@@ -1598,9 +1598,9 @@ export const appRouter = router({
     rechazarPago: adminProcedure.input(z.object({ pagoId: z.number().int().positive() }))
       .mutation(async ({ input }) => (await import("./stands")).rechazarPago(input.pagoId)),
     registrarPago: adminProcedure
-      .input(z.object({ reservaId: z.number().int().positive(), monto: z.number().positive().max(100000), metodo: z.string().trim().min(2).max(30), referencia: z.string().trim().max(120).default("") }))
+      .input(z.object({ reservaId: z.number().int().positive(), monto: z.number().positive().max(100000), metodo: z.string().trim().min(2).max(30), referencia: z.string().trim().max(120).default(""), clave: z.string().uuid().optional() }))
       .mutation(async ({ input }) => {
-        try { return await (await import("./stands")).registrarPagoAdmin(input.reservaId, input.monto, input.metodo, input.referencia); }
+        try { return await (await import("./stands")).registrarPagoAdmin(input.reservaId, input.monto, input.metodo, input.referencia, { clave: input.clave }); }
         catch (e: any) { throw new TRPCError({ code: "CONFLICT", message: e.message }); }
       }),
     /** «Pagó con Cashea»: cierra lo que falta de una reserva que pagó por fuera de la web */
@@ -1733,9 +1733,9 @@ export const appRouter = router({
         try { return await (await import("./standSaldo")).casheaVolver(input.clave, input.orderId); }
         catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
       }),
-    casheaConfirmar: adminProcedure.input(z.object({ id: z.number().int().positive(), inicial: z.number().positive().max(100000).optional() }))
+    casheaConfirmar: adminProcedure.input(z.object({ id: z.number().int().positive(), inicial: z.number().positive().max(100000).optional(), enCashea: z.boolean().optional() }))
       .mutation(async ({ input }) => {
-        try { return await (await import("./standSaldo")).casheaConfirmar(input.id, input.inicial); }
+        try { return await (await import("./standSaldo")).casheaConfirmar(input.id, input.inicial, input.enCashea); }
         catch (e: any) { throw new TRPCError({ code: "CONFLICT", message: e.message }); }
       }),
     casheaCancelar: adminProcedure.input(z.object({ id: z.number().int().positive() }))

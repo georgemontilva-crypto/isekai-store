@@ -16,7 +16,7 @@ export default function AvisosTelegram() {
   const alFallar = (e: { message: string }) => toast.error(e.message, { duration: 8000 });
   const enlazar = trpc.avisosPagos.enlazar.useMutation({ onMutate: () => setChat(null), onError: alFallar });
   const comprobar = trpc.avisosPagos.comprobar.useMutation({
-    onSuccess: r => { if (r.encontrado) { setChat({ id: r.chatId, nombre: r.nombre, ya: r.yaConfigurado }); enlazar.reset(); } else toast.message("Todavía no llega. Abre el enlace en Telegram, toca «Iniciar» y vuelve a comprobar."); },
+    onSuccess: r => { if (r.encontrado) { setChat({ id: r.chatId, nombre: r.nombre, ya: r.yaConfigurado }); enlazar.reset(); void estado.refetch(); } else toast.message("Todavía no llega. Abre el enlace en Telegram, toca «Iniciar» y vuelve a comprobar."); },
     onError: e => { alFallar(e); if (/enlace/i.test(e.message)) enlazar.reset(); },
   });
   const probar = trpc.avisosPagos.probar.useMutation({ onSuccess: () => { toast.success("Prueba en camino a Telegram"); setTimeout(() => void estado.refetch(), 4000); }, onError: alFallar });
@@ -29,11 +29,12 @@ export default function AvisosTelegram() {
           <p>{e.operativo ? "Encendidos: cada pago reportado, validado o rechazado llega a tu chat privado." : "Apagados: no se envía nada."}</p>
           <dl className="sta__canales">
             <div><dt>Bot</dt><dd>{e.token ? "Token puesto en Railway" : "Falta TELEGRAM_BOT_TOKEN en Railway"}</dd></div>
-            <div><dt>Chat</dt><dd>{e.chat ? "Chat puesto en Railway" : "Falta TELEGRAM_ADMIN_CHAT_ID en Railway"}</dd></div>
+            <div><dt>Chat</dt><dd>{!e.chat ? "Falta TELEGRAM_ADMIN_CHAT_ID en Railway" : e.verificado ? "Puesto en Railway y verificado con este bot" : "Puesto en Railway, pero sin verificar con este bot: no se envía nada"}</dd></div>
             <div><dt>Interruptor</dt><dd>{e.encendido ? "Encendido" : "Apagado (PAYMENTS_ALERTS_ENABLED)"}</dd></div>
           </dl>
+          {e.pausa && <p className="notice">Telegram no está recibiendo los avisos ({e.pausa.motivo}). Siguen en cola y se reintenta el {fecha(e.pausa.hasta)}.</p>}
           {chat ? (
-            <p className="notice notice--info">{chat.ya ? "Este chat ya es el que está puesto en Railway." : <>Chat verificado{chat.nombre ? ` (${chat.nombre})` : ""}: <strong>{chat.id}</strong>. Cópialo en Railway como TELEGRAM_ADMIN_CHAT_ID. Desde aquí no se guarda.</>}</p>
+            <p className="notice notice--info">{chat.ya ? "Este chat ya es el que está puesto en Railway." : <>Chat verificado{chat.nombre ? ` (${chat.nombre})` : ""}: <strong>{chat.id}</strong>. Cópialo en Railway como TELEGRAM_ADMIN_CHAT_ID. Hasta entonces no se envía nada.</>}</p>
           ) : enlazar.data ? (
             <div className="ped__paso">
               <h3>Verifica tu chat</h3>

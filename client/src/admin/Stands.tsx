@@ -25,6 +25,9 @@ const aMonto = (t: string) => { const n = parseFloat(t.trim().replace(",", "."))
 type Mesa = { id: number; numero: string; tipo: string; estado: string; reservaId: number | null; x: number | null; y: number | null };
 type Reserva = { id: number; standId: number; numero: string; tipo: string; negocio: string; contacto: string; email: string; whatsapp: string; rif?: string | null; precio: number; pagado: number; estado: string; modalidad: string; notas?: string | null; creadoEn: string; venceEn: string | null; casheaPedidaEn: string | null; facturaClave?: string | null; facturaNumero?: number | null; enlaceSaldo?: string };
 type Pago = { id: number; reservaId: number; monto: number; metodo: string; referencia: string | null; comprobanteUrl: string | null; estado: string; creadoEn: string };
+/** Órdenes que esperan algo de nosotros. Una confirmada con el stand sin pagar se quedó a medias: hay que terminarla */
+const ordenPorHacer = (o: OrdenCashea) => ["por_confirmar", "error", "confirmando", "aceptada", "cancelando"].includes(o.estado) || sinAnotar(o);
+const sinAnotar = (o: OrdenCashea) => o.estado === "aceptada" || (o.estado === "confirmada" && o.estadoReserva === "apartado");
 type OrdenCashea = { id: number; reservaId: number; numero: string; negocio: string; cedula: string; total: number; inicial: number; pagado: number; precio: number; orderId: string | null; estado: string; detalle: string | null; creadoEn: string; estadoReserva?: string };
 
 /** Los stands, sus pagos y lo que espera una decisión. Es la misma cuenta en el menú, en «Hoy» y en esta pantalla */
@@ -42,7 +45,7 @@ export function useStands(activo = true) {
     return {
       cargando: panel.isLoading, error: panel.error, whatsapp: d?.whatsapp ?? "", casheaActivo: d?.cashea.activo ?? false,
       mesas, reserva, porRevisar, deben, pagados, ordenes,
-      ordenesPorConfirmar: ordenes.filter(o => o.estado === "por_confirmar" || o.estado === "error"),
+      ordenesPorConfirmar: ordenes.filter(ordenPorHacer),
       piden: reservas.filter(r => r.casheaPedidaEn && (r.estado === "pendiente" || r.estado === "apartado")),
       // Con un pago en revisión no se cuenta como vencido: ya cumplió, falta que lo confirmen
       vencidos: deben.filter(r => r.venceEn && diasRestantes(r.venceEn) < 0 && !revisando.has(r.id) && !r.casheaPedidaEn),
@@ -210,7 +213,8 @@ function FilaReserva({ r, mesas, enRevision, alCambiar }: { r: Reserva; mesas: M
   const listo = (t: string) => () => { toast.success(t); alCambiar(); };
   const cashea = trpc.stands.pagoCashea.useMutation({ onSuccess: listo("Stand pagado con Cashea"), onError: alFallar });
   const descartar = trpc.stands.descartarCashea.useMutation({ onSuccess: listo("Quitada de la lista de Cashea"), onError: alFallar });
-  const registrar = trpc.stands.registrarPago.useMutation({ onSuccess: x => { toast.success(x.completo ? "Stand pagado por completo" : "Pago registrado"); alCambiar(); }, onError: alFallar });
+  const [clave, setClave] = useState(() => crypto.randomUUID());   // cada cobro lleva la suya: enviarlo dos veces no cobra dos veces
+  const registrar = trpc.stands.registrarPago.useMutation({ onSuccess: x => { setClave(crypto.randomUUID()); toast.success(x.completo ? "Stand pagado por completo" : "Pago registrado"); alCambiar(); }, onError: alFallar });
   const anular = trpc.stands.anular.useMutation({ onSuccess: listo("Reserva anulada: la mesa quedó libre"), onError: alFallar });
   const plazo = trpc.stands.fijarPlazo.useMutation({ onSuccess: listo("Fecha límite guardada"), onError: alFallar });
   const monto = aMonto(cobro.monto);
@@ -239,7 +243,7 @@ function FilaReserva({ r, mesas, enRevision, alCambiar }: { r: Reserva; mesas: M
           {debe > 0 && !tomada && (
             <div className="ped__paso">
               <h3>Registrar un pago</h3>
-              <form className="form form--inline" onSubmit={(e: FormEvent) => { e.preventDefault(); if (!monto) { toast.error("Escribe el monto"); return; } registrar.mutate({ reservaId: r.id, monto, metodo: cobro.metodo, referencia: cobro.ref.trim() }); }}>
+              <form className="form form--inline" onSubmit={(e: FormEvent) => { e.preventDefault(); if (!monto) { toast.error("Escribe el monto"); return; } registrar.mutate({ reservaId: r.id, monto, metodo: cobro.metodo, referencia: cobro.ref.trim(), clave }); }}>
                 <label className="field"><span className="field__label">Monto (USD)</span><input value={cobro.monto} onChange={e => setCobro({ ...cobro, monto: e.target.value })} inputMode="decimal" /></label>
                 <label className="field"><span className="field__label">Cómo pagó</span><select value={cobro.metodo} onChange={e => setCobro({ ...cobro, metodo: e.target.value })}>{Object.entries(METODO).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
                 <label className="field"><span className="field__label">Referencia</span><input value={cobro.ref} onChange={e => setCobro({ ...cobro, ref: e.target.value })} placeholder="Opcional" maxLength={120} /></label>
@@ -308,7 +312,7 @@ function OrdenesCashea({ ordenes, alCambiar }: { ordenes: OrdenCashea[]; alCambi
   const [abierto, setAbierto] = useState<number | null>(null);
   const [inicial, setInicial] = useState("");
   const alFallar = (e: { message: string }) => { toast.error(e.message, { duration: 8000 }); alCambiar(); };
-  const confirmar = trpc.stands.casheaConfirmar.useMutation({ onSuccess: () => { toast.success("Orden confirmada en Cashea: el stand quedó pagado"); setAbierto(null); alCambiar(); }, onError: alFallar });
+  const confirmar = trpc.stands.casheaConfirmar.useMutation({ onSuccess: x => { toast.success(x.completo ? "Orden cerrada: el stand quedó pagado" : "La orden vuelve a quedar por confirmar"); setAbierto(null); alCambiar(); }, onError: alFallar });
   const cancelar = trpc.stands.casheaCancelar.useMutation({ onSuccess: () => { toast.success("Orden cancelada en Cashea"); setAbierto(null); alCambiar(); }, onError: alFallar });
   return (
     <ul className="ped">
@@ -318,7 +322,7 @@ function OrdenesCashea({ ordenes, alCambiar }: { ordenes: OrdenCashea[]; alCambi
           <li key={o.id} className={esta ? "is-open" : undefined}>
             <button type="button" className="ped__fila" aria-expanded={esta} onClick={() => { setAbierto(esta ? null : o.id); setInicial(o.pagado.toFixed(2)); }}>
               <span className="ped__quien"><strong>{o.negocio}</strong><span className="rows__side">{dinero(o.total)}</span></span>
-              <span className="ped__pie-fila"><small>Stand {o.numero} · orden {o.orderId ?? "sin número"} · {fecha(o.creadoEn)}</small><span className="ped__insignias"><Badge tone={o.estado === "confirmada" ? "ok" : o.estado === "cancelada" ? "off" : sinInicial ? "warn" : "hot"}>{o.estado === "confirmada" ? "Confirmada" : o.estado === "cancelada" ? "Cancelada" : o.estado === "error" ? "Cashea la rechazó" : sinInicial ? "Falta la inicial" : "Por confirmar"}</Badge></span></span>
+              <span className="ped__pie-fila"><small>Stand {o.numero} · orden {o.orderId ?? "sin número"} · {fecha(o.creadoEn)}</small><span className="ped__insignias"><Badge tone={sinAnotar(o) ? "hot" : o.estado === "confirmada" ? "ok" : o.estado === "cancelada" ? "off" : sinInicial ? "warn" : "hot"}>{sinAnotar(o) ? "Falta anotar el pago" : o.estado === "confirmando" ? "Sin respuesta de Cashea" : o.estado === "cancelando" ? "Cancelación a medias" : o.estado === "confirmada" ? "Confirmada" : o.estado === "cancelada" ? "Cancelada" : o.estado === "error" ? "Cashea la rechazó" : sinInicial ? "Falta la inicial" : "Por confirmar"}</Badge></span></span>
             </button>
             {esta && (
               <div className="ped__ficha">
@@ -326,6 +330,23 @@ function OrdenesCashea({ ordenes, alCambiar }: { ordenes: OrdenCashea[]; alCambi
                   <h3>{porHacer ? "Revisa la orden en tu portal de Cashea" : "Orden de Cashea"}</h3>
                   <p>Orden <strong>{o.orderId}</strong>, cédula {o.cedula}. El stand con Cashea cuesta {dinero(o.total)} ({dinero(o.precio)} más 8 %). La tienda ha pagado {dinero(o.pagado)}{o.estado === "confirmada" ? <> y se confirmó una inicial de {dinero(o.inicial)}</> : null}.</p>
                   {o.estado === "error" && o.detalle && <p className="notice" role="alert">{o.detalle}</p>}
+                  {o.estado === "confirmada" && o.detalle && <p className="notice" role="alert">{o.detalle}</p>}
+                  {sinAnotar(o) && (
+                    <>
+                      <p className="notice">Cashea ya aceptó esta orden, pero falta anotar el pago del stand. Terminarla no vuelve a llamar a Cashea.</p>
+                      <button className="btn btn--small" type="button" disabled={confirmar.isPending} onClick={() => confirmar.mutate({ id: o.id })}>{confirmar.isPending ? "Terminando…" : "Terminar"}</button>
+                    </>
+                  )}
+                  {o.estado === "confirmando" && (
+                    <>
+                      <p className="notice">No sabemos si Cashea recibió la confirmación. Busca la orden en tu portal de Cashea: ¿aparece con la inicial pagada?</p>
+                      <div className="eq-acciones">
+                        <Confirmar texto="Sí, aparece pagada" pregunta="¿La viste pagada en el portal de Cashea? El stand quedará pagado por completo." si="Sí, la vi" disabled={confirmar.isPending} onSi={() => confirmar.mutate({ id: o.id, enCashea: true })} />
+                        <Confirmar texto="No aparece" pregunta="¿Seguro que no aparece pagada? La orden vuelve a quedar por confirmar." si="Seguro" disabled={confirmar.isPending} onSi={() => confirmar.mutate({ id: o.id, enCashea: false })} />
+                      </div>
+                    </>
+                  )}
+                  {o.estado === "cancelando" && <button className="btn btn--small" type="button" disabled={cancelar.isPending} onClick={() => cancelar.mutate({ id: o.id })}>{cancelar.isPending ? "Cancelando…" : "Terminar de cancelar"}</button>}
                   {sinInicial && <p className="notice">La tienda todavía no tiene la inicial pagada. Cuando la reporte, apruébala y vuelve aquí a confirmar la orden.</p>}
                   {porHacer && (
                     <>

@@ -104,17 +104,7 @@ export async function pedirCasheaSaldo(clave: string) {
  * pagado. Un segundo toque no cobra dos veces, porque ya no queda saldo.
  */
 export async function pagoCashea(reservaId: number, orden: string) {
-  return conCandado(`stand-cashea:${reservaId}`, async () => {
-    const db = await base();
-    const [r] = filas<any>(await db.execute(sql`SELECT * FROM festStandReservas WHERE id = ${reservaId} LIMIT 1`));
-    if (!r) throw new Error("Reserva no encontrada");
-    if (r.estado === "pagado") throw new Error("Este stand ya está pagado por completo");
-    if (r.estado === "rechazada") throw new Error("Esta reserva está anulada");
-    const [{ n }] = filas<{ n: number }>(await db.execute(sql`SELECT COUNT(*) AS n FROM festStandPagos WHERE reservaId = ${reservaId} AND estado = 'pendiente'`));
-    if (Number(n) > 0) throw new Error("Esta tienda tiene un pago por revisar. Apruébalo o recházalo primero, para no contarlo dos veces.");
-    const falta = Math.round((Number(r.precio) - Number(r.pagado)) * 100) / 100;
-    return registrarPagoAdmin(reservaId, falta, "cashea", orden ? `Cashea · orden ${orden}` : "Cashea");
-  });
+  return registrarPagoAdmin(reservaId, "todo", "cashea", orden ? `Cashea · orden ${orden}` : "Cashea", { sinPendientes: true });
 }
 
 /** La tienda al final no pagó con Cashea: sale de la lista. Si ya había apartado, conserva su reserva */

@@ -3,9 +3,10 @@ import { sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { ENV } from "./_core/env";
 import { RECARGO_CASHEA_PCT, aceptaCashea, precioCashea } from "../shared/payment";
-import { TIPOS_STAND, aprobarPago, avisarCambio, type TipoStand } from "./stands";
+import { TIPOS_STAND, aprobarEnTx, aprobarPago, avisarCambio, bloquearReserva, despuesDeAprobar, type TipoStand } from "./stands";
+import { asegurarTablaCashea, ordenCerrandose } from "./standCasheaTabla";
 import { fechaLimite } from "../shared/stands";
-import { enTransaccion } from "./transaccion";
+import { enTransaccion, type Tx } from "./transaccion";
 import { ESPERA_VERIFICACION_S, anotarAviso, pedirDespacho } from "./avisosTelegram";
 
 /**
@@ -98,30 +99,7 @@ export function enlaceDeSaldo(id: number, origen = "https://www.isekaiworld.co")
 }
 
 // ─── Tabla de órdenes de Cashea ────────────────────────────────────────────
-let tabla: Promise<void> | null = null;
-function asegurarTabla(): Promise<void> {
-  if (!tabla) {
-    tabla = (async () => {
-      const db = await getDb();
-      if (!db) throw new Error("Base de datos no disponible");
-      await db.execute(sql`CREATE TABLE IF NOT EXISTS festStandCashea (
-        id int AUTO_INCREMENT PRIMARY KEY,
-        reservaId int NOT NULL,
-        cedula varchar(20) NOT NULL,
-        total decimal(10,2) NOT NULL,
-        inicial decimal(10,2) NOT NULL,
-        orderId varchar(40) NULL,
-        estado varchar(20) NOT NULL DEFAULT 'creada',
-        detalle varchar(300) NULL,
-        creadoEn timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        actualizadoEn timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        INDEX idx_cashea_reserva (reservaId),
-        INDEX idx_cashea_estado (estado)
-      )`);
-    })().catch(e => { tabla = null; throw e; });
-  }
-  return tabla;
-}
+const asegurarTabla = asegurarTablaCashea;
 
 type Reserva = { id: number; standId: number; tipo: TipoStand; precio: number; negocio: string; contacto: string; email: string; estado: string; pagado: number; modalidad: string; casheaPedidaEn: string | null; vence: Date | null };
 type Orden = { id: number; reservaId: number; cedula: string; total: number; inicial: number; orderId: string | null; estado: string; detalle: string | null; creadoEn: string };
@@ -150,7 +128,7 @@ async function ordenVigente(reservaId: number): Promise<Orden | null> {
   await asegurarTabla();
   const db = (await getDb())!;
   const [o] = filas<any>(await db.execute(sql`SELECT * FROM festStandCashea WHERE reservaId = ${reservaId}
-    AND estado IN ('por_confirmar', 'error', 'confirmada') ORDER BY id DESC LIMIT 1`));
+    AND estado IN ('por_confirmar', 'error', 'confirmando', 'aceptada', 'cancelando', 'confirmada') ORDER BY id DESC LIMIT 1`));
   return o ? { ...o, total: Number(o.total), inicial: Number(o.inicial) } : null;
 }
 
@@ -190,27 +168,29 @@ export async function estadoSaldo(clave: string) {
  * el primer pago de una reserva hecha con Cashea (su inicial). Queda por revisar.
  */
 export async function reportarPagoSaldo(clave: string, d: { monto: number; metodo: string; referencia: string; comprobanteUrl?: string }) {
-  const { r, numero } = await reservaDe(clave);
-  const db = (await getDb())!;
-  if (r.estado === "pagado") throw new Error("Tu stand ya está pagado por completo.");
-  if (r.estado !== "apartado" && r.estado !== "pendiente") throw new Error("Esta reserva no está activa. Escríbenos a ventas@isekaiworld.co.");
-  if (r.estado === "pendiente") {
-    const [mesa] = filas<{ estado: string; reservaId: number | null }>(await db.execute(sql`SELECT estado, reservaId FROM festStands WHERE id = ${r.standId} LIMIT 1`));
-    if (!mesa || (mesa.estado !== "libre" && Number(mesa.reservaId) !== r.id)) throw new Error(`El stand ${numero} ya fue reservado por otra tienda. Escríbenos a ventas@isekaiworld.co y te asignamos otro.`);
-  }
-  const [{ enRevision }] = filas<{ enRevision: number }>(await db.execute(
-    sql`SELECT COALESCE(SUM(monto), 0) AS enRevision FROM festStandPagos WHERE reservaId = ${r.id} AND estado = 'pendiente'`));
-  const porPagar = Math.round((r.precio - r.pagado - Number(enRevision)) * 100) / 100;
-  if (porPagar <= 0) throw new Error("Ya reportaste el pago de tu saldo. Lo estamos revisando.");
+  const { r: { id: reservaId }, numero } = await reservaDe(clave);
+  await asegurarTabla();
   const monto = Math.round(d.monto * 100) / 100;
-  if (monto < 1) throw new Error("Indica el monto que pagaste.");
-  if (monto > porPagar + 0.009) throw new Error(`El monto supera lo que falta por pagar ($${porPagar.toFixed(2)}).`);
-
-  const pagoId = await enTransaccion(async tx => {
+  if (!(monto >= 1)) throw new Error("Indica el monto que pagaste.");
+  // Con la reserva bloqueada: dos comprobantes a la vez entran de a uno y el segundo cuenta lo que reportó el primero
+  const { r, pagoId } = await enTransaccion(async tx => {
+    const r = await bloquearReserva(tx, reservaId);
+    if (r?.estado === "pagado") throw new Error("Tu stand ya está pagado por completo.");
+    if (r?.estado !== "apartado" && r?.estado !== "pendiente") throw new Error("Esta reserva no está activa. Escríbenos a ventas@isekaiworld.co.");
+    if (await ordenCerrandose(tx, reservaId)) throw new Error("Estamos cerrando tu orden de Cashea. No hagas otro pago: te avisamos por correo.");
+    if (r.estado === "pendiente") {
+      const [mesa] = filas<{ estado: string; reservaId: number | null }>(await tx.execute(sql`SELECT estado, reservaId FROM festStands WHERE id = ${r.standId} FOR SHARE`));
+      if (!mesa || (mesa.estado !== "libre" && Number(mesa.reservaId) !== Number(r.id))) throw new Error(`El stand ${numero} ya fue reservado por otra tienda. Escríbenos a ventas@isekaiworld.co y te asignamos otro.`);
+    }
+    const [{ enRevision }] = filas<{ enRevision: number }>(await tx.execute(
+      sql`SELECT COALESCE(SUM(monto), 0) AS enRevision FROM festStandPagos WHERE reservaId = ${r.id} AND estado = 'pendiente'`));
+    const porPagar = Math.round((Number(r.precio) - Number(r.pagado) - Number(enRevision)) * 100) / 100;
+    if (porPagar <= 0) throw new Error("Ya reportaste el pago de tu saldo. Lo estamos revisando.");
+    if (monto > porPagar) throw new Error(`El monto supera lo que falta por pagar ($${porPagar.toFixed(2)}).`);
     const id = insertado(await tx.execute(sql`INSERT INTO festStandPagos (reservaId, monto, metodo, referencia, comprobanteUrl)
       VALUES (${r.id}, ${monto}, ${d.metodo}, ${d.referencia}, ${d.comprobanteUrl ?? null})`));
     await anotarAviso(tx, "reportado", id, d.metodo === "crypto" ? ESPERA_VERIFICACION_S : 0);
-    return id;
+    return { r, pagoId: id };
   });
   pedirDespacho();
 
@@ -437,7 +417,7 @@ export async function casheaPanel() {
     const db = (await getDb())!;
     const ordenes = filas<any>(await db.execute(sql`SELECT c.*, r.negocio, r.precio, r.pagado, r.estado AS estadoReserva, s.numero
       FROM festStandCashea c JOIN festStandReservas r ON r.id = c.reservaId JOIN festStands s ON s.id = r.standId
-      WHERE c.estado IN ('por_confirmar', 'error', 'confirmada', 'cancelada') ORDER BY c.id DESC LIMIT 100`));
+      WHERE c.estado IN ('por_confirmar', 'error', 'confirmando', 'aceptada', 'cancelando', 'confirmada', 'cancelada') ORDER BY c.id DESC LIMIT 100`));
     return ordenes.map(o => ({
       id: Number(o.id), reservaId: Number(o.reservaId), numero: String(o.numero), negocio: String(o.negocio), cedula: String(o.cedula),
       total: Number(o.total), inicial: Number(o.inicial), pagado: Number(o.pagado), precio: Number(o.precio),
@@ -447,60 +427,132 @@ export async function casheaPanel() {
   } catch (e) { console.warn("[Saldo] panel de Cashea:", e); return []; }
 }
 
+/** Cashea contesta en 20 s como mucho: pasado este tiempo, ese intento se cortó */
+const CONFIRMANDO_S = 60;
+const DUDA = "No sabemos si Cashea recibió la confirmación. Búscala en tu portal de Cashea y dinos aquí si aparece con la inicial pagada.";
+
 /**
  * Confirma la orden: avisa a Cashea que la inicial está pagada (lo que la
  * tienda ya abonó, o el monto que indique el administrador si Cashea pide
  * otra inicial) y deja el stand pagado por completo.
+ *
+ * Cashea y nuestra base no pueden guardar a la vez, así que cada paso queda
+ * anotado antes de dar el siguiente (ver standCasheaTabla.ts). Repetirla termina
+ * lo que falte, también en órdenes confirmadas antes que quedaron sin su pago.
+ *
+ * `enCashea` es la respuesta de la persona cuando el intento anterior se cortó
+ * sin saber si llegó: sí (se anota el pago) o no (la orden vuelve a quedar por confirmar).
  */
-export async function casheaConfirmar(id: number, inicialIndicada?: number) {
+export async function casheaConfirmar(id: number, inicialIndicada?: number, enCashea?: boolean) {
   await asegurarTabla();
   const db = (await getDb())!;
-  const [o] = filas<any>(await db.execute(sql`SELECT * FROM festStandCashea WHERE id = ${id} LIMIT 1`));
-  if (!o) throw new Error("Orden no encontrada");
-  if (o.estado === "confirmada") return { ok: true, yaEstaba: true };
-  if (!["por_confirmar", "error"].includes(o.estado) || !o.orderId) throw new Error("Esta orden no se puede confirmar");
-  const [r] = filas<any>(await db.execute(sql`SELECT * FROM festStandReservas WHERE id = ${o.reservaId} LIMIT 1`));
-  if (!r) throw new Error("Reserva no encontrada");
-  if (r.estado === "pagado") throw new Error("Este stand ya está pagado por completo. Cancela la orden de Cashea.");
-  if (r.estado === "pendiente") throw new Error("La tienda todavía no tiene la inicial pagada. Si ya la reportó, apruébala primero en «Pagos por revisar».");
-  if (r.estado !== "apartado") throw new Error("Esta reserva no está activa");
-  // La inicial que se le confirma a Cashea: por defecto, todo lo que la tienda ya pagó
-  const pagado = Math.round(Number(r.pagado) * 100) / 100;
-  const inicial = Math.round((inicialIndicada ?? pagado) * 100) / 100;
-  if (inicial <= 0) throw new Error("Indica la inicial que se va a confirmar");
-  if (inicial > pagado + 0.009) {
-    throw new Error(`La tienda ha pagado $${pagado.toFixed(2)} y la inicial es de $${inicial.toFixed(2)}: le faltan $${(inicial - pagado).toFixed(2)}. Regístrale ese pago antes de confirmar.`);
+  const paso = await enTransaccion(async tx => {
+    const { o, r } = await bloquearOrden(tx, id);
+    if (o.estado === "aceptada" || o.estado === "confirmada") return { hacer: "anotar" as const };
+    if (o.estado === "confirmando") {
+      if (Number(o.segundos) < CONFIRMANDO_S) throw new Error("Esta orden ya se está confirmando. Espera un minuto y recarga la página.");
+      if (enCashea === undefined) throw new Error(DUDA);
+      await tx.execute(sql`UPDATE festStandCashea SET estado = ${enCashea ? "aceptada" : "por_confirmar"}, detalle = NULL WHERE id = ${id}`);
+      return { hacer: enCashea ? "anotar" as const : "nada" as const };
+    }
+    if (enCashea !== undefined) throw new Error("Esta orden ya cambió. Recarga la página.");
+    if (!["por_confirmar", "error"].includes(o.estado) || !o.orderId) throw new Error("Esta orden no se puede confirmar");
+    if (!casheaConfig().activo) throw new Error("Cashea no está configurado");
+    if (r.estado === "pagado") throw new Error("Este stand ya está pagado por completo. Cancela la orden de Cashea.");
+    if (r.estado === "pendiente") throw new Error("La tienda todavía no tiene la inicial pagada. Si ya la reportó, apruébala primero en «Pagos por revisar».");
+    if (r.estado !== "apartado") throw new Error("Esta reserva no está activa");
+    if (await ordenCerrandose(tx, Number(r.id))) throw new Error("Este stand tiene otra orden de Cashea sin terminar de cerrar");
+    const [{ n }] = filas<{ n: number }>(await tx.execute(sql`SELECT COUNT(*) AS n FROM festStandPagos WHERE reservaId = ${r.id} AND estado = 'pendiente'`));
+    if (Number(n) > 0) throw new Error("Esta tienda tiene un pago por revisar. Apruébalo o recházalo primero, para no contarlo dos veces.");
+    // La inicial que se le confirma a Cashea: por defecto, todo lo que la tienda ya pagó
+    const pagado = Math.round(Number(r.pagado) * 100) / 100;
+    const inicial = Math.round((inicialIndicada ?? pagado) * 100) / 100;
+    if (inicial <= 0) throw new Error("Indica la inicial que se va a confirmar");
+    if (inicial > pagado) {
+      throw new Error(`La tienda ha pagado $${pagado.toFixed(2)} y la inicial es de $${inicial.toFixed(2)}: le faltan $${(inicial - pagado).toFixed(2)}. Regístrale ese pago antes de confirmar.`);
+    }
+    await tx.execute(sql`UPDATE festStandCashea SET estado = 'confirmando', inicial = ${inicial}, detalle = NULL, actualizadoEn = NOW() WHERE id = ${id}`);
+    return { hacer: "llamar" as const, orderId: String(o.orderId), inicial };
+  });
+  if (paso.hacer === "nada") { avisarCambio(); return { ok: true, completo: false, pendiente: true }; }
+
+  if (paso.hacer === "llamar") {
+    const anotar = (estado: string, detalle: string | null) => db.execute(sql`UPDATE festStandCashea SET estado = ${estado}, detalle = ${detalle?.slice(0, 300) ?? null} WHERE id = ${id} AND estado = 'confirmando'`);
+    let res: Awaited<ReturnType<typeof casheaApi>>;
+    // Sin respuesta: pudo llegar o no. Se queda en «confirmando» hasta que alguien lo compruebe
+    try { res = await casheaApi("POST", `/orders/${encodeURIComponent(paso.orderId)}/down-payment`, { amount: paso.inicial }); }
+    catch { await anotar("confirmando", "Cashea no respondió"); avisarCambio(); throw new Error(DUDA); }
+    if (!res.ok) {
+      const detalle = `Cashea respondió ${res.status}${res.texto ? `: ${res.texto}` : ""}`;
+      const dudoso = res.status >= 500 || res.status === 408 || res.status === 409;
+      await anotar(dudoso ? "confirmando" : "error", detalle);
+      avisarCambio();
+      throw new Error(dudoso ? DUDA : `Cashea no aceptó la confirmación (${res.status}). ${res.texto || "Revisa la orden en tu portal de Cashea."}`);
+    }
+    await anotar("aceptada", null); // desde aquí, repetir ya no llama a Cashea
   }
 
-  const res = await casheaApi("POST", `/orders/${encodeURIComponent(o.orderId)}/down-payment`, { amount: inicial });
-  if (!res.ok) {
-    const detalle = `Cashea respondió ${res.status}${res.texto ? `: ${res.texto}` : ""}`.slice(0, 300);
-    await db.execute(sql`UPDATE festStandCashea SET estado = 'error', detalle = ${detalle} WHERE id = ${id}`);
-    throw new Error(`Cashea no aceptó la confirmación (${res.status}). ${res.texto || "Revisa la orden en tu portal de Cashea."}`);
+  const hecho = await enTransaccion(tx => anotarPagoCashea(tx, id));
+  if (!hecho) { avisarCambio(); return { ok: true, yaEstaba: true, completo: true }; }
+  const pago = await despuesDeAprobar(hecho);
+  return { ok: true, completo: pago.completo };
+}
+
+/** La reserva primero, como en todo lo que mueve dinero, y después su orden */
+async function bloquearOrden(tx: Tx, id: number) {
+  const [de] = filas<{ reservaId: number }>(await tx.execute(sql`SELECT reservaId FROM festStandCashea WHERE id = ${id}`));
+  if (!de) throw new Error("Orden no encontrada");
+  const r = await bloquearReserva(tx, Number(de.reservaId));
+  if (!r) throw new Error("Reserva no encontrada");
+  const [o] = filas<any>(await tx.execute(sql`SELECT *, TIMESTAMPDIFF(SECOND, actualizadoEn, NOW()) AS segundos FROM festStandCashea WHERE id = ${id} FOR UPDATE`));
+  return { o, r };
+}
+
+/** Cashea ya aceptó: el pago, el saldo, la mesa, la orden y el aviso, en una sola transacción. Devuelve null si ya estaba todo */
+async function anotarPagoCashea(tx: Tx, id: number) {
+  const { o, r } = await bloquearOrden(tx, id);
+  if (o.estado !== "aceptada" && o.estado !== "confirmada") throw new Error("Esta orden cambió. Recarga la página.");
+  const referencia = `Cashea orden ${o.orderId}`;
+  // El pago de esta orden, si un intento anterior alcanzó a escribirlo
+  const [previo] = filas<{ id: number; estado: string }>(await tx.execute(sql`SELECT id, estado FROM festStandPagos
+    WHERE reservaId = ${r.id} AND (id = ${o.pagoId ?? 0} OR (metodo = 'cashea' AND LEFT(referencia, ${referencia.length + 1}) = ${`${referencia} `})) AND estado <> 'rechazado' ORDER BY id LIMIT 1 FOR UPDATE`));
+  const cerrar = (pagoId: number | null, detalle: string | null = null) => tx.execute(sql`UPDATE festStandCashea SET estado = 'confirmada', pagoId = ${pagoId}, detalle = ${detalle} WHERE id = ${id}`);
+  if (previo?.estado === "aprobado") { await cerrar(Number(previo.id)); return null; }
+  if (r.estado === "pagado") {
+    if (o.estado === "aceptada") await cerrar(null, "El stand ya estaba pagado por otra vía. Revisa si la tienda pagó dos veces.");
+    return null;
   }
-  // Cashea ya la tiene confirmada: se anota antes de tocar la reserva
-  await db.execute(sql`UPDATE festStandCashea SET estado = 'confirmada', inicial = ${inicial}, detalle = NULL WHERE id = ${id}`);
   const saldo = Math.round((Number(r.precio) - Number(r.pagado)) * 100) / 100;
-  const pagoId = insertado(await db.execute(sql`INSERT INTO festStandPagos (reservaId, monto, metodo, referencia)
-    VALUES (${r.id}, ${saldo}, 'cashea', ${`Cashea orden ${o.orderId} · total $${Number(o.total).toFixed(2)}`})`));
-  const pago = await aprobarPago(pagoId);
-  return { ok: true, completo: Boolean((pago as any).completo) };
+  const pagoId = previo ? Number(previo.id) : insertado(await tx.execute(sql`INSERT INTO festStandPagos (reservaId, monto, metodo, referencia)
+    VALUES (${r.id}, ${saldo}, 'cashea', ${`${referencia} · total $${Number(o.total).toFixed(2)}`})`));
+  const hecho = await aprobarEnTx(tx, pagoId, { monto: saldo, cierraCashea: true });
+  await cerrar(pagoId);
+  return hecho;
 }
 
 /** Cancela la orden en Cashea (la tienda no completó, o el monto no cuadra) */
 export async function casheaCancelar(id: number) {
   await asegurarTabla();
   const db = (await getDb())!;
-  const [o] = filas<any>(await db.execute(sql`SELECT * FROM festStandCashea WHERE id = ${id} LIMIT 1`));
-  if (!o) throw new Error("Orden no encontrada");
-  if (o.estado === "confirmada") throw new Error("Esta orden ya fue confirmada: no se puede cancelar desde aquí");
+  // Se aparta antes de llamar a Cashea, para que nadie la confirme mientras se cancela
+  const o = await enTransaccion(async tx => {
+    const { o } = await bloquearOrden(tx, id);
+    if (o.estado === "confirmada" || o.estado === "aceptada") throw new Error("Esta orden ya fue confirmada: no se puede cancelar desde aquí");
+    if (o.estado === "confirmando") throw new Error(Number(o.segundos) < CONFIRMANDO_S ? "Esta orden se está confirmando. Espera un minuto y recarga la página." : DUDA);
+    if (o.estado !== "cancelada") await tx.execute(sql`UPDATE festStandCashea SET estado = 'cancelando' WHERE id = ${id}`);
+    return o;
+  });
   if (o.estado === "cancelada") return { ok: true };
   if (o.orderId) {
+    // Si no responde queda «cancelando»: repetir es seguro, porque una orden que ya no está devuelve 404
     const res = await casheaApi("DELETE", `/orders/${encodeURIComponent(o.orderId)}`);
     // 404: Cashea ya no la tiene; se da por cancelada
-    if (!res.ok && res.status !== 404) throw new Error(`Cashea no pudo cancelar la orden (${res.status}). ${res.texto}`);
+    if (!res.ok && res.status !== 404) {
+      if (res.status < 500) await db.execute(sql`UPDATE festStandCashea SET estado = 'por_confirmar' WHERE id = ${id} AND estado = 'cancelando'`);
+      throw new Error(`Cashea no pudo cancelar la orden (${res.status}). ${res.texto}`);
+    }
   }
-  await db.execute(sql`UPDATE festStandCashea SET estado = 'cancelada' WHERE id = ${id}`);
+  await db.execute(sql`UPDATE festStandCashea SET estado = 'cancelada' WHERE id = ${id} AND estado = 'cancelando'`);
   avisarCambio();
   return { ok: true };
 }
