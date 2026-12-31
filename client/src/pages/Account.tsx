@@ -1,3 +1,4 @@
+import { estadoPagoConocido } from "@shared/cobros";
 import { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Hammer, Package, Clock, ChevronRight, LogOut, Heart, Ticket, User, ShoppingBag, Mail, Calendar, Chrome, MapPin, Layers, Upload, Loader2, Sparkles, Store, ScanLine, Swords } from "lucide-react";
@@ -333,7 +334,10 @@ export default function Account() {
                                     cliente necesita ver cuánto le falta. */}
                                 {(() => {
                                   const total = parseFloat(order.total);
-                                  const pagado = parseFloat((order as any).amountPaid ?? "0");
+                                  // Solo lo aprobado es un abono: lo que el cliente envió sigue en revisión
+                                  const porConciliar = !estadoPagoConocido(order.paymentStatus) || (order.paymentStatus === "partial" && order.conciliar);
+                                  if (porConciliar) return <p className="mt-2 text-[11px] font-semibold text-[#b8860b]">Estamos confirmando tus pagos. No pagues otra vez: guarda tus comprobantes y escríbenos.</p>;
+                                  const pagado = order.paymentStatus === "partial" ? parseFloat(order.amountPaid ?? "0") : 0;
                                   const resta = Math.round((total - pagado) * 100) / 100;
                                   if (pagado <= 0 || resta <= 0.01) return null;
                                   return (
@@ -412,6 +416,7 @@ export default function Account() {
                                         }`}>
                                           {(order as any).paymentStatus === "approved" ? "Pago aprobado"
                                             : (order as any).paymentStatus === "rejected" ? "Pago rechazado"
+                                            : !estadoPagoConocido(order.paymentStatus) ? "Por confirmar"
                                             : "En verificación"}
                                         </span>
                                       </div>
@@ -888,9 +893,11 @@ function MisEncargos() {
             </div>
             <p className="mt-2 text-sm text-[#666]">{ayuda}</p>
             {e.etapa !== "solicitud" && e.total > 0 && (
-              <p className="mt-2 text-sm text-[#1a1a1a]">Total {usd(e.total)}{e.pagado > 0 ? ` · pagaste ${usd(e.pagado)}` : ""}{e.saldo > 0.009 && e.pagado > 0 ? ` · falta ${usd(e.saldo)}` : ""}</p>
+              <p className="mt-2 text-sm text-[#1a1a1a]">Total {usd(e.total)}{e.pagado > 0 ? ` · pagaste ${usd(e.pagado)}` : ""}{e.saldo > 0.009 && e.pagado > 0 && !e.conciliar ? ` · falta ${usd(e.saldo)}` : ""}</p>
             )}
-            {e.token && e.saldo > 0.009 && (
+            {e.conciliar && <p className="mt-2 text-sm font-semibold text-[#b8860b]">Estamos confirmando tus pagos. No pagues otra vez: guarda tus comprobantes y escríbenos.</p>}
+            {e.enRevision && !e.conciliar && <p className="mt-2 text-sm font-semibold text-[#b8860b]">Tu pago está en revisión</p>}
+            {e.token && e.saldo > 0.009 && !e.enRevision && !e.conciliar && (
               <Link href={`/cotizacion/${e.token}`} className="mt-3 inline-flex rounded-full bg-[#1a1a1a] px-4 py-2 text-sm font-semibold text-white">{e.pagado > 0 ? "Pagar el saldo" : "Ver precio y pagar"}</Link>
             )}
           </li>

@@ -37,3 +37,16 @@ export const necesitaEsquema = (ruta: string, tipo: string) => RUTAS.test(ruta) 
 export const avisoCerrado = (ruta: string) => (RUTAS.test(ruta) ? AVISO_CERRADO : AVISO_BOLETERIA);
 export const AVISO_BOLETERIA = "La boletería está en mantenimiento por unos minutos. No se guardó ningún cambio: espera un momento antes de repetirlo.";
 export const AVISO_CERRADO = "Los pagos de stands están en mantenimiento por unos minutos. No repitas tu pago: guarda el comprobante e intenta de nuevo en un momento.";
+
+/**
+ * Las rutas que mueven dinero de pedidos o de cosplayers. Con los cobros cerrados
+ * (cobrosEsquema.ts) responden 503 después del rol y antes de mirar lo que se mandó.
+ * Ver sigue abierto, y también comprar en la tienda: ese pedido nace «por revisar» y no cobra nada.
+ */
+const COBROS = new Set([
+  "orders.submitReceipt", "orders.verifyPayment", "orders.createManual", "orders.aprobarAbono", "orders.rechazarAbono", "orders.registrarAbono", "orders.delete",
+  "quotes.pay", "quotes.payBalance", "quotes.setStatus", "encargos.crear", "encargos.registrarPago",
+  "comisiones.pagar", "comisiones.descartar",
+  "cosplay.requestWithdrawal", "cosplay.processWithdrawal", "cosplay.deleteCosplayer",
+]);
+export const mueveDinero = (ruta: string) => COBROS.has(ruta);

@@ -32,6 +32,7 @@ vi.mock("./db", () => ({
   clearCart: vi.fn().mockResolvedValue(undefined),
   createOrder: vi.fn().mockResolvedValue({ id: 1, orderNumber: "ISK-TEST-001", status: "pending", total: "59.99" }),
   getOrders: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+  dineroDe: vi.fn().mockResolvedValue(new Map()),
   getOrderById: vi.fn().mockResolvedValue(null),
   getOrderByNumber: vi.fn().mockResolvedValue(null),
   updateOrderStatus: vi.fn().mockResolvedValue(undefined),

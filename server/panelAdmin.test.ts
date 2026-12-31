@@ -83,7 +83,8 @@ describe.skipIf(!URL_PRUEBAS)("panel de administración (base de datos real)", (
   it("pedido a mano: el total sale de los artículos y el abono queda registrado", async () => {
     const { appRouter } = await import("./routers");
     const admin = appRouter.createCaller({ req: { headers: {}, socket: {} } as any, res: { cookie() {}, clearCookie() {}, setHeader() {} } as any, user: { id: 1, role: "admin", email: "a@x.test", openId: "a" } } as any);
-    const base = { customerName: "Cliente Manual", customerEmail: `${marca}@x.test`, items: [{ productName: "Figura", quantity: 2, price: "30.00" }, { productName: "Llavero", quantity: 1, price: "5.00" }] };
+    await (await import("./cobros.fixture")).abrirCobrosDePrueba();
+    const base = { clave: `${marca}-venta`, customerName: "Cliente Manual", customerEmail: `${marca}@x.test`, items: [{ productName: "Figura", quantity: 2, price: "30.00" }, { productName: "Llavero", quantity: 1, price: "5.00" }] };
     await expect(admin.orders.createManual({ ...base, total: "1.00", paymentStatus: "partial", amountPaid: "65" })).rejects.toThrow(/menor que el total/);
     const r = await admin.orders.createManual({ ...base, total: "1.00", paymentStatus: "partial", amountPaid: "20", paymentMethod: "zelle" });
     const [o] = await filas(sql`SELECT id, total, amountPaid, paymentStatus FROM orders WHERE orderNumber = ${r.orderNumber}`);

@@ -45,6 +45,12 @@ export function useSubirImagen() {
   };
 }
 
+/** Un comprobante de pago va aparte de las imágenes de la tienda, tal cual: así se reconoce si se sube otra vez */
+export function useSubirComprobante() {
+  const subir = trpc.orders.uploadReceipt.useMutation();
+  return async (archivo: File) => subir.mutateAsync({ fileName: archivo.name, fileType: archivo.type, fileBase64: await enBase64(archivo) });
+}
+
 // ── Ficha de un producto ─────────────────────────────────────────────────────
 /** Pago en cuotas CredIsekai: se ofrece en la ficha del producto si cuesta $150 o más */
 function CuotasProducto({ id, habilitado, inicial, cargado, precio }: { id: number; habilitado: boolean; inicial: string; cargado: boolean; precio: number }) {

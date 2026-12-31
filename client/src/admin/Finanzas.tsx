@@ -71,7 +71,7 @@ export function Finanzas({ verPedidos }: { verPedidos: () => void }) {
           <dl className="stats stats--wide fin-resumen">
             <div><dt>Cobrado</dt><dd className="fin-verde">{dinero(r?.cobrado)}</dd><small>Pagos confirmados, abonos incluidos</small></div>
             <div><dt>Por verificar</dt><dd className="fin-oro">{dinero(r?.porVerificar)}</dd><small>{r?.cantidadPorVerificar ?? 0} con comprobante · <button type="button" className="pa-accion" onClick={verPedidos}>Revisar en Pedidos</button></small></div>
-            <div><dt>Por cobrar</dt><dd>{dinero(r?.pendiente)}</dd><small>Pedidos sin pagar y saldos de abonos</small></div>
+            <div><dt>Por cobrar</dt><dd>{dinero(r?.pendiente)}</dd><small>Pedidos sin pagar y saldos de abonos{r?.sinEstado ? ` · ${r.sinEstado} por conciliar, fuera de estas sumas` : ""}</small></div>
             <div><dt>En abonos parciales</dt><dd>{dinero(r?.parcial)}</dd><small>Ya incluido en cobrado</small></div>
           </dl>
         )}
@@ -108,7 +108,7 @@ export function Finanzas({ verPedidos }: { verPedidos: () => void }) {
 
 
 /** Comisiones de referido sin acreditar: del Guild, aunque salgan de ventas de la tienda */
-type Comision = { orderNumber: string; cliente: string; comision: number; cosplayer: string | null; motivo: string | null };
+type Comision = { orderNumber: string; cliente: string; comision: number; cosplayer: string | null; motivo: string | null; codigo: string | null; retenida?: boolean };
 
 export function ComisionesGuild() {
   const utils = trpc.useUtils();
@@ -125,31 +125,33 @@ export function ComisionesGuild() {
     onError: e => toast.error(e.message),
   });
   const descartar = trpc.comisiones.descartar.useMutation({
-    onSuccess: () => { toast.success("Quitada de la lista: ese pedido ya no lleva comisión"); listo(); },
-    onError: e => toast.error(e.message),
+    onSuccess: () => { toast.success("Quitada de la lista: esa comisión no se pagará"); listo(); },
+    onError: e => { toast.error(e.message); listo(); },
   });
   const pend = (comisiones.data?.pendientes ?? []) as Comision[];
   const pagables = pend.filter(c => !c.motivo);
   if (comisiones.isLoading) return <Panel title="Comisiones"><p className="empty">Cargando…</p></Panel>;
+  if (comisiones.data?.cerrado && pend.length === 0) return <Panel title="Comisiones"><p className="notice notice--info">Los cobros y las comisiones están en mantenimiento. No se acredita ninguna hasta que se abran.</p></Panel>;
   if (pend.length === 0) return <Panel title="Comisiones" lead="Las comisiones de referido se acreditan solas cuando un pedido con código de cosplayer queda pagado."><p className="empty">Todas las comisiones están acreditadas.</p></Panel>;
   return (
     <Panel title={`Comisiones sin acreditar (${pend.length})`} lead={pagables.length
       ? `Pedidos pagados con código de un cosplayer cuya comisión todavía no se le sumó al saldo. Por acreditar: ${dinero(comisiones.data?.total)}.`
-      : "Estos pedidos tienen código de cosplayer pero su comisión no se puede pagar. Abajo está el motivo de cada uno."}>
+      : "Estos pedidos tienen código de cosplayer pero su comisión no se acredita ahora. Abajo está el motivo de cada uno."}>
       <ul className="rows">
         {pend.map(c => (
           <li key={c.orderNumber} className="fin-mov">
             <span className="rows__main">
               <strong>{c.orderNumber}</strong>
               <small>Compró {c.cliente}{c.cosplayer ? ` · código de ${c.cosplayer}` : ""}</small>
-              {c.motivo && <small className="com-motivo">No se paga: {c.motivo}</small>}
-              {c.motivo && <span className="com-quitar"><Confirmar texto="Quitar de la lista" pregunta="¿Quitarla? El pedido queda sin cosplayer y esta comisión no se pagará." si="Sí, quitar" disabled={descartar.isPending} onSi={() => descartar.mutate({ orderNumber: c.orderNumber })} /></span>}
+              {c.motivo && <small className="com-motivo">{c.retenida ? "" : "No se paga: "}{c.motivo}</small>}
+              {c.motivo && !c.retenida && <span className="com-quitar"><Confirmar texto="Quitar de la lista" pregunta="¿Quitarla? Esta comisión no se pagará, tampoco si el pedido se reabre." si="Sí, quitar" disabled={descartar.isPending} onSi={() => descartar.mutate({ orderNumber: c.orderNumber, codigo: c.codigo ?? "" })} /></span>}
             </span>
             <strong className="fin-mov__monto">{dinero(c.comision)}</strong>
           </li>
         ))}
       </ul>
-      {pagables.length > 0 && (
+      {comisiones.data?.cerrado && <p className="notice notice--info">Los cobros están en mantenimiento: por ahora solo se pueden consultar.</p>}
+      {pagables.length > 0 && !comisiones.data?.cerrado && (
         <button type="button" className="btn" disabled={pagar.isPending} onClick={() => { if (window.confirm(`¿Acreditar ${pagables.length === 1 ? "1 comisión" : `${pagables.length} comisiones`} por ${dinero(comisiones.data?.total)} a los cosplayers?`)) pagar.mutate(); }}>
           {pagar.isPending ? "Acreditando…" : pagables.length === 1 ? "Acreditar la comisión" : `Acreditar ${pagables.length} comisiones`}
         </button>

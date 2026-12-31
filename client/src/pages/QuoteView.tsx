@@ -2,7 +2,9 @@ import { useState } from "react";
 import { useRoute, Link } from "wouter";
 import { Loader2, Check, Copy, Upload, ArrowLeft, FileText } from "lucide-react";
 import { toast } from "sonner";
+import { motivoDe, useClaveDeCobro } from "@/admin/cobro";
 import { trpc } from "@/lib/trpc";
+import { avisarPausa } from "@shared/cobros";
 import { PAGO_MOVIL, CRYPTO } from "@shared/payment";
 import { useAntiSpam } from "@/hooks/useAntiSpam";
 
@@ -81,9 +83,11 @@ export default function QuoteView() {
   );
 
   const subirComprobante = trpc.orders.uploadReceiptPublic.useMutation();
+  // La misma clave al reintentar: enviar dos veces el mismo abono no crea dos
+  const { clave, renovar } = useClaveDeCobro(`saldo:${token}`);
   const pagarSaldo = trpc.quotes.payBalance.useMutation({
-    onSuccess: () => setAbonoEnviado(true),
-    onError: (e) => toast.error(e.message),
+    onSuccess: () => { renovar(); setAbonoEnviado(true); },
+    onError: (e) => { toast.error(e.message); if (motivoDe(e) === "clave") { renovar(); utilsQ.quotes.byToken.invalidate(); } },
   });
 
   const pagar = trpc.quotes.pay.useMutation({
@@ -179,7 +183,7 @@ export default function QuoteView() {
 
   // "Pagada" solo cuando no queda saldo. Con un abono el estado es "partial"
   // y la página debe ofrecer pagar lo que falta.
-  const yaPagada = cotizacion.status === "paid" || cotizacion.status === "partial";
+  const yaPagada = cotizacion.conPedido || cotizacion.status === "paid" || cotizacion.status === "partial";
   /**
    * El abono es un porcentaje del total, así que al aplicar un cupón baja
    * solo. Antes era un monto fijo y podía acabar siendo mayor que lo que
@@ -276,6 +280,20 @@ export default function QuoteView() {
               </div>
             </div>
 
+            {cotizacion.conciliar && cotizacion.conciliar.registrado > 0 && (
+              <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-3">
+                <span className="text-sm text-[#b4b4c2]">Registrado antes, por confirmar</span>
+                <p className="text-sm font-bold text-[#ffd700]">${cotizacion.conciliar.registrado.toFixed(2)} USD</p>
+              </div>
+            )}
+
+            {cotizacion.enRevision && (
+              <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-3">
+                <span className="text-sm text-[#b4b4c2]">Pago en revisión</span>
+                <p className="text-sm font-bold text-[#ffd700]">{cotizacion.enRevision.monto === null ? "Por confirmar" : `$${cotizacion.enRevision.monto.toFixed(2)} USD`}</p>
+              </div>
+            )}
+
             {(cotizacion.pagado ?? 0) > 0 && (
               <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-3">
                 <span className="text-sm text-[#b4b4c2]">Ya abonado</span>
@@ -332,8 +350,13 @@ export default function QuoteView() {
               Verificamos tu pago y te confirmamos por correo.
             </p>
           </div>
-        ) : !yaPagada || (cotizacion.saldoPendiente ?? 0) > 0.01 ? (
-          /* En mantenimiento no se muestra a dónde pagar: el pago no se podría enviar */
+        ) : cotizacion.conciliar ? (
+          <div className="rounded-2xl border border-[#ffd700]/30 bg-[#ffd700]/10 px-5 py-4 text-center" role="status">
+            <p className="font-bold text-[#ffd700]">Estamos confirmando los pagos de este pedido</p>
+            <p className="mt-1 text-sm text-[#b4b4c2]">No pagues otra vez. Guarda tus comprobantes y escríbenos por Instagram para resolverlo contigo.</p>
+          </div>
+        ) : avisarPausa({ ...cotizacion, yaPagada, total: totalNum }) ? (
+          /* Con los cobros cerrados no se muestra a dónde pagar: el pago no se podría enviar */
           <div className="rounded-2xl border border-[#ffd700]/30 bg-[#ffd700]/10 px-5 py-4 text-center" role="status">
             <p className="font-bold text-[#ffd700]">Los pagos están en mantenimiento</p>
             <p className="mt-1 text-sm text-[#b4b4c2]">No transfieras todavía: vuelve a abrir este enlace en un rato. Si ya pagaste, guarda el comprobante.</p>
@@ -415,6 +438,7 @@ export default function QuoteView() {
             <button
               onClick={() => pagarSaldo.mutate({
                 token,
+                clave,
                 amount: parseFloat(montoAbono || "0").toFixed(2),
                 paymentMethod: metodo,
                 receiptUrl: comprobante || undefined,
@@ -429,6 +453,11 @@ export default function QuoteView() {
               Enviar abono
             </button>
           </>
+        ) : cotizacion.enRevision || (yaPagada && cotizacion.pagado < totalNum) ? (
+          <div className="rounded-2xl border border-[#ffd700]/30 bg-[#ffd700]/10 px-5 py-4 text-center">
+            <p className="font-bold text-[#ffd700]">Tu pago está en revisión</p>
+            <p className="mt-1 text-sm text-[#b4b4c2]">Lo confirmamos y te escribimos por correo. No hace falta que lo envíes otra vez.</p>
+          </div>
         ) : yaPagada ? (
           <div className="rounded-2xl border border-green-500/30 bg-green-500/10 px-5 py-4 text-center">
             <p className="font-bold text-green-400">Esta cotización está pagada por completo</p>

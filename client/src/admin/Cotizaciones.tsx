@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "re
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { Panel, Badge, Confirmar, num, dinero, fecha, paraWhatsApp } from "./ui";
-import { aPrecio, useSubirImagen } from "./Tienda";
+import { AvisoParecido, motivoDe, parecidoDe, useClaveDeCobro, type Parecido, type Resolver } from "./cobro";
+import { aPrecio, useSubirComprobante, useSubirImagen } from "./Tienda";
 
 /**
  * Encargos: piezas a medida que se cobran por partes.
@@ -126,6 +127,10 @@ function Formulario({ inicial, cotizacion, alTerminar }: { inicial: Borrador; co
 type Etapa = "solicitud" | "por_cobrar" | "por_producir" | "produccion" | "listo" | "entregado" | "cerrado";
 type Encargo = Omit<Cotizacion, "total"> & {
   total: number; pagado: number; saldo: number; etapa: Etapa; porVerificar: number;
+  /** Lo que el cliente envió desde el enlace y falta revisar en Pedidos. null = no dijo cuánto */
+  reportado?: number | null;
+  /** El dinero de antes no está anotado cobro por cobro */
+  conciliar?: boolean;
   entrega: string | null; pedidoNumero: string | null; depositPercent: number | null; origen?: string | null;
 };
 const ETAPAS: { id: Etapa; texto: string; vacio: string }[] = [
@@ -148,7 +153,7 @@ const nombre = (e: Encargo) => (e.customerName ? ` ${e.customerName.split(" ")[0
 /** Un pago: monto (con atajos para la inicial y el saldo), método, referencia y comprobante */
 function RegistrarPago({ e, alTerminar }: { e: Encargo; alTerminar: () => void }) {
   const utils = trpc.useUtils();
-  const subir = useSubirImagen();
+  const subir = useSubirComprobante();
   const inicial = e.depositAmount && num(e.depositAmount) > 0 ? num(e.depositAmount) : 0;
   const sugerido = e.pagado === 0 && inicial > 0 && inicial < e.saldo ? inicial : e.saldo;
   const [monto, setMonto] = useState(sugerido.toFixed(2));
@@ -156,25 +161,34 @@ function RegistrarPago({ e, alTerminar }: { e: Encargo; alTerminar: () => void }
   const [ref, setRef] = useState("");
   const [comprobante, setComprobante] = useState<string | null>(null);
   const [subiendo, setSubiendo] = useState(false);
+  const { clave, renovar } = useClaveDeCobro(`encargo:${e.id}`);
+  const [parecido, setParecido] = useState<Parecido>(null);
   const pagar = trpc.encargos.registrarPago.useMutation({
     onSuccess: r => {
-      toast.success(r.completo ? "Pago anotado. El encargo quedó pagado por completo." : `Pago anotado. Falta ${dinero(r.saldo)}.`);
+      renovar();
+      toast.success(r.repetido ? "Ese pago ya estaba anotado: no se sumó otra vez" : r.completo ? "Pago anotado. El encargo quedó pagado por completo." : `Pago anotado. Falta ${dinero(r.saldo)}.`);
       void utils.encargos.invalidate(); void utils.orders.invalidate(); alTerminar();
     },
-    onError: x => toast.error(x.message),
+    onError: (x, v) => {
+      const p = parecidoDe(x, resolver => pagar.mutate({ ...v, resolver }));
+      if (p) { setParecido(p); return; }
+      toast.error(x.message);
+      if (motivoDe(x) === "clave") { renovar(); void utils.encargos.invalidate(); void utils.orders.invalidate(); }
+    },
   });
   const enviar = (ev: FormEvent) => {
     ev.preventDefault();
     const m = aPrecio(monto);
     if (m === null || !(parseFloat(m) > 0)) { toast.error("Escribe el monto que pagó (12 o 12,50)"); return; }
-    if (parseFloat(m) > e.saldo + 0.01) { toast.error(`Ese monto supera lo que falta (${dinero(e.saldo)})`); return; }
-    pagar.mutate({ id: e.id, monto: parseFloat(m), metodo, ...(ref.trim() ? { referencia: ref.trim() } : {}), ...(comprobante ? { comprobante } : {}) });
+    if (parseFloat(m) > e.saldo + 0.001) { toast.error(`Ese monto supera lo que falta (${dinero(e.saldo)})`); return; }
+    pagar.mutate({ id: e.id, clave, monto: parseFloat(m), metodo, ...(ref.trim() ? { referencia: ref.trim() } : {}), ...(comprobante ? { comprobante } : {}) });
   };
   const atajos: [string, number][] = [];
   if (e.pagado === 0 && inicial > 0 && inicial < e.saldo) atajos.push([`Inicial ${dinero(inicial)}`, inicial]);
   atajos.push([e.pagado > 0 ? `Saldo ${dinero(e.saldo)}` : `Todo ${dinero(e.saldo)}`, e.saldo]);
   return (
     <form className="form enc__pago" onSubmit={enviar} aria-label="Registrar pago">
+      <AvisoParecido aviso={parecido} alCerrar={() => setParecido(null)} />
       <div className="enc__atajos" role="group" aria-label="Montos rápidos">
         {atajos.map(([t, v]) => <button key={t} type="button" className={`enc__atajo${Math.abs(num(aPrecio(monto)) - v) < 0.005 ? " is-on" : ""}`} onClick={() => setMonto(v.toFixed(2))}>{t}</button>)}
       </div>
@@ -202,12 +216,18 @@ function Pagos({ orderId }: { orderId: number }) {
   const utils = trpc.useUtils();
   const pagos = trpc.orders.abonosDe.useQuery({ orderId }, { refetchOnMount: "always" });
   const listo = () => { void utils.orders.abonosDe.invalidate({ orderId }); void utils.encargos.invalidate(); };
-  const aprobar = trpc.orders.aprobarAbono.useMutation({ onSuccess: () => { toast.success("Pago verificado"); listo(); }, onError: x => toast.error(x.message) });
+  const [parecido, setParecido] = useState<Parecido>(null);
+  const aprobar = trpc.orders.aprobarAbono.useMutation({
+    onSuccess: () => { toast.success("Pago verificado"); listo(); },
+    onError: (x, v) => { const p = parecidoDe(x, resolver => aprobar.mutate({ ...v, resolver })); if (p) setParecido(p); else { toast.error(x.message); listo(); } },
+  });
   const rechazar = trpc.orders.rechazarAbono.useMutation({ onSuccess: () => { toast.success("Pago rechazado"); listo(); }, onError: x => toast.error(x.message) });
   const filas = (pagos.data ?? []) as { id: number; amount: string; method: string | null; reference: string | null; receiptUrl: string | null; status: string; source: string | null; createdAt: string | Date }[];
   if (pagos.isLoading) return <p className="empty">Cargando pagos…</p>;
   if (!filas.length) return <p className="pa-tenue">Sin pagos todavía.</p>;
   return (
+    <>
+    <AvisoParecido aviso={parecido} alCerrar={() => setParecido(null)} />
     <ul className="rows enc__pagos">
       {filas.map(p => (
         <li key={p.id} className={p.status === "rejected" ? "is-off" : undefined}>
@@ -218,7 +238,7 @@ function Pagos({ orderId }: { orderId: number }) {
           <span className="rows__side">
             {p.status === "pending" ? (
               <span className="eq-acciones">
-                <button type="button" className="btn btn--small" disabled={aprobar.isPending} onClick={() => aprobar.mutate({ id: p.id })}>Verificar</button>
+                <button type="button" className="btn btn--small" disabled={aprobar.isPending} onClick={() => aprobar.mutate({ id: p.id, monto: num(p.amount) })}>Verificar {dinero(p.amount)}</button>
                 <Confirmar texto="Rechazar" pregunta="¿Rechazar este pago? No se sumará al encargo." si="Sí, rechazar" disabled={rechazar.isPending} onSi={() => rechazar.mutate({ id: p.id })} />
               </span>
             ) : <Badge tone={p.status === "approved" ? "ok" : "off"}>{p.status === "approved" ? "Verificado" : "Rechazado"}</Badge>}
@@ -226,6 +246,7 @@ function Pagos({ orderId }: { orderId: number }) {
         </li>
       ))}
     </ul>
+    </>
   );
 }
 
@@ -301,8 +322,17 @@ function Ficha({ e, verPedidos }: { e: Encargo; verPedidos: () => void }) {
   let paso: ReactNode = null;
   if (e.etapa === "solicitud") {
     paso = <PonerPrecio e={e} alListo={refrescar} />;
-  } else if (e.etapa === "por_cobrar") {
+  } else if (e.etapa === "por_cobrar" && e.reportado !== undefined) {
     paso = (
+      <div className="ped__paso">
+        <h3>Revisa el primer pago</h3>
+        <p>El cliente envió {e.reportado === null ? "un pago" : dinero(e.reportado)} desde el enlace. Todavía no cuenta como cobrado: míralo en Pedidos y confirma cuánto llegó.</p>
+        <div className="eq-acciones"><button className="btn btn--small" type="button" onClick={verPedidos}>Revisar en Pedidos</button></div>
+      </div>
+    );
+  } else if (e.etapa === "por_cobrar") {
+    // Con el pago por conciliar no se sabe si ya pagó: no se le pide nada
+    if (!e.conciliar) paso = (
       <div className="ped__paso">
         <h3>Esperando el primer pago</h3>
         <p>Mándale el enlace para que pague ahí, o si ya te pagó por WhatsApp, anótalo con «Registrar pago».</p>
@@ -323,16 +353,16 @@ function Ficha({ e, verPedidos }: { e: Encargo; verPedidos: () => void }) {
         <div className="eq-acciones">
           {sig.a === "entregado" && debe
             ? (preguntaEntrega
-              ? <><span className="pa-tenue">Aún debe {dinero(e.saldo)}. ¿Entregar igual?</span>
+              ? <><span className="pa-tenue">{e.conciliar ? "Su pago está por conciliar" : `Aún debe ${dinero(e.saldo)}`}. ¿Entregar igual?</span>
                   <button type="button" className="btn btn--small" disabled={etapa.isPending} onClick={() => { setPreguntaEntrega(false); mover("entregado", "Marcado como entregado"); }}>Sí, entregar</button>
                   <button type="button" className="pa-accion" onClick={() => setPreguntaEntrega(false)}>No</button></>
               : <button type="button" className="btn btn--small" disabled={etapa.isPending} onClick={() => setPreguntaEntrega(true)}>{sig.texto}</button>)
             : <button type="button" className="btn btn--small" disabled={etapa.isPending} onClick={() => mover(sig.a, sig.a === "produccion" ? "En producción" : sig.a === "listo" ? "Marcado como listo" : "Marcado como entregado")}>{etapa.isPending ? "Guardando…" : sig.texto}</button>}
-          {e.etapa === "listo" && tel && <a className="btn btn--ghost btn--small" target="_blank" rel="noreferrer" href={wa(`¡Hola${nombre(e)}! Tu encargo «${e.title}» ya está listo 🎉${debe ? ` Queda un saldo de ${dinero(e.saldo)}; puedes pagarlo aquí: ${enlace(c)}` : ""}`)}>Avisar por WhatsApp</a>}
+          {e.etapa === "listo" && tel && <a className="btn btn--ghost btn--small" target="_blank" rel="noreferrer" href={wa(`¡Hola${nombre(e)}! Tu encargo «${e.title}» ya está listo 🎉${debe && !e.conciliar ? ` Queda un saldo de ${dinero(e.saldo)}; puedes pagarlo aquí: ${enlace(c)}` : ""}`)}>Avisar por WhatsApp</a>}
         </div>
       </div>
     );
-  } else if (e.etapa === "entregado" && e.saldo > 0.009) {
+  } else if (e.etapa === "entregado" && e.saldo > 0.009 && !e.conciliar) {
     paso = <p className="notice" role="status">Se entregó con un saldo pendiente de {dinero(e.saldo)}.</p>;
   }
 
@@ -343,12 +373,13 @@ function Ficha({ e, verPedidos }: { e: Encargo; verPedidos: () => void }) {
 
       {e.etapa !== "solicitud" && <section className="enc__cuenta" aria-label="Pagos del encargo">
         <div className="enc__cifras">
-          <span>Pagó <strong>{dinero(e.pagado)}</strong> de {dinero(e.total)}</span>
-          <span className={e.saldo > 0.009 ? "enc__falta" : "enc__listo"}>{e.saldo > 0.009 ? <>Falta <strong>{dinero(e.saldo)}</strong></> : "Pagado por completo"}</span>
+          {e.conciliar && e.pagado === 0 ? <span>Pago por conciliar, de {dinero(e.total)}</span> : <><span>Pagó <strong>{dinero(e.pagado)}</strong> de {dinero(e.total)}</span>
+          <span className={e.saldo > 0.009 ? "enc__falta" : "enc__listo"}>{e.saldo > 0.009 ? <>Falta <strong>{dinero(e.saldo)}</strong></> : "Pagado por completo"}</span></>}
         </div>
         <div className="enc__barra" role="progressbar" aria-label="Lo pagado" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}><span style={{ width: `${pct}%` }} /></div>
         {e.orderId && <Pagos orderId={e.orderId} />}
-        {e.saldo > 0.009 && e.etapa !== "cerrado" && (pagando
+        {e.conciliar && <p className="notice" role="status">Estas cifras son de antes y no están anotadas cobro por cobro. Queda en espera de conciliación: no se le suma ni se le pide otro pago hasta resolverlo.</p>}
+        {e.saldo > 0.009 && !e.conciliar && e.etapa !== "cerrado" && (pagando
           ? <RegistrarPago e={e} alTerminar={() => setPagando(false)} />
           : e.etapa !== "por_cobrar" && (
             <div className="eq-acciones">
@@ -379,7 +410,7 @@ function Ficha({ e, verPedidos }: { e: Encargo; verPedidos: () => void }) {
       {fotos.length > 0 && <><h3 className="ped__sub">Referencias</h3><div className="cot__fotos">{fotos.map(u => <a key={u} className="cot__foto" href={u} target="_blank" rel="noreferrer"><img src={u} alt="Referencia" loading="lazy" /></a>)}</div></>}
 
       <div className="ped__otras">
-        {e.pagado === 0 && e.etapa !== "cerrado" && e.etapa !== "solicitud" && <button type="button" className="pa-accion" onClick={() => setCorrigiendo(true)}>Corregir</button>}
+        {!e.orderId && e.etapa !== "cerrado" && e.etapa !== "solicitud" && <button type="button" className="pa-accion" onClick={() => setCorrigiendo(true)}>Corregir</button>}
         {e.orderId && abierto && e.etapa !== "por_producir" && (
           <label className="pa-select">Devolver a
             <select value="" disabled={etapa.isPending} onChange={x => x.target.value && mover(x.target.value as "pendiente" | "produccion" | "listo", "Etapa cambiada")}>
@@ -391,7 +422,7 @@ function Ficha({ e, verPedidos }: { e: Encargo; verPedidos: () => void }) {
         {e.etapa === "entregado" && <button type="button" className="pa-accion" onClick={() => mover("listo", "Devuelto a Listos")}>No se ha entregado</button>}
         {e.etapa === "cerrado"
           ? e.status === "cancelled" && !e.orderId && <button type="button" className="pa-accion" onClick={() => estado.mutate({ id: e.id, status: "sent" }, { onSuccess: () => toast.success("Encargo reabierto") })}>Reabrir</button>
-          : e.pagado === 0 && <Confirmar texto={e.etapa === "solicitud" ? "Descartar solicitud" : "Cancelar encargo"} pregunta={e.etapa === "solicitud" ? "¿Descartar esta solicitud? No se le enviará precio." : "¿Cancelar este encargo? El enlace dejará de aceptar pagos."} si="Sí, cancelar" disabled={estado.isPending} onSi={() => estado.mutate({ id: e.id, status: "cancelled" }, { onSuccess: () => toast.success("Encargo cancelado") })} />}
+          : e.pagado === 0 && e.reportado === undefined && <Confirmar texto={e.etapa === "solicitud" ? "Descartar solicitud" : "Cancelar encargo"} pregunta={e.etapa === "solicitud" ? "¿Descartar esta solicitud? No se le enviará precio." : "¿Cancelar este encargo? El enlace dejará de aceptar pagos."} si="Sí, cancelar" disabled={estado.isPending} onSi={() => estado.mutate({ id: e.id, status: "cancelled" }, { onSuccess: () => toast.success("Encargo cancelado") })} />}
         {!e.orderId && <Confirmar texto="Eliminar" pregunta="¿Eliminar este encargo? El enlace del cliente dejará de funcionar." si="Sí, eliminar" disabled={borrar.isPending} onSi={() => borrar.mutate({ id: e.id })} />}
       </div>
     </div>
@@ -409,30 +440,34 @@ export function NuevoEncargo({ alTerminar }: { alTerminar: (id?: number) => void
   const [fotos, setFotos] = useState<string[]>([]);
   const [subiendo, setSubiendo] = useState(false);
   const [completa, setCompleta] = useState(false);
-  const crear = trpc.encargos.crear.useMutation({ onError: x => toast.error(x.message) });
+  const { clave, renovar } = useClaveDeCobro("encargo-nuevo");
+  const [parecido, setParecido] = useState<Parecido>(null);
+  const crear = trpc.encargos.crear.useMutation({ onError: x => { if (motivoDe(x) !== "parecido") toast.error(x.message); if (motivoDe(x) === "clave") { renovar(); void utils.encargos.invalidate(); } } });
   const total = num(aPrecio(d.total));
   const pct = Math.min(100, Math.max(1, parseInt(d.pct, 10) || 50));
   const inicial = Math.round(total * pct) / 100;
 
   if (completa) return <Formulario inicial={{ ...VACIO, title: d.titulo, customerName: d.cliente, customerPhone: d.tel, description: d.detalles }} alTerminar={id => { void utils.encargos.invalidate(); alTerminar(id); }} />;
 
-  const enviar = async (ev: FormEvent) => {
-    ev.preventDefault();
+  const enviar = async (ev?: FormEvent, resolver?: Resolver) => {
+    ev?.preventDefault();
     if (!d.titulo.trim()) { toast.error("Escribe qué es el encargo"); return; }
     if (!d.cliente.trim()) { toast.error("Escribe el nombre del cliente"); return; }
     if (!(total > 0)) { toast.error("Escribe el precio total (12 o 12,50)"); return; }
     const r = await crear.mutateAsync({
-      customerName: d.cliente.trim(), ...(d.tel.trim() ? { customerPhone: d.tel.trim() } : {}),
+      clave, customerName: d.cliente.trim(), ...(d.tel.trim() ? { customerPhone: d.tel.trim() } : {}),
       title: d.titulo.trim(), total, inicialPct: pct, ...(d.detalles.trim() ? { description: d.detalles.trim() } : {}),
       ...(d.entrega ? { entregaEstimada: d.entrega } : {}), ...(fotos.length ? { referenceImages: fotos } : {}),
-      ...(yaPago ? { pagoInicial: { monto: inicial, metodo, ...(ref.trim() ? { referencia: ref.trim() } : {}) } } : {}),
-    });
-    toast.success(yaPago ? `Encargo creado con la inicial de ${dinero(inicial)}` : "Encargo creado. Mándale el enlace o anota el pago cuando llegue.");
+      ...(yaPago ? { pagoInicial: { monto: inicial, metodo, ...(ref.trim() ? { referencia: ref.trim() } : {}) } } : {}), ...(resolver ? { resolver } : {}),
+    }).catch(x => { const p = parecidoDe(x, y => void enviar(undefined, y).catch(() => {})); if (p) setParecido(p); throw x; });
+    renovar();
+    toast.success(r.pago?.repetido ? "Ese encargo ya estaba creado: no se duplicó" : yaPago ? `Encargo creado con la inicial de ${dinero(inicial)}` : "Encargo creado. Mándale el enlace o anota el pago cuando llegue.");
     await utils.encargos.invalidate();
     alTerminar(r.id);
   };
   return (
     <form className="form enc__nuevo" onSubmit={ev => void enviar(ev).catch(() => {})} aria-label="Nuevo encargo">
+      <AvisoParecido aviso={parecido} alCerrar={() => setParecido(null)} />
       <label className="field"><span className="field__label">Qué es</span><input value={d.titulo} onChange={x => setD({ ...d, titulo: x.target.value })} placeholder="Casco de Mandaloriano impreso y pintado" maxLength={300} required autoFocus /></label>
       <div className="form form--inline">
         <label className="field"><span className="field__label">Cliente</span><input value={d.cliente} onChange={x => setD({ ...d, cliente: x.target.value })} placeholder="Nombre" maxLength={200} required /></label>
@@ -540,6 +575,7 @@ export default function Cotizaciones({ verPedidos, abrir }: { verPedidos: () => 
                       <small>{e.customerName || "Sin cliente"} · {e.quoteNumber}{e.entrega ? ` · entrega ${diaCorto(e.entrega)}` : ""}</small>
                       <span className="ped__insignias">
                         {e.porVerificar > 0 && <Badge tone="hot">Pago por verificar</Badge>}
+                        {e.conciliar && <Badge tone="warn">Por conciliar</Badge>}
                         {atrasado(e) && <Badge tone="warn">Atrasado</Badge>}
                         {e.pagado > 0 && e.saldo > 0.009 && <Badge tone="plain">Debe {dinero(e.saldo)}</Badge>}
                         {q && <Badge tone={TONO[e.etapa]}>{etq.texto}</Badge>}

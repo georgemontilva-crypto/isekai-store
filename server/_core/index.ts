@@ -69,6 +69,10 @@ async function startServer() {
     const { asegurarTablasCuotas } = await import("../cuotas");
     await asegurarTablasCuotas();
   } catch (e) { console.error("[Arranque] Patrocinantes:", e); }
+  // Cobros de pedidos y comisiones: solo se comprueba y se anota cómo está. No crea ni cambia nada; sin su
+  // base lista y abierta, esas rutas responden 503. Se vuelve a comprobar en cada cobro
+  const { enPausa, estadoCobros } = await import("../cobrosEsquema");
+  await estadoCobros();
   // Columnas nuevas del Cosplay Guild (antes de atender: la lista de entregas las lee)
   try {
     const { asegurarColumnasGuild } = await import("../guildAvisos");
@@ -123,7 +127,8 @@ async function startServer() {
   });
   const server = createServer(app);
   // Para un vigilante externo: 503 mientras los pagos de stands estén cerrados
-  app.get("/api/salud/cobros", (_req, res) => { res.setHeader("Cache-Control", "no-store"); res.status(503).json({ cobros: "mantenimiento" }); });
+  let cobros = { estado: "sin_preparar", hasta: 0 };   // pública: no consulta la base más de una vez cada 10 segundos
+  app.get("/api/salud/cobros", async (_req, res) => { if (enPausa()) { res.setHeader("Cache-Control", "no-store"); return void res.status(503).json({ cobros: "mantenimiento" }); } if (cobros.hasta < Date.now()) cobros = { estado: (await estadoCobros()).estado, hasta: Date.now() + 10_000 }; const { estado } = cobros; res.setHeader("Cache-Control", "no-store"); res.status(estado === "abiertos" ? 200 : 503).json({ cobros: estado }); });
   app.get("/api/salud/stands", (_req, res) => { const { estado } = estadoEsquema(); res.setHeader("Cache-Control", "no-store"); res.status(estado === "listo" ? 200 : 503).json({ stands: estado }); });
 
   // Security headers

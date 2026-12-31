@@ -1,7 +1,7 @@
 import express from "express";
 import { rateLimit } from "express-rate-limit";
 import { createServer, type Server } from "http";
-import { eq, inArray, like } from "drizzle-orm";
+import { and, eq, inArray, like } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ENV } from "./_core/env";
 import { claveDeLimite, ipReal } from "./_core/ip";
@@ -47,7 +47,7 @@ describe.skipIf(!URL_PRUEBAS)("cuentas y dinero (base de datos real)", () => {
 
   beforeAll(async () => {
     process.env.DATABASE_URL = URL_PRUEBAS; m = await import("./db"); t = await import("../drizzle/schema"); db = await m.getDb(); router = (await import("./routers")).appRouter;
-    await (await import("./cuotas")).asegurarTablasCuotas();
+    await (await import("./cuotas")).asegurarTablasCuotas(); await (await import("./cobros.fixture")).abrirCobrosDePrueba();
   });
   afterAll(async () => {
     if (!db) return;
@@ -78,9 +78,12 @@ describe.skipIf(!URL_PRUEBAS)("cuentas y dinero (base de datos real)", () => {
   it("una solicitud sin precio no se puede «pagar» en cero", async () => { const q = await cotizar("0.00"); await expect(pagar(q.token, correo("cero"))).rejects.toThrow(/precio/); });
   it("un abono aprobado dos veces se suma una, y dos abonos a la vez se suman los dos", async () => {
     const e = correo("abono"), q = await cotizar("100.00", { depositAmount: "20.00" }); await pagar(q.token, e, { amountPaid: "20.00" });
-    const [o] = await pedidosDe(e); await m.crearAbono({ orderId: o.id, amount: 30 }); await m.crearAbono({ orderId: o.id, amount: 25 });
-    const [a, b] = await db.select().from(t.orderPayments).where(eq(t.orderPayments.orderId, o.id));
-    const r = await Promise.allSettled([m.aprobarAbono(a.id), m.aprobarAbono(a.id), m.aprobarAbono(b.id)]); expect(r.filter(x => x.status === "rejected")).toHaveLength(1);
+    const [o] = await pedidosDe(e);
+    // Lo que el cliente dice que pagó no cuenta hasta que se aprueba
+    expect(o.paymentStatus).toBe("verifying"); await m.verifyOrderPayment(o.id, true, { revision: (await m.dineroDe([o])).get(o.id)!.revision!, monto: 20 });
+    await m.crearAbono({ orderId: o.id, amount: 30, clave: `${marca}-1` }); await m.crearAbono({ orderId: o.id, amount: 25, clave: `${marca}-2` });
+    const [a, b] = await db.select().from(t.orderPayments).where(and(eq(t.orderPayments.orderId, o.id), eq(t.orderPayments.status, "pending")));
+    const de = (x: any) => m.aprobarAbono(x.id, { monto: Number(x.amount) }), r = await Promise.all([de(a), de(a), de(b)]); expect(r.filter(x => x.repetido)).toHaveLength(1); // la repetida no falla: dice que ya estaba
     expect((await pedidosDe(e))[0].amountPaid).toBe("75.00"); await expect(m.rechazarAbono(a.id)).rejects.toThrow(/aprobado/); expect((await pedidosDe(e))[0].amountPaid).toBe("75.00");
   });
   it("un cupón de un solo uso no descuenta en dos cotizaciones a la vez", async () => {

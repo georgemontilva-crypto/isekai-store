@@ -1,7 +1,9 @@
+import { createHash } from "crypto";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { eq, desc, like } from "drizzle-orm";
 import { COOKIE_NAME } from "@shared/const";
+import { problemaDeEvidencia } from "@shared/cobros";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { conEsquema, conSesion, protectedProcedure, publicProcedure, router } from "./_core/trpc";
@@ -60,17 +62,17 @@ import {
   getProducts, getProductBySlug, getProductById, createProduct, updateProduct, deleteProduct,
   addProductImage, getProductImage, getProductImages, deleteProductImage, upsertProductVariant, deleteProductVariant,
   getCartItems, upsertCartItem, removeCartItem, clearCart,
-  createOrder, getOrders, articulosDePedidos, getOrderById, getOrderByNumber, updateOrderStatus, setOrderArchived, archiveOldOrders, deleteOrder, registrarAbono,
+  createOrder, getOrders, articulosDePedidos, getOrderById, getOrderByNumber, updateOrderStatus, setOrderArchived, archiveOldOrders, borrarPedido, dineroDe, registrarAbono,
   crearAbono, aprobarAbono, rechazarAbono, getAbonos, getAbonosPendientes,
   listMediaAssets, insertMediaAsset, getMediaAsset, updateMediaAlt, deleteMediaAsset, findSettingsUsingUrl, importExistingMedia,
   deleteGiftCards,
   insertSubscriber, getSubscribers, deleteSubscriber,
-  createQuote, getQuoteByToken, getAllQuotes, updateQuote, deleteQuote, editQuote, vincularCuentaPorCorreo,
+  createQuote, getQuoteByToken, getAllQuotes, deleteQuote, editQuote, vincularCuentaPorCorreo,
   getTransactions, getFinanceSummary, ventasPorMes, movimientosDelMes, aplicarCuponACotizacion,
   crearFeedback, listarFeedback, actualizarFeedback, borrarFeedback, resumenFeedback,
   ensureOwnCosplayerProfile, setOwnCosplayerVisibility, getOwnCosplayerVisibility,
   getDashboardMetrics, getAllSettings, upsertSetting, getSetting, getCartItem,
-  insertAdminNotification, getAdminNotifications, getAdminUnreadCount,
+  insertAdminNotification, getAdminNotifications, getAdminNotificationById, getAdminUnreadCount,
   markAllAdminNotificationsRead, markAdminNotificationRead,
   insertOrderNotification, getUserOrderNotifications,
   getOrderNotificationUnreadCount, markAllOrderNotificationsRead, markOrderNotificationRead,
@@ -91,7 +93,7 @@ import {
   createCosplayActivity, getAllCosplayActivities, toggleCosplayActivity,
   deleteCosplayActivity, updateCosplayActivity,
   evaluateCosplaySubmission, getAllCosplaySubmissions, addEvidenceToSubmission, getAdminUsers,
-  getCosplayerByReferralCode, creditCashToReferrer, getCashWithdrawals, revisarComisiones, historialDeCodigo, marcarPedidoPagado,
+  getCosplayerByReferralCode, getCashWithdrawals, revisarComisiones, historialDeCodigo,
   checkReferralEligibility, isCosplayerEmail, getMyActivityProgress,
   processWithdrawal, getUserById, requestCashWithdrawal, miSolicitudCosplay, getCashWithdrawalsOfCosplayer,
   deleteCosplayer, resumenAntesDeEliminar, grantTicketsManually, findUserByEmail, getDb,
@@ -104,6 +106,30 @@ import { notifyWelcome } from "./_core/notification";
 import { escaparHtml } from "./guildAvisos";
 import { MAX_HTML_BLOG, urlSegura } from "@shared/blogHtml";
 import { conCandado } from "./candado";
+import { cambiarEstadoCotizacion, centavos, comprobarEstadoDePago, crearPedidoCobrado, cuentaDelCliente, pedidoDeCotizacion, PAGO_COMPARTIDO, RESOLUCIONES } from "./cobros";
+import { estadoReciente } from "./cobrosEsquema";
+import { CobroNoValido, CobrosCerrados } from "./errores";
+
+/** Marca de una petición de cobro, para reconocer sus reintentos */
+/** La misma en cada reintento, otra para cada cobro nuevo. Es obligatoria: sin ella no se distingue repetir de cobrar otra vez */
+const claveCobro = z.string("Recarga la página e intenta de nuevo").regex(/^[A-Za-z0-9_-]{8,64}$/, "Recarga la página e intenta de nuevo");
+/** Cuando un pago coincide con otro ya aprobado: qué se mostró (su huella) y por qué se aprueba igual. Quién, lo pone la sesión */
+const resolver = z.object({ huella: z.string().regex(/^[0-9a-f]{64}$/), motivo: z.enum(RESOLUCIONES, PAGO_COMPARTIDO) }).optional();
+const resolucionDe = (x: z.infer<typeof resolver>, user: { id: number }) => (x ? { ...x, actorId: user.id } : undefined);
+/** Se mide lo que el cliente envía para demostrar su pago antes de reservar nada. El tope de aquí abajo solo evita textos enormes */
+const evidencia = z.string().max(4000);
+const exigirEvidencia = (d: Parameters<typeof problemaDeEvidencia>[0]) => { const no = problemaDeEvidencia(d); if (no) throw new TRPCError({ code: "BAD_REQUEST", message: no }); };
+/** El nombre lleva la huella del archivo: el mismo comprobante subido dos veces se reconoce sin volver a leerlo */
+async function guardarComprobante(input: { fileName: string; fileType: string; fileBase64: string }) {
+  const buffer = Buffer.from(input.fileBase64, "base64");
+  validateUpload(input.fileType, buffer);
+  const huella = createHash("sha256").update(buffer).digest("hex");
+  const { url } = await storagePut(`receipts/${Date.now()}-sha256.${huella}-${input.fileName.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-80)}`, buffer, input.fileType);
+  return { url };
+}
+const precioUsd = z.string().regex(/^\d{1,8}(\.\d{1,2})?$/, "Revisa los precios: 12 o 12.50");
+/** Un cobro que no se puede hacer se explica a la persona; un fallo de verdad sigue siendo un fallo */
+const cobro = <T>(p: Promise<T>) => p.catch((e: unknown) => { throw e instanceof CobroNoValido ? new TRPCError({ code: "CONFLICT", message: e.message, cause: e }) : e instanceof CobrosCerrados ? new TRPCError({ code: "SERVICE_UNAVAILABLE", message: e.message }) : e; });
 
 /** Enlaces que llegan del navegador: solo http(s). «javascript:…» también es una URL válida y se ejecutaría al tocarla en el panel */
 const enlaceWeb = z.string().url().refine(u => /^https?:\/\//i.test(u), "El enlace no es válido");
@@ -512,9 +538,9 @@ export const appRouter = router({
         notes: z.string().max(1000).optional(),
         paymentMethod: z.string().max(50).optional(),
         // Comprobante enviado desde el checkout (Pago Móvil / Cripto)
-        receiptUrl: enlaceWeb.max(2048).optional(),
-        paymentReference: z.string().max(256).optional(),
-        receiptHolder: z.string().max(256).optional(),
+        receiptUrl: enlaceWeb.max(4000).optional(),
+        paymentReference: evidencia.optional(),
+        receiptHolder: evidencia.optional(),
         country: z.string().max(100).optional(),
         referralCode: z.string().max(50).optional(),
         referralCosplayerId: z.number().optional(),
@@ -532,6 +558,7 @@ export const appRouter = router({
         })).min(1).max(100),
       }))
       .mutation(async ({ ctx, input }) => {
+        exigirEvidencia(input);
         // Un cosplayer no puede usar códigos de referido: ni el suyo ni el de
         // un compañero. Si el código no es elegible se descarta y la compra
         // sigue normalmente, sin comisión para nadie.
@@ -654,7 +681,10 @@ export const appRouter = router({
 
     myOrders: protectedProcedure
       .input(z.object({ limit: z.number().optional(), offset: z.number().optional() }).optional())
-      .query(async ({ ctx, input }) => getOrders({ ...input, userIds: await cuentasDeLaPersona(ctx.user.id) })),
+      .query(async ({ ctx, input }) => {
+        const r = await getOrders({ ...input, userIds: await cuentasDeLaPersona(ctx.user.id) }), dinero = await dineroDe(r.items);
+        return { ...r, items: r.items.map(o => ({ ...o, conciliar: dinero.get(o.id)?.conciliar ?? true })) };
+      }),
 
     byNumber: protectedProcedure
       .input(z.object({ orderNumber: z.string().max(64) }))
@@ -676,15 +706,15 @@ export const appRouter = router({
       .query(async ({ input }) => {
         const r = await getOrders({ limit: 100, ...input });
         // Cada pedido lleva el nombre de lo que pidió el cliente
-        const articulos = await articulosDePedidos(r.items.map(o => o.id));
-        return { ...r, items: r.items.map(o => ({ ...o, articulos: articulos.get(o.id) ?? [] })) };
+        const [articulos, dinero] = await Promise.all([articulosDePedidos(r.items.map(o => o.id)), dineroDe(r.items)]);
+        return { ...r, items: r.items.map(o => ({ ...o, articulos: articulos.get(o.id) ?? [], dinero: dinero.get(o.id) ?? null })) };
       }),
 
     /** Archiva o desarchiva un pedido (sigue existiendo, sale de la bandeja activa) */
-    /** Elimina un pedido definitivamente (duplicados, pruebas) */
+    /** Elimina para siempre un pedido sin rastro de dinero (duplicados, pruebas). Los demás se archivan */
     delete: adminProcedure
       .input(z.object({ id: z.number() }))
-      .mutation(({ input }) => deleteOrder(input.id)),
+      .mutation(({ input }) => cobro(borrarPedido(input.id))),
 
     setArchived: adminProcedure
       .input(z.object({ id: z.number(), archived: z.boolean() }))
@@ -777,17 +807,19 @@ export const appRouter = router({
     submitReceipt: protectedProcedure
       .input(z.object({
         orderId: z.number(),
-        receiptUrl: enlaceWeb,
-        paymentReference: z.string().min(1),
-        receiptHolder: z.string().min(1),
+        receiptUrl: enlaceWeb.max(4000),
+        paymentReference: evidencia.min(1),
+        receiptHolder: evidencia.min(1),
       }))
       .mutation(async ({ ctx, input }) => {
+        exigirEvidencia(input);
         const order = await getOrderById(input.orderId);
         if (!order) throw new TRPCError({ code: "NOT_FOUND" });
         if (!order.userId || !(await cuentasDeLaPersona(ctx.user.id)).includes(order.userId)) throw new TRPCError({ code: "FORBIDDEN" });
         // Un pago ya aprobado no vuelve a «en revisión» por subir otro comprobante
         if (order.paymentStatus === "approved") throw new TRPCError({ code: "BAD_REQUEST", message: "Este pedido ya está pagado" });
-        await submitOrderReceipt(input.orderId, input);
+        const { repetido } = await cobro(submitOrderReceipt(input.orderId, input));
+        if (repetido) return { success: true };   // el mismo comprobante otra vez: sin avisar de nuevo
         try {
           await insertAdminNotification({ type: "new_order", title: "Comprobante recibido", body: `Pedido ${order.orderNumber} · ${ctx.user.name ?? ctx.user.email}` });
         } catch { /* non-critical */ }
@@ -798,11 +830,20 @@ export const appRouter = router({
       }),
 
     verifyPayment: adminProcedure
-      .input(z.object({ orderId: z.number(), approved: z.boolean() }))
-      .mutation(async ({ input }) => {
+      .input(z.object({
+        orderId: z.number(), approved: z.boolean(),
+        /** La que vino con lo que se mostró: si el pago cambió desde entonces, no se decide nada */
+        revision: z.string("Recarga la página para revisar este pago").regex(/^[0-9a-f]{64}$/, "Recarga la página para revisar este pago"),
+        /** Lo que de verdad llegó, confirmado por quien aprueba */
+        monto: z.number().nonnegative().finite().optional(),
+        resolver,
+      }))
+      .mutation(async ({ input, ctx }) => {
         const order = await getOrderById(input.orderId);
         if (!order) throw new TRPCError({ code: "NOT_FOUND" });
-        const resultado = await verifyOrderPayment(input.orderId, input.approved);
+        // Aprueba el monto confirmado y, si completa el pedido, acredita la comisión: todo junto
+        const resultado = await cobro(verifyOrderPayment(input.orderId, input.approved, { ...input, resolucion: resolucionDe(input.resolver, ctx.user) }));
+        if (resultado.repetido) return { success: true, repetido: true };   // ya estaba resuelto: sin avisar otra vez
         const title = input.approved ? "Pago aprobado" : "Pago rechazado";
         const body = input.approved
           ? "Tu pago fue verificado. ¡Estamos preparando tu pedido!"
@@ -812,7 +853,7 @@ export const appRouter = router({
             await insertOrderNotification({ userId: order.userId, orderId: order.id, orderNumber: order.orderNumber, type: "payment", title, body });
           } catch { /* non-critical */ }
           if (io) {
-            io.to(`user:${order.userId}`).emit("order:updated", { orderId: order.id, status: input.approved ? "preparing" : order.status });
+            io.to(`user:${order.userId}`).emit("order:updated", { orderId: order.id, status: input.approved && order.status === "pending" ? "preparing" : order.status });
             io.to(`user:${order.userId}`).emit("notification:new");
           }
         }
@@ -820,15 +861,7 @@ export const appRouter = router({
           await notifyCustomerOrderStatus(order.customerEmail, order.customerName, order.orderNumber, title, body);
         } catch { /* non-critical */ }
 
-        // La comisión del cosplayer ya la pagó verifyOrderPayment (pasa por el
-        // punto único marcarPedidoPagado, que además le avisa). Antes se volvía
-        // a pagar aquí y el cosplayer cobraba DOS veces el mismo pedido.
-
-        // Red de seguridad: si por cualquier motivo el pago anterior no llegó
-        // a acreditarse, esto lo detecta y lo salda en el momento.
-        try { await revisarComisiones(false); } catch { /* la revisión periódica lo cogerá */ }
-
-        return { success: true };
+        return { success: true, repetido: false };
       }),
 
     pendingCount: adminProcedure.query(() => getPendingOrdersCount()),
@@ -847,33 +880,32 @@ export const appRouter = router({
         customerPhone: z.string().optional(),
         userId: z.number().optional(),
         items: z.array(z.object({
-          productName: z.string().min(1),
-          quantity: z.number().min(1),
-          price: z.string(),
-        })),
+          productName: z.string().min(1).max(256),
+          quantity: z.number().int().min(1).max(999),
+          price: precioUsd,
+        })).max(100),
         total: z.string(),
         notes: z.string().optional(),
         paymentStatus: z.enum(['pending', 'partial', 'approved']).default('approved'),
-        amountPaid: z.string().optional(),
+        amountPaid: precioUsd.optional(),
+        clave: claveCobro,
         /** Cómo pagó (para el registro del abono y la contabilidad) */
         paymentMethod: z.string().max(50).optional(),
+        paymentReference: z.string().max(250).optional(),
+        resolver,
         referralCode: z.string().optional(),
       }))
-      .mutation(async ({ input: entrada }) => {
+      .mutation(async ({ input: entrada, ctx }) => {
         const db = await getDb();
         if (!db) throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR' });
         // El total sale de los artículos, no de lo que diga el navegador
-        const totalCalculado = entrada.items.reduce((a, i) => a + (parseFloat(i.price) || 0) * i.quantity, 0);
+        const totalCalculado = entrada.items.reduce((a, i) => a + centavos(i.price) * i.quantity, 0) / 100;
         if (entrada.items.length === 0 || totalCalculado <= 0) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Agrega al menos un artículo con precio' });
         const pagadoNum = parseFloat(entrada.amountPaid ?? '0') || 0;
         if (entrada.paymentStatus === 'partial' && (pagadoNum <= 0 || pagadoNum >= totalCalculado)) {
           throw new TRPCError({ code: 'BAD_REQUEST', message: `El abono debe ser mayor que 0 y menor que el total ($${totalCalculado.toFixed(2)})` });
         }
         const input = { ...entrada, total: totalCalculado.toFixed(2), amountPaid: entrada.paymentStatus === 'partial' ? pagadoNum.toFixed(2) : entrada.paymentStatus === 'approved' ? totalCalculado.toFixed(2) : '0' };
-
-        // Número de orden único garantizado por timestamp
-        const timestamp = Date.now();
-        const orderNumber = `IW-${timestamp}`;
 
         // Pre-resolver cosplayer referidor (evita doble lookup)
         // Misma regla en las órdenes creadas a mano desde el panel
@@ -885,55 +917,41 @@ export const appRouter = router({
           referralCosplayer = null;
         }
 
-        // Insertar orden — si falla aquí, parar todo (no acreditar 2% ni enviar emails)
+        // El pedido, sus artículos, su cobro y la comisión se guardan juntos: si algo falla, no queda nada
+        let creado: Awaited<ReturnType<typeof crearPedidoCobrado>>;
         try {
-          await db.insert(orders).values({
-            orderNumber,
-            userId: input.userId ?? null,
-            customerName: input.customerName,
-            customerEmail: input.customerEmail,
-            customerPhone: input.customerPhone ?? '',
-            // Objeto, no texto: la columna es JSON y un texto quedaba guardado dos veces codificado
-            shippingAddress: { street: '', city: '', state: '', country: '', zip: '' },
-            subtotal: input.total,
-            total: input.total,
-            status: 'pending',
-            paymentStatus: input.paymentStatus,
-            amountPaid: input.amountPaid ?? '0',
-            notes: input.notes ?? '',
-            referralCode: input.referralCode ?? null,
-            referralCosplayerId: referralCosplayer?.id ?? null,
-            hasSecretGift: !!input.referralCode,
+          creado = await crearPedidoCobrado({
+            clave: input.clave,
+            pedido: {
+              userId: input.userId ?? null,
+              customerName: input.customerName,
+              customerEmail: input.customerEmail,
+              customerPhone: input.customerPhone ?? '',
+              // Objeto, no texto: la columna es JSON y un texto quedaba guardado dos veces codificado
+              shippingAddress: { street: '', city: '', state: '', country: '', zip: '' },
+              subtotal: input.total,
+              total: input.total,
+              status: 'pending',
+              notes: input.notes ?? '',
+              referralCode: input.referralCode ?? null,
+              referralCosplayerId: referralCosplayer?.id ?? null,
+              hasSecretGift: !!input.referralCode,
+            },
+            cobrado: centavos(input.amountPaid),
+            metodo: input.paymentMethod,
+            referencia: input.paymentReference,
+            resolucion: resolucionDe(input.resolver, ctx.user),
+            articulos: input.items.map(item => ({ productName: item.productName, quantity: item.quantity, price: item.price })),
           });
         } catch (err) {
-          console.error('[createManual] Error insertando orden:', err);
+          if (err instanceof CobroNoValido || err instanceof CobrosCerrados) return cobro(Promise.reject(err));
+          console.error('[createManual] Error insertando orden:', (err as Error)?.message);
           throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'Error al crear la orden' });
         }
 
-        // Obtener la orden recién creada
-        const [newOrder] = await db.select().from(orders).where(eq(orders.orderNumber, orderNumber));
-        if (!newOrder) throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'Error al obtener la orden creada' });
-
-        // Insertar items
-        for (const item of input.items) {
-          await db.insert(orderItems).values({
-            orderId: newOrder.id,
-            productName: item.productName,
-            quantity: item.quantity,
-            price: item.price,
-          });
-        }
-
-        // El abono queda registrado como pago verificado: así cuadra en Finanzas → movimientos del mes
-        if (input.paymentStatus === 'partial') {
-          await db.insert(orderPayments).values({ orderId: newOrder.id, amount: input.amountPaid, method: input.paymentMethod ?? null, status: 'approved', source: 'admin' });
-        }
-        // Comisión del cosplayer: por el punto único de pago (paga una sola vez
-        // y le avisa por la web, el teléfono y el correo)
-        if (input.paymentStatus === 'approved' && referralCosplayer) {
-          try { await marcarPedidoPagado(newOrder.id, { forzarCompleto: true }); }
-          catch (e) { console.error('[createManual] Failed to credit referral cash:', e); }
-        }
+        const { orderNumber, id: newOrderId } = creado;
+        // La misma venta enviada otra vez: ya está guardada y ya se avisó
+        if (creado.repetido) return { success: true, orderNumber, id: newOrderId, repetido: true };
 
         // Email al cliente
         const { escaparHtml } = await import('./guildAvisos');
@@ -969,15 +987,14 @@ export const appRouter = router({
           body: `${orderNumber} — ${input.customerName} · $${parseFloat(input.total).toFixed(2)} USD`,
         });
 
-        return { success: true, orderNumber, id: newOrder.id };
+        return { success: true, orderNumber, id: newOrderId, repetido: false };
       }),
 
+    /** El estado del pago ya no se marca a mano: sale de los cobros anotados. La ruta explica qué hacer */
     updatePaymentStatus: adminProcedure
       .input(z.object({ orderId: z.number(), paymentStatus: z.enum(['pending', 'partial', 'approved']) }))
       .mutation(async ({ input }) => {
-        const db = await getDb();
-        if (!db) throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR' });
-        await db.update(orders).set({ paymentStatus: input.paymentStatus }).where(eq(orders.id, input.orderId));
+        await cobro(comprobarEstadoDePago(input.orderId, input.paymentStatus));
         return { success: true };
       }),
 
@@ -989,57 +1006,31 @@ export const appRouter = router({
       .input(z.object({ orderId: z.number() }))
       .query(({ input }) => getAbonos(input.orderId)),
 
-    /** Aprueba un abono que subió el cliente y lo suma al pedido */
+    /** Aprueba un abono que subió el cliente. La comisión, si completa el pago, la acredita cobros.ts */
     aprobarAbono: adminProcedure
-      .input(z.object({ id: z.number() }))
-      .mutation(async ({ input }) => {
-        const r = await aprobarAbono(input.id);
-
-        // Si con este abono el pedido queda cancelado por completo, se paga
-        // la comisión del cosplayer sobre el TOTAL de la venta (una sola vez).
-        if (r.completo && !r.yaEstabaAprobado && r.orderId) {
-          try {
-            const pedido = await getOrderById(r.orderId);
-            const refId = (pedido as any)?.referralCosplayerId;
-            if (refId) {
-              await creditCashToReferrer(
-                refId,
-                getReferralCash(r.total),
-                (pedido as any).orderNumber,
-                getReferralTickets(r.total),
-              );
-            }
-          } catch (e) { console.error('[Abono] No se pudo acreditar la comisión:', e); }
-        }
-        return r;
-      }),
+      .input(z.object({ id: z.number(), monto: z.number("Recarga la página para revisar este abono").positive().finite(), resolver }))
+      .mutation(({ input, ctx }) => cobro(aprobarAbono(input.id, { monto: input.monto, resolucion: resolucionDe(input.resolver, ctx.user) }))),
 
     rechazarAbono: adminProcedure
       .input(z.object({ id: z.number() }))
-      .mutation(({ input }) => rechazarAbono(input.id)),
+      .mutation(({ input }) => cobro(rechazarAbono(input.id))),
 
     /** Suma un abono al pedido y ajusta el estado automáticamente */
     registrarAbono: adminProcedure
       .input(z.object({
         orderId: z.number(),
-        monto: z.number().positive(),
+        monto: z.number().positive().finite(),
         nota: z.string().max(200).optional(),
+        metodo: z.string().max(50).optional(),
+        referencia: z.string().max(250).optional(),
+        clave: claveCobro,
+        resolver,
       }))
-      .mutation(async ({ input }) => {
-        // La comisión del cosplayer la paga marcarPedidoPagado (una sola vez,
-        // revisando el libro). Antes se pagaba aquí también y salía doble.
-        return registrarAbono(input.orderId, input.monto, input.nota);
-      }),
+      .mutation(({ input: { orderId, monto, resolver: x, ...d }, ctx }) => cobro(registrarAbono(orderId, monto, { ...d, resolucion: resolucionDe(x, ctx.user) }))),
 
     uploadReceipt: protectedProcedure
       .input(z.object({ fileName: z.string().max(256), fileType: z.string().max(100), fileBase64: z.string() }))
-      .mutation(async ({ input }) => {
-        const buffer = Buffer.from(input.fileBase64, "base64");
-        validateUpload(input.fileType, buffer);
-        const key = `receipts/${Date.now()}-${input.fileName.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-        const { url } = await storagePut(key, buffer, input.fileType);
-        return { url };
-      }),
+      .mutation(({ input }) => guardarComprobante(input)),
 
     /**
      * Subida de comprobante desde el checkout, sin sesión iniciada.
@@ -1049,13 +1040,7 @@ export const appRouter = router({
      */
     uploadReceiptPublic: publicProcedure
       .input(z.object({ fileName: z.string().max(256), fileType: z.string().max(100), fileBase64: z.string().max(15_000_000) }))
-      .mutation(async ({ input }) => {
-        const buffer = Buffer.from(input.fileBase64, "base64");
-        validateUpload(input.fileType, buffer);
-        const key = `receipts/${Date.now()}-${input.fileName.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-        const { url } = await storagePut(key, buffer, input.fileType);
-        return { url };
-      }),
+      .mutation(({ input }) => guardarComprobante(input)),
   }),
 
   // ─── Installments ────────────────────────────────────────────────────────────
@@ -2031,12 +2016,12 @@ export const appRouter = router({
   /** Revisión de comisiones de referido: detecta y paga las que falten */
   comisiones: router({
     revisar: adminProcedure.query(() => revisarComisiones(true)),
-    pagar: adminProcedure.mutation(() => revisarComisiones(false)),
+    pagar: adminProcedure.mutation(() => cobro(revisarComisiones(false))),
     descartar: adminProcedure
-      .input(z.object({ orderNumber: z.string().min(3).max(64) }))
+      .input(z.object({ orderNumber: z.string().min(3).max(64), codigo: z.string("Recarga la página e intenta de nuevo").max(40) }))
       .mutation(async ({ input }) => {
-        try { const { descartarComision } = await import("./db"); return await descartarComision(input.orderNumber); }
-        catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
+        const { descartarComision } = await import("./db");
+        return cobro(descartarComision(input.orderNumber, input.codigo));
       }),
   }),
 
@@ -2842,17 +2827,19 @@ export const appRouter = router({
         referenceImages: z.array(enlaceWeb).max(10).optional(),
         entregaEstimada: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
         expiresInDays: z.number().int().min(1).max(365).optional(),
-        pagoInicial: z.object({ monto: z.number().positive(), metodo: z.string().max(50).optional(), referencia: z.string().max(250).optional(), comprobante: enlaceWeb.max(2048).optional() }).optional(),
-      }))
-      .mutation(async ({ input }) => {
-        try { return await (await import("./encargos")).crearEncargo(input); }
-        catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
+        pagoInicial: z.object({ monto: z.number().positive().finite(), metodo: z.string().max(50).optional(), referencia: z.string().max(250).optional(), comprobante: enlaceWeb.max(2048).optional() }).optional(),
+        resolver,
+        clave: claveCobro.optional(),
+      }).refine(x => !x.pagoInicial || x.clave, "Recarga la página e intenta de nuevo"))
+      .mutation(async ({ input: { resolver: x, ...input }, ctx }) => {
+        try { return await cobro((await import("./encargos")).crearEncargo({ ...input, pagoInicial: input.pagoInicial && { ...input.pagoInicial, resolucion: resolucionDe(x, ctx.user) } })); }
+        catch (e: any) { throw e instanceof TRPCError ? e : new TRPCError({ code: "BAD_REQUEST", message: mensajeSeguro(e) }); }
       }),
     registrarPago: adminProcedure
-      .input(z.object({ id: z.number().int().positive(), monto: z.number().positive(), metodo: z.string().max(50).optional(), referencia: z.string().max(250).optional(), comprobante: enlaceWeb.max(2048).optional() }))
-      .mutation(async ({ input }) => {
-        try { const { id, ...pago } = input; return await (await import("./encargos")).registrarPagoEncargo(id, pago); }
-        catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); }
+      .input(z.object({ id: z.number().int().positive(), monto: z.number().positive().finite(), metodo: z.string().max(50).optional(), referencia: z.string().max(250).optional(), comprobante: enlaceWeb.max(2048).optional(), clave: claveCobro, resolver }))
+      .mutation(async ({ input, ctx }) => {
+        const { id, resolver: x, ...pago } = input;
+        return cobro((await import("./encargos")).registrarPagoEncargo(id, { ...pago, resolucion: resolucionDe(x, ctx.user) }));
       }),
     etapa: adminProcedure
       .input(z.object({ id: z.number().int().positive(), etapa: z.enum(["pendiente", "produccion", "listo", "entregado"]) }))
@@ -2873,25 +2860,23 @@ export const appRouter = router({
       .query(async ({ input }) => {
         const q = await getQuoteByToken(input.token);
         if (!q) throw new TRPCError({ code: "NOT_FOUND", message: "Esta cotización no existe o el enlace no es válido" });
-        if (q.expiresAt && new Date(q.expiresAt as any).getTime() < Date.now() && q.status !== "paid") {
+        if (q.expiresAt && new Date(q.expiresAt as any).getTime() < Date.now() && !q.orderId) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "Esta cotización venció. Escríbenos para renovarla." });
         }
         // Saldo pendiente: el cliente vuelve al mismo enlace a pagar lo que
         // falta, así que necesita ver cuánto es.
-        let saldoPendiente = 0;
-        let pagado = 0;
-        if (q.orderId) {
-          const pedido = await getOrderById(q.orderId);
-          if (pedido) {
-            pagado = parseFloat((pedido as any).amountPaid ?? "0") || 0;
-            saldoPendiente = Math.max(0, Math.round((parseFloat((pedido as any).total) - pagado) * 100) / 100);
-          }
-        }
+        const pedido = q.orderId ? await getOrderById(q.orderId) : undefined;
+        const { pagado, saldoPendiente, enRevision, conciliar } = pedido ? await cuentaDelCliente(pedido) : { pagado: 0, saldoPendiente: 0, enRevision: null, conciliar: null };
 
         // No se exponen campos internos
         return {
           pagado,
           saldoPendiente,
+          enRevision,
+          conciliar,
+          // Cerrados, la página no muestra a dónde pagar: el pago no se podría enviar
+          pagosAbiertos: (await estadoReciente()).estado === "abiertos",
+          conPedido: Boolean(q.orderId),
           quoteNumber: q.quoteNumber,
           title: q.title,
           description: q.description,
@@ -2923,9 +2908,9 @@ export const appRouter = router({
           state: z.string().max(100), country: z.string().max(100), zip: z.string().max(20),
         }).optional(),
         paymentMethod: z.string().max(50).optional(),
-        receiptUrl: enlaceWeb.max(2048).optional(),
-        paymentReference: z.string().max(256).optional(),
-        receiptHolder: z.string().max(256).optional(),
+        receiptUrl: enlaceWeb.max(4000).optional(),
+        paymentReference: evidencia.optional(),
+        receiptHolder: evidencia.optional(),
         /** Cuánto abonó realmente. Si no viene, se asume el total. */
         amountPaid: z.string().regex(/^\d+(\.\d{1,2})?$/).optional(),
         /** Código del cosplayer que refirió al cliente */
@@ -2934,12 +2919,14 @@ export const appRouter = router({
       }))
       .mutation(async ({ ctx, input }) => {
         await guardPublicForm(input, clientIp(ctx.req), { form: "quote-pay", max: 6 });
+        exigirEvidencia(input);
         // De uno en uno: dos toques en «Pagar» creaban dos pedidos de la misma cotización
         return conCandado(`cotizacion:${input.token}`, async () => {
 
         const q = await getQuoteByToken(input.token);
         if (!q) throw new TRPCError({ code: "NOT_FOUND", message: "Cotización no encontrada" });
         if (q.status === "paid") throw new TRPCError({ code: "BAD_REQUEST", message: "Esta cotización ya fue pagada" });
+        if (q.orderId) throw new TRPCError({ code: "BAD_REQUEST", message: "Ya enviaste un pago de esta cotización. Recarga la página para ver cómo va." });
         if (q.status === "partial") throw new TRPCError({ code: "BAD_REQUEST", message: "Ya abonaste esta cotización. Recarga la página para pagar el saldo." });
         if (q.status === "cancelled") throw new TRPCError({ code: "BAD_REQUEST", message: "Esta cotización fue cancelada" });
         if (q.status === "draft" || !(parseFloat(String(q.total)) > 0)) throw new TRPCError({ code: "BAD_REQUEST", message: "Esta solicitud todavía no tiene precio. Te avisamos cuando esté lista para pagar." });
@@ -3014,7 +3001,8 @@ export const appRouter = router({
           }
         }
 
-        const order = await createOrder({
+        // El pedido y la cotización se guardan juntos: una cotización tiene un solo pedido
+        const order = await cobro(pedidoDeCotizacion(q, tx => createOrder({
           userId,
           amountPaid: String(abonado.toFixed(2)),
           referralCode,
@@ -3031,29 +3019,25 @@ export const appRouter = router({
           paymentReference: input.paymentReference,
           receiptHolder: input.receiptHolder,
           items: lineas as any,
-        });
-
-        // Si solo abonó, la cotización NO queda "pagada": pasa a "partial"
-        // hasta que se cubra el total. Antes se marcaba pagada con cualquier
-        // abono y el cliente veía su cotización como saldada.
-        await updateQuote(q.id, { status: esAbono ? "partial" : "paid", orderId: order.id });
+        }, tx)));
+        // Lo que el cliente dice que pagó no es un cobro: la cotización queda por revisar
 
         try {
           await insertAdminNotification({
             type: "new_order",
-            title: "Cotización pagada",
+            title: "Pago de cotización por revisar",
             body: `${order.orderNumber} · ${q.title} · $${abonado.toFixed(2)}${esAbono ? ` de $${q.total}` : ""} USD`,
           });
           await notifyOwner({
-            title: `Cotización pagada — ${q.quoteNumber}`,
+            title: `Pago por revisar — ${q.quoteNumber}`,
             content: `
               <p><strong>Pedido:</strong> ${order.orderNumber}</p>
               <p><strong>Cliente:</strong> ${escaparHtml(input.customerName)} (${escaparHtml(input.customerEmail)})</p>
               <p><strong>Trabajo:</strong> ${q.title}</p>
               <p><strong>Total:</strong> $${q.total} USD</p>
               ${esAbono
-                ? `<p><strong>Abonó:</strong> $${abonado.toFixed(2)} USD · <strong>Saldo pendiente:</strong> $${(totalCot - abonado).toFixed(2)} USD</p>`
-                : "<p><strong>Pagó el total</strong></p>"}
+                ? `<p><strong>Dice que abonó:</strong> $${abonado.toFixed(2)} USD · <strong>Quedaría por pagar:</strong> $${(totalCot - abonado).toFixed(2)} USD</p>`
+                : "<p><strong>Dice que pagó el total</strong></p>"}
               ${input.receiptUrl ? `<p><a href="${escaparHtml(input.receiptUrl)}">Ver comprobante</a></p>` : "<p>Sin comprobante adjunto</p>"}
             `,
           });
@@ -3074,6 +3058,7 @@ export const appRouter = router({
       .input(z.object({
         token: z.string().min(10).max(64),
         amount: z.string().regex(/^\d+(\.\d{1,2})?$/),
+        clave: claveCobro,
         paymentMethod: z.string().max(50).optional(),
         receiptUrl: enlaceWeb.max(2048).optional(),
         paymentReference: z.string().max(256).optional(),
@@ -3086,27 +3071,28 @@ export const appRouter = router({
         const q = await getQuoteByToken(input.token);
         if (!q || !q.orderId) throw new TRPCError({ code: "NOT_FOUND", message: "Cotización no encontrada" });
 
-        const r = await crearAbono({
+        const r = await cobro(crearAbono({
           orderId: q.orderId,
           amount: parseFloat(input.amount),
           method: input.paymentMethod,
           reference: input.paymentReference,
           holder: input.receiptHolder,
           receiptUrl: input.receiptUrl,
-          source: "cliente",
-        });
+          clave: input.clave,
+        }));
+        if (r.repetido) return r;   // el mismo pago enviado otra vez: ya está anotado y ya se avisó
 
         try {
           await insertAdminNotification({
             type: "new_order",
-            title: "Abono recibido",
+            title: "Abono por revisar",
             body: `${q.quoteNumber} · ${q.title} · $${parseFloat(input.amount).toFixed(2)} USD`,
           });
           await notifyOwner({
-            title: `Abono recibido — ${q.quoteNumber}`,
+            title: `Abono por revisar — ${q.quoteNumber}`,
             content: `
               <p><strong>Trabajo:</strong> ${q.title}</p>
-              <p><strong>Abonó:</strong> $${parseFloat(input.amount).toFixed(2)} USD</p>
+              <p><strong>Dice que abonó:</strong> $${parseFloat(input.amount).toFixed(2)} USD</p>
               ${input.paymentReference ? `<p><strong>Referencia:</strong> ${escaparHtml(input.paymentReference)}</p>` : ""}
               ${input.receiptUrl ? `<p><a href="${escaparHtml(input.receiptUrl)}">Ver comprobante</a></p>` : "<p>Sin comprobante adjunto</p>"}
               <p style="margin-top:16px"><a href="https://www.isekaiworld.co/admin?tab=finanzas">Verificar en Finanzas</a></p>
@@ -3165,16 +3151,16 @@ export const appRouter = router({
       }))
       .mutation(({ input }) => {
         const { id, ...datos } = input;
-        return editQuote(id, datos);
+        return cobro(editQuote(id, datos));
       }),
 
     setStatus: adminProcedure
       .input(z.object({ id: z.number(), status: z.enum(["draft", "sent", "partial", "paid", "cancelled"]) }))
-      .mutation(({ input }) => updateQuote(input.id, { status: input.status })),
+      .mutation(({ input }) => cobro(cambiarEstadoCotizacion(input.id, input.status))),
 
     delete: adminProcedure
       .input(z.object({ id: z.number() }))
-      .mutation(({ input }) => deleteQuote(input.id)),
+      .mutation(({ input }) => deleteQuote(input.id).catch(e => { throw new TRPCError({ code: "BAD_REQUEST", message: mensajeSeguro(e) }); })),
   }),
 
   // ─── Suscriptores (admin) ────────────────────────────────────────────────────
@@ -3860,14 +3846,22 @@ export const appRouter = router({
 
   // ─── Admin Notifications ─────────────────────────────────────────────────────
   notifications: router({
-    getAll: adminProcedure.query(() => getAdminNotifications()),
+    // Con id: solo ese aviso (o ninguno), para presentar el que abrió el enlace del teléfono. Mismo permiso que la lista
+    getAll: adminProcedure
+      .input(z.object({ id: z.number().int().positive() }).optional())
+      .query(async ({ input }) => {
+        if (!input) return getAdminNotifications();
+        const n = await getAdminNotificationById(input.id);
+        return n ? [n] : [];
+      }),
 
     unreadCount: adminProcedure.query(() => getAdminUnreadCount()),
 
     markAllRead: adminProcedure.mutation(() => markAllAdminNotificationsRead()),
 
+    // Un aviso, el que se abrió. Abrir la campana ya no llama a markAllRead
     markRead: adminProcedure
-      .input(z.object({ id: z.number() }))
+      .input(z.object({ id: z.number().int().positive() }))
       .mutation(({ input }) => markAdminNotificationRead(input.id)),
   }),
 

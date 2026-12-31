@@ -1,9 +1,9 @@
 import { randomBytes } from "crypto";
-import { and, eq, isNull, sql } from "drizzle-orm";
-import { orderItems, orders, quotes, users } from "../drizzle/schema";
-import { createAuthToken, crearAbono, createQuote, getDb, insertAdminNotification, updateOrderStatus, upsertUser } from "./db";
+import { eq, sql } from "drizzle-orm";
+import { quotes, users } from "../drizzle/schema";
+import { centavos, corregirCotizacion, crearCotizacionCobrada, cuadra, registrarPagoCotizacion, type DatosCobro, type Resolucion } from "./cobros";
+import { avisarCotizacion, createAuthToken, createQuote, guardarCotizacion, getDb, insertAdminNotification, updateOrderStatus, upsertUser } from "./db";
 import { storagePut } from "./storage";
-import { soloConsulta } from "./mantenimiento";
 import { enlaceTienda } from "./_core/apps";
 import { notifyQuoteReady, sendEmail } from "./_core/notification";
 
@@ -66,19 +66,27 @@ export async function listarEncargos() {
   if (!db) return [];
   const rows = filas<any>(await db.execute(sql`
     SELECT q.*, DATE_FORMAT(q.entregaEstimada, '%Y-%m-%d') AS entrega, o.orderNumber AS pedidoNumero, o.status AS pedidoEstado, o.amountPaid AS pedidoPagado, o.total AS pedidoTotal, o.paymentStatus AS pedidoPago,
-      (SELECT COUNT(*) FROM orderPayments p WHERE p.orderId = q.orderId AND p.status = 'pending') AS porVerificar
+      (SELECT COUNT(*) FROM orderPayments p WHERE p.orderId = q.orderId AND p.status = 'pending') AS porVerificar,
+      (SELECT COALESCE(SUM(p.amount), 0) FROM orderPayments p WHERE p.orderId = q.orderId AND p.status = 'approved') AS anotado,
+      (SELECT COUNT(*) FROM orderPayments p WHERE p.orderId = q.orderId AND p.status = 'approved' AND p.amount <= 0) AS raros
     FROM quotes q LEFT JOIN orders o ON o.id = q.orderId
     ORDER BY q.id DESC LIMIT 300`));
   return rows.map(r => {
     const total = r.orderId ? num(r.pedidoTotal) : num(r.total);
-    // Un pago completo de una vez puede dejar amountPaid en 0: manda el estado del pago
-    const pagado = r.orderId ? (r.pedidoPago === "approved" ? total : num(r.pedidoPagado)) : 0;
+    // Un pago completo de una vez puede dejar amountPaid en 0: manda el estado del pago.
+    // Lo que el cliente reportó y nadie ha revisado va aparte: todavía no es dinero cobrado
+    const pagado = r.pedidoPago === "approved" ? total : r.pedidoPago === "partial" ? num(r.pedidoPagado) : 0;
+    const porRevisar = r.pedidoPago === "verifying" || (r.pedidoPago === "pending" && num(r.pedidoPagado) > 0);
     const saldo = Math.max(0, Math.round((total - pagado) * 100) / 100);
     const vencida = r.status === "sent" && r.expiresAt && new Date(r.expiresAt).getTime() < Date.now() && pagado === 0;
     return {
       ...r,
       status: vencida ? "expired" : r.status,
-      total, pagado, saldo, porVerificar: Number(r.porVerificar ?? 0),
+      total, pagado, saldo, porVerificar: Number(r.porVerificar ?? 0) + (porRevisar ? 1 : 0),
+      /** El primer pago, enviado desde el enlace: se revisa en Pedidos. null = no dijo cuánto */
+      /** Lo pagado no está anotado cobro por cobro: ni se le suma ni se le pide más hasta conciliarlo */
+      conciliar: Boolean(r.orderId) && r.pedidoNumero != null && !cuadra({ paymentStatus: r.pedidoPago, amountPaid: r.pedidoPagado, total: r.pedidoTotal }, { aprobado: centavos(r.anotado), raros: Number(r.raros) }),
+      reportado: porRevisar ? num(r.pedidoPagado) || null : undefined,
       etapa: etapaDe(vencida ? "expired" : r.status, r.pedidoEstado ?? null, pagado, r.origen),
     };
   });
@@ -89,78 +97,49 @@ export async function crearEncargo(input: {
   customerName: string; customerPhone?: string; customerEmail?: string;
   title: string; total: number; inicialPct?: number; description?: string;
   referenceImages?: string[]; entregaEstimada?: string; expiresInDays?: number;
-  pagoInicial?: { monto: number; metodo?: string; referencia?: string; comprobante?: string };
+  pagoInicial?: { monto: number; metodo?: string; referencia?: string; comprobante?: string; resolucion?: Resolucion };
+  /** Obligatoria si trae la inicial ya pagada: la misma al reintentar, y no se crea dos veces */
+  clave?: string;
 }) {
   const db = await getDb();
   if (!db) throw new Error("Base de datos no disponible");
   if (!(input.total > 0)) throw new Error("Escribe el precio del encargo");
   const pct = Math.min(100, Math.max(1, Math.round(input.inicialPct ?? 50)));
   const inicial = Math.round(input.total * pct) / 100;
-  const cot = await createQuote({
-    customerName: input.customerName, customerPhone: input.customerPhone, customerEmail: input.customerEmail,
-    title: input.title, description: input.description, referenceImages: input.referenceImages,
-    items: [{ concepto: input.title, cantidad: 1, precio: input.total.toFixed(2) }],
-    expiresInDays: input.expiresInDays,
-    depositPercent: pct,
-    depositAmount: pct < 100 ? inicial.toFixed(2) : null,
-  });
-  if (!cot) throw new Error("No se pudo crear el encargo");
   // entregaEstimada no está en el esquema de Drizzle (se agrega al arrancar): va con SQL directo
-  if (input.entregaEstimada) await db.execute(sql`UPDATE quotes SET entregaEstimada = ${input.entregaEstimada} WHERE id = ${cot.id}`);
-  let pago = null;
-  if (input.pagoInicial && input.pagoInicial.monto > 0) pago = await registrarPagoEncargo(cot.id, input.pagoInicial);
-  return { id: cot.id, token: cot.token, quoteNumber: cot.quoteNumber, pago };
+  const guardar = async (ex: Parameters<typeof guardarCotizacion>[0]) => {
+    const cot = await guardarCotizacion(ex, {
+      customerName: input.customerName, customerPhone: input.customerPhone, customerEmail: input.customerEmail,
+      title: input.title, description: input.description, referenceImages: input.referenceImages,
+      items: [{ concepto: input.title, cantidad: 1, precio: input.total.toFixed(2) }],
+      expiresInDays: input.expiresInDays,
+      depositPercent: pct,
+      depositAmount: pct < 100 ? inicial.toFixed(2) : null,
+    });
+    if (!cot) throw new Error("No se pudo crear el encargo");
+    if (input.entregaEstimada) await ex.execute(sql`UPDATE quotes SET entregaEstimada = ${input.entregaEstimada} WHERE id = ${cot.id}`);
+    return cot;
+  };
+  if (!input.pagoInicial) {
+    const cot = await guardar(db);
+    await avisarCotizacion(cot);
+    return { id: cot.id, token: cot.token, quoteNumber: cot.quoteNumber, pago: null };
+  }
+  // Con la inicial ya pagada, el encargo y su cobro se guardan juntos: si algo falla no queda un encargo a medias
+  const { pagoInicial, clave, ...datos } = input;
+  const { cotizacion, pago } = await crearCotizacionCobrada({ clave: clave ?? "", ...pagoInicial, datos, crear: guardar });
+  if (!pago.repetido) await avisarCotizacion(cotizacion);
+  return { id: cotizacion.id, token: cotizacion.token, quoteNumber: cotizacion.quoteNumber, pago };
 }
 
 /**
  * Anota un pago que llegó por fuera del enlace (transferencia, efectivo,
  * Pago Móvil por WhatsApp). El primero crea el pedido del encargo.
  */
-export async function registrarPagoEncargo(quoteId: number, pago: { monto: number; metodo?: string; referencia?: string; comprobante?: string }) {
-  soloConsulta();
-  const db = await getDb();
-  if (!db) throw new Error("Base de datos no disponible");
-  const [q] = await db.select().from(quotes).where(eq(quotes.id, quoteId)).limit(1);
-  if (!q) throw new Error("El encargo no existe");
-  if (q.status === "cancelled") throw new Error("El encargo está cancelado");
-  const monto = Math.round(pago.monto * 100) / 100;
-  if (!(monto > 0)) throw new Error("El pago debe ser mayor que cero");
-
-  let orderId = q.orderId as number | null;
-  if (!orderId) {
-    const total = num(q.total);
-    if (monto > total + 0.01) throw new Error(`Ese pago supera el total del encargo ($${total.toFixed(2)})`);
-    const orderNumber = `IW-${Date.now()}`;
-    await db.insert(orders).values({
-      orderNumber,
-      customerName: q.customerName || "Cliente",
-      customerEmail: q.customerEmail ?? "",
-      customerPhone: q.customerPhone ?? "",
-      shippingAddress: { street: "", city: "", state: "", country: "", zip: "" },
-      subtotal: String(q.subtotal), total: String(q.total),
-      status: "pending", paymentStatus: "pending", amountPaid: "0",
-      notes: `Encargo ${q.quoteNumber}: ${q.title}`,
-    } as any);
-    const [nuevo] = await db.select({ id: orders.id }).from(orders).where(eq(orders.orderNumber, orderNumber)).limit(1);
-    if (!nuevo) throw new Error("No se pudo crear el pedido del encargo");
-    // Solo uno se queda con el encargo, aunque se registren dos pagos a la vez
-    const [res] = await db.update(quotes).set({ orderId: nuevo.id }).where(and(eq(quotes.id, quoteId), isNull(quotes.orderId))) as any;
-    if (!(res?.affectedRows ?? res?.rowsAffected)) {
-      await db.delete(orders).where(eq(orders.id, nuevo.id));
-      const [otra] = await db.select({ orderId: quotes.orderId }).from(quotes).where(eq(quotes.id, quoteId)).limit(1);
-      orderId = otra?.orderId ?? null;
-      if (!orderId) throw new Error("No se pudo registrar el pago. Inténtalo de nuevo.");
-    } else {
-      orderId = nuevo.id;
-      const lineas = Array.isArray(q.items) ? q.items : (() => { try { return JSON.parse(String(q.items ?? "[]")); } catch { return []; } })();
-      for (const l of lineas as { concepto: string; cantidad: number; precio: string }[]) {
-        await db.insert(orderItems).values({ orderId, productName: String(l.concepto).slice(0, 250), quantity: Number(l.cantidad) || 1, price: String(l.precio) } as any);
-      }
-    }
-  }
-  const r = await crearAbono({ orderId, amount: monto, method: pago.metodo, reference: pago.referencia, receiptUrl: pago.comprobante, source: "admin", autoAprobar: true }) as any;
-  if (!r.completo) await db.update(quotes).set({ status: "partial" }).where(eq(quotes.id, quoteId));
-  return { pagado: r.pagado as number, total: r.total as number, saldo: r.saldo as number, completo: Boolean(r.completo) };
+export async function registrarPagoEncargo(quoteId: number, pago: { monto: number } & DatosCobro) {
+  const { monto, ...d } = pago;
+  const r = await registrarPagoCotizacion(quoteId, monto, d);
+  return { pagado: r.pagado, total: r.total, saldo: r.saldo, completo: r.completo, repetido: r.repetido };
 }
 
 /** Mueve el encargo de etapa: es el estado de su pedido */
@@ -272,13 +251,13 @@ export async function ponerPrecioSolicitud(id: number, d: { total: number; inici
   const total = Math.round(d.total * 100) / 100;
   const inicial = Math.round(total * pct) / 100;
   const vence = new Date(Date.now() + (d.diasVigencia ?? 15) * 86400000);
-  await db.update(quotes).set({
+  await corregirCotizacion(id, {
     items: [{ concepto: q.title, cantidad: 1, precio: total.toFixed(2) }] as any,
     subtotal: total.toFixed(2), total: total.toFixed(2),
     depositPercent: pct, depositAmount: pct < 100 ? inicial.toFixed(2) : null,
     status: "sent", expiresAt: vence,
     ...(d.nota?.trim() ? { notes: d.nota.trim() } : {}),
-  } as any).where(eq(quotes.id, id));
+  }, x => (x.status !== "draft" ? "Esta solicitud ya tiene precio" : null));
   if (d.entregaEstimada) await db.execute(sql`UPDATE quotes SET entregaEstimada = ${d.entregaEstimada} WHERE id = ${id}`);
   let avisado = false;
   if (d.avisar && q.customerEmail) {
@@ -294,7 +273,7 @@ export async function misEncargos(correo: string | null) {
   const mio = correo.trim().toLowerCase();
   return todos.filter((e: any) => (e.customerEmail ?? "").trim().toLowerCase() === mio).slice(0, 30).map((e: any) => ({
     id: e.id as number, numero: e.quoteNumber as string, titulo: e.title as string, etapa: e.etapa as Etapa,
-    total: e.total as number, pagado: e.pagado as number, saldo: e.saldo as number, entrega: (e.entrega ?? null) as string | null,
+    total: e.total as number, pagado: (e.conciliar ? 0 : e.pagado) as number, saldo: e.saldo as number, enRevision: e.reportado !== undefined || e.porVerificar > 0, conciliar: e.conciliar as boolean, entrega: (e.entrega ?? null) as string | null,
     // El enlace de pago solo cuando ya tiene precio y no está cerrado
     token: e.etapa === "solicitud" || e.etapa === "cerrado" ? null : (e.token as string),
     creado: e.createdAt,

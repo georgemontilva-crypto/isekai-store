@@ -402,6 +402,8 @@ function LayoutApp() {
       <ScrollToTop />
       <WelcomeToastHandler />
       <InstalarApp />
+      {/* Número del ícono de la app del Admin = avisos sin leer de la campana */}
+      {APP === "admin" && <InsigniaApp panel />}
       <main className={`min-h-screen ${enAdmin ? "" : "eq-piel"}`}>
         <Suspense fallback={<div className="min-h-screen bg-black" />}>
           {/* Nada de la app se ve sin pasar por la puerta: correo con rol y clave, o Face ID / huella */}

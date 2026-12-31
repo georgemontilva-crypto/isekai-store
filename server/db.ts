@@ -6,7 +6,11 @@ import { sanearHtmlBlog } from "./blogHtml";
 import { notifyOwner, notifyCosplayApproved, notifyCosplayRejected, notifyCosplayActivity, sendEmail, notifyCosplayReferralEarned, notifyQuoteReady } from "./_core/notification";
 import { io } from "./_core/socket";
 import { storageDelete } from "./storage";
+import type { Tx } from "./transaccion";
+import { corregirCotizacion } from "./cobros";
+import { CobroNoValido } from "./errores";
 import { soloConsulta } from "./mantenimiento";
+import { estadoPagoConocido, problemaDeEvidencia, type EstadoPago } from "@shared/cobros";
 import { drizzle } from "drizzle-orm/mysql2";
 import {
   CartItem,
@@ -446,7 +450,7 @@ export async function createOrder(data: {
   notes?: string;
   paymentMethod?: string;
   receiptUrl?: string;
-  /** Abono recibido. Si es menor al total, el pedido queda como parcial. */
+  /** Lo que el cliente dice que pagó, sin verificar */
   amountPaid?: string;
   paymentReference?: string;
   receiptHolder?: string;
@@ -466,10 +470,13 @@ export async function createOrder(data: {
     quantity: number;
     imageUrl?: string;
   }>;
-}) {
-  const db = await getDb();
+}, tx?: Tx) {
+  // Dentro de una transacción cuando el pedido y lo que lo acompaña valen juntos o no valen
+  const db = tx ?? await getDb();
   if (!db) throw new Error("DB not available");
 
+  const no = problemaDeEvidencia(data);
+  if (no) throw new CobroNoValido(no);
   const orderNumber = `ISK-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 
   await db.insert(orders).values({
@@ -493,9 +500,10 @@ export async function createOrder(data: {
     paymentReference: data.paymentReference,
     receiptHolder: data.receiptHolder,
     status: "pending",
-    // Si el cliente ya subió su comprobante, el pago queda en verificación
+    // Lo que el cliente dice que pagó queda en verificación, con comprobante o sin él:
+    // no cuenta como cobrado hasta que alguien lo aprueba
     amountPaid: data.amountPaid,
-    paymentStatus: data.receiptUrl ? "verifying" : "pending",
+    paymentStatus: data.receiptUrl || parseFloat(data.amountPaid ?? "0") > 0 ? "verifying" : "pending",
   });
 
   const [orderResult] = await db.select().from(orders).where(eq(orders.orderNumber, orderNumber)).limit(1);
@@ -694,10 +702,12 @@ export async function deleteExpiredAuthTokens(): Promise<void> {
 export async function insertAdminNotification(data: { type: AdminNotification["type"]; title: string; body: string }): Promise<void> {
   const db = await getDb();
   if (!db) return;
-  await db.insert(adminNotifications).values(data);
+  const [res] = await db.insert(adminNotifications).values(data) as any;
+  const id = Number(res?.insertId ?? 0);
 
-  // Notificación push a los teléfonos de los administradores (app cerrada)
-  void import("./push").then(m => m.enviarPushAdmins({ titulo: data.title, cuerpo: data.body, url: "/admin", etiqueta: data.type }));
+  // Notificación push a los teléfonos de los administradores (app cerrada). Lleva el aviso: al abrirla,
+  // el panel marca ese aviso (y solo ese) como leído
+  void import("./push").then(m => m.enviarPushAdmins({ titulo: data.title, cuerpo: data.body, url: id > 0 ? `/admin?aviso=${id}` : "/admin", etiqueta: data.type }));
 
   // Aviso en vivo al panel: sin esto había que recargar para verlo
   try {
@@ -711,17 +721,36 @@ export async function insertAdminNotification(data: { type: AdminNotification["t
   }
 }
 
+/**
+ * Lo que muestra la campana: los 50 más recientes y, además, todos los que siguen sin leer (hasta 200).
+ * Así cada aviso que cuenta el número se puede abrir: con la lectura de uno en uno, uno sin leer que
+ * quedara fuera de la lista dejaría el número fijo para siempre.
+ */
 export async function getAdminNotifications(): Promise<AdminNotification[]> {
   const db = await getDb();
   if (!db) return [];
-  return db.select().from(adminNotifications).orderBy(desc(adminNotifications.createdAt)).limit(50);
+  const [recientes, sinLeer] = await Promise.all([
+    db.select().from(adminNotifications).orderBy(desc(adminNotifications.createdAt), desc(adminNotifications.id)).limit(50),
+    db.select().from(adminNotifications).where(eq(adminNotifications.read, false)).orderBy(desc(adminNotifications.createdAt), desc(adminNotifications.id)).limit(200),
+  ]);
+  const todos = new Map<number, AdminNotification>();
+  for (const n of [...sinLeer, ...recientes]) todos.set(n.id, n);
+  return Array.from(todos.values()).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() || b.id - a.id);
+}
+
+/** Un aviso por su id, o null si no existe. Sin marcarlo: leerlo no es abrirlo */
+export async function getAdminNotificationById(id: number): Promise<AdminNotification | null> {
+  const db = await getDb();
+  if (!db) throw new Error("Base de datos no disponible");
+  const [n] = await db.select().from(adminNotifications).where(eq(adminNotifications.id, id)).limit(1);
+  return n ?? null;
 }
 
 export async function getAdminUnreadCount(): Promise<number> {
   const db = await getDb();
   if (!db) return 0;
-  const rows = await db.select().from(adminNotifications).where(eq(adminNotifications.read, false));
-  return rows.length;
+  const [fila] = await db.select({ n: count() }).from(adminNotifications).where(eq(adminNotifications.read, false));
+  return Number(fila?.n ?? 0);
 }
 
 export async function markAllAdminNotificationsRead(): Promise<void> {
@@ -730,10 +759,15 @@ export async function markAllAdminNotificationsRead(): Promise<void> {
   await db.update(adminNotifications).set({ read: true });
 }
 
-export async function markAdminNotificationRead(id: number): Promise<void> {
+/**
+ * Marca UN aviso como leído. Repetirlo no cambia nada (solo toca el que sigue sin leer) y no afecta a
+ * ningún otro aviso, aunque lleguen nuevos a la vez. Devuelve si este llamado lo marcó.
+ */
+export async function markAdminNotificationRead(id: number): Promise<{ marcado: boolean }> {
   const db = await getDb();
-  if (!db) return;
-  await db.update(adminNotifications).set({ read: true }).where(eq(adminNotifications.id, id));
+  if (!db) throw new Error("Base de datos no disponible");
+  const [res] = await db.update(adminNotifications).set({ read: true }).where(and(eq(adminNotifications.id, id), eq(adminNotifications.read, false))) as any;
+  return { marcado: Number(res?.affectedRows ?? 0) > 0 };
 }
 
 // ─── Order Notifications (customer) ──────────────────────────────────────────
@@ -848,95 +882,6 @@ export async function deleteFaqItem(id: number) {
 }
 
 // ─── Payment helpers ──────────────────────────────────────────────────────────
-export async function submitOrderReceipt(
-  orderId: number,
-  data: { receiptUrl: string; paymentReference: string; receiptHolder: string }
-) {
-  soloConsulta();
-  const db = await getDb();
-  if (!db) throw new Error("DB not available");
-  await db.update(orders).set({
-    receiptUrl: data.receiptUrl,
-    paymentReference: data.paymentReference,
-    receiptHolder: data.receiptHolder,
-    paymentStatus: "verifying",
-  }).where(eq(orders.id, orderId));
-}
-
-export async function verifyOrderPayment(
-  orderId: number,
-  approved: boolean
-) {
-  soloConsulta();
-  const db = await getDb();
-  if (!db) throw new Error("DB not available");
-
-  if (!approved) {
-    await db.update(orders).set({ paymentStatus: "rejected" }).where(eq(orders.id, orderId));
-    return { completo: false };
-  }
-
-  // Verificar un pago NO significa que se pagó todo: si lo recibido es menor
-  // al total, el pedido queda como PARCIAL con su saldo pendiente. Antes se
-  // marcaba "approved" sin mirar el importe, y un abono de $8 sobre $15
-  // aparecía como pagado por completo.
-  const [pedido] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
-  if (!pedido) throw new Error("El pedido no existe");
-
-  // Todo pasa por el punto único, que además acredita la comisión
-  const r = await marcarPedidoPagado(orderId);
-  await db.update(orders).set({ status: "preparing" }).where(eq(orders.id, orderId));
-  return r;
-}
-
-export async function updateOrderPaymentStatus(orderNumber: string, paymentStatus: string) {
-  soloConsulta();
-  const db = await getDb();
-  if (!db) throw new Error("DB not available");
-  // 'paid' is Bold's conceptual status; map to 'approved' for the DB enum
-  const dbPaymentStatus = paymentStatus === "paid" ? "approved" : (paymentStatus as Order["paymentStatus"]);
-  return db.update(orders)
-    .set({
-      paymentStatus: dbPaymentStatus,
-      ...(paymentStatus === "paid" ? { status: "preparing" as Order["status"] } : {}),
-      updatedAt: new Date(),
-    })
-    .where(eq(orders.orderNumber, orderNumber));
-}
-
-export async function createManualOrder(input: {
-  customerName: string;
-  customerEmail: string;
-  customerPhone?: string;
-  userId?: number | null;
-  items: Array<{ productName: string; quantity: number; price: string }>;
-  total: string;
-  notes?: string;
-  shippingAddress?: { street: string; city: string; state: string; country: string; zip: string };
-}) {
-  soloConsulta();
-  const db = await getDb();
-  if (!db) throw new Error('DB not available');
-  const orderNumber = `IW-${Date.now()}-MAN`;
-  const itemsText = input.items.map(i => `• ${i.productName} ×${i.quantity} @ $${i.price}`).join('\n');
-  const fullNotes = [input.notes, itemsText].filter(Boolean).join('\n\n');
-  await db.insert(orders).values({
-    orderNumber,
-    userId: input.userId ?? null,
-    customerName: input.customerName,
-    customerEmail: input.customerEmail,
-    customerPhone: input.customerPhone ?? '',
-    shippingAddress: input.shippingAddress ?? { street: '', city: '', state: '', country: '', zip: '' },
-    total: input.total,
-    subtotal: input.total,
-    status: 'pending',
-    paymentStatus: 'approved',
-    notes: fullNotes,
-  });
-  const [newOrder] = await db.select().from(orders).where(eq(orders.orderNumber, orderNumber));
-  return { orderNumber, id: newOrder?.id };
-}
-
 export async function findUserByEmail(email: string) {
   const db = await getDb();
   if (!db) return null;
@@ -951,7 +896,7 @@ export async function getOrdersByPaymentStatus(paymentStatus?: string) {
   const db = await getDb();
   if (!db) return { items: [], total: 0 };
   const where = paymentStatus
-    ? eq(orders.paymentStatus, paymentStatus as Order["paymentStatus"])
+    ? eq(orders.paymentStatus, paymentStatus as EstadoPago)
     : undefined;
   const items = await db.select().from(orders).where(where).orderBy(desc(orders.createdAt)).limit(50);
   const [countResult] = await db.select({ count: sql<number>`count(*)` }).from(orders).where(where);
@@ -1060,7 +1005,7 @@ export async function getPendingOrdersCount(): Promise<number> {
 /**
  * Lo que de verdad espera al equipo, con las MISMAS reglas que la bandeja
  * «Por atender» de Pedidos (sin archivados, cancelados ni kits):
- *   · pagos: pedidos con un comprobante o un abono por revisar
+ *   · pagos: pedidos con un comprobante o un abono por revisar, o sin un estado de pago conocido
  *   · empezar: pedidos ya pagados que nadie ha empezado a preparar
  * Antes el Inicio contaba como «pago por revisar» a clientes que aún no
  * habían pagado, y avisaba de trabajo que no existía.
@@ -1071,7 +1016,8 @@ export async function resumenPendientesPedidos(): Promise<{ pagos: number; empez
   // Los pedidos que nacen de un encargo se cuentan aparte: se manejan en Encargos
   const [filas] = await db.execute(sql`
     SELECT
-      SUM(CASE WHEN o.paymentStatus = 'verifying'
+      SUM(CASE WHEN o.paymentStatus = 'verifying' OR (o.paymentStatus = 'pending' AND o.amountPaid > 0)
+                 OR (o.paymentStatus IN ('pending', 'verifying', 'approved', 'rejected', 'partial')) IS NOT TRUE
                  OR EXISTS (SELECT 1 FROM orderPayments op WHERE op.orderId = o.id AND op.status = 'pending')
                THEN 1 ELSE 0 END) AS pagos,
       SUM(CASE WHEN o.status = 'pending' AND o.paymentStatus IN ('approved', 'partial')
@@ -2215,50 +2161,6 @@ export async function getCosplayerByReferralCode(code: string) {
   return hallado ? { id: hallado.id, artisticName: hallado.artisticName, tier: hallado.tier } : null;
 }
 
-/**
- * Acredita la recompensa de una venta referida: dólares Y tickets, según el
- * tramo del total de la orden. Ambos quedan registrados en el libro mayor
- * como dos apuntes separados, para que el cosplayer vea de dónde sale cada uno.
- */
-export async function creditCashToReferrer(
-  cosplayerId: number,
-  amount: number,
-  orderNumber: string,
-  tickets: number = 0,
-) {
-  soloConsulta();
-  const db = await getDb();
-  if (!db) throw new Error("DB not available");
-
-  await db.update(cosplayers)
-    .set({ cashBalance: sql`cashBalance + ${amount}` })
-    .where(eq(cosplayers.id, cosplayerId));
-
-  await db.insert(cosplayTicketLedger).values({
-    cosplayerId,
-    amount: 0,
-    cashAmount: String(amount),
-    type: 'earned',
-    ledgerType: 'cash',
-    description: `Comisión por venta — Orden ${orderNumber}`,
-  });
-
-  if (tickets > 0) {
-    await db.update(cosplayers)
-      .set({ ticketBalance: sql`ticketBalance + ${tickets}` })
-      .where(eq(cosplayers.id, cosplayerId));
-
-    await db.insert(cosplayTicketLedger).values({
-      cosplayerId,
-      amount: tickets,
-      cashAmount: '0.00',
-      type: 'earned',
-      ledgerType: 'tickets',
-      description: `Tickets por venta — Orden ${orderNumber}`,
-    });
-  }
-}
-
 /** Los retiros de un cosplayer, para que vea en qué va cada uno */
 export async function getCashWithdrawalsOfCosplayer(cosplayerId: number) {
   const db = await getDb();
@@ -2390,7 +2292,7 @@ export async function resumenAntesDeEliminar(cosplayerId: number) {
     .where(eq(cosplayDiscountCodes.cosplayerId, cosplayerId));
 
   const pedidos = (await db.select().from(orders))
-    .filter(o => (o as any).referralCosplayerId === cosplayerId && o.paymentStatus !== "approved");
+    .filter(o => (o as any).referralCosplayerId === cosplayerId && SIN_PAGAR.some(e => e === o.paymentStatus));
 
   return {
     nombre: cp.artisticName,
@@ -2402,6 +2304,9 @@ export async function resumenAntesDeEliminar(cosplayerId: number) {
     pedidosSinPagar: pedidos.length,
   };
 }
+
+/** Los estados en los que consta que falta dinero. Uno vacío no está aquí: no se sabe */
+const SIN_PAGAR = ["pending", "verifying", "rejected", "partial"] as const;
 
 /**
  * Elimina a un cosplayer sin dejar nada colgando.
@@ -2427,12 +2332,9 @@ export async function deleteCosplayer(cosplayerId: number) {
     eq(cosplayDiscountCodes.used, false),
   ));
 
-  // Los pedidos aún sin pagar pierden la comisión: ya no hay a quién pagarla
-  const pendientes = (await db.select().from(orders))
-    .filter(o => (o as any).referralCosplayerId === cosplayerId && o.paymentStatus !== "approved");
-  for (const o of pendientes) {
-    await db.update(orders).set({ referralCosplayerId: null } as any).where(eq(orders.id, o.id));
-  }
+  // Los pedidos aún sin pagar pierden la comisión: ya no hay a quién pagarla. La condición va en
+  // la misma escritura: uno que se pague mientras tanto conserva de quién fue, y uno sin estado conocido también
+  await db.update(orders).set({ referralCosplayerId: null }).where(and(eq(orders.referralCosplayerId, cosplayerId), inArray(orders.paymentStatus, [...SIN_PAGAR])));
 
   // Sus entregas de misiones
   await db.delete(cosplaySubmissions).where(eq(cosplaySubmissions.cosplayerId, cosplayerId));
@@ -3134,8 +3036,8 @@ export async function checkReferralEligibility(userId: number | null | undefined
  * cuenta con la que inicia sesión, y el que dejó al postularse. Un cosplayer
  * que compre con el segundo pasaba desapercibido y podía usar códigos.
  */
-export async function isCosplayerEmail(email: string) {
-  const db = await getDb();
+export async function isCosplayerEmail(email: string, ex?: Pick<NonNullable<Awaited<ReturnType<typeof getDb>>>, "select">) {
+  const db = ex ?? await getDb();   // dentro de una transacción se lee con su misma conexión
   if (!db || !email) return false;
   const correo = email.trim().toLowerCase();
 
@@ -3163,7 +3065,7 @@ function nuevoTokenCotizacion() {
   return `${nanoid(24)}${nanoid(16)}`.replace(/[^a-zA-Z0-9]/g, "x").slice(0, 48);
 }
 
-export async function createQuote(data: {
+type DatosCotizacion = {
   customerName?: string;
   customerEmail?: string;
   customerPhone?: string;
@@ -3177,10 +3079,17 @@ export async function createQuote(data: {
   depositPercent?: number;
   /** Monto fijo del abono en USD. Vacío = se cobra el total. */
   depositAmount?: string | null;
-}) {
+};
+export async function createQuote(data: DatosCotizacion) {
   const db = await getDb();
   if (!db) throw new Error("DB not available");
+  const row = await guardarCotizacion(db, data);
+  await avisarCotizacion(row);
+  return row;
+}
 
+/** Solo la guarda, también dentro de una transacción. El aviso va aparte, cuando ya quedó guardada */
+export async function guardarCotizacion(db: Tx | NonNullable<Awaited<ReturnType<typeof getDb>>>, data: DatosCotizacion) {
   // El importe se calcula aquí, nunca se acepta del formulario
   const subtotal = data.items.reduce(
     (acc, i) => acc + parseFloat(i.precio || "0") * (i.cantidad || 1), 0,
@@ -3213,10 +3122,14 @@ export async function createQuote(data: {
 
   const [row] = await db.select().from(quotes).where(eq(quotes.token, token)).limit(1);
 
-  // El enlace se envía solo: al crear el pedido ya se quiere cobrar
-  if (data.customerEmail && row) {
+  return row;
+}
+
+/** El enlace se envía solo: al crear el pedido ya se quiere cobrar */
+export async function avisarCotizacion(row: typeof quotes.$inferSelect | undefined) {
+  if (row?.customerEmail) {
     try {
-      await notifyQuoteReady(data.customerEmail, data.customerName ?? "", {
+      await notifyQuoteReady(row.customerEmail, row.customerName ?? "", {
         quoteNumber: row.quoteNumber,
         title: row.title,
         total: String(row.total),
@@ -3228,8 +3141,6 @@ export async function createQuote(data: {
       console.error('[Cotización] No se pudo enviar el enlace:', e);
     }
   }
-
-  return row;
 }
 
 /** Consulta pública: solo por token, y sin exponer datos internos */
@@ -3246,16 +3157,12 @@ export async function getAllQuotes() {
   return db.select().from(quotes).orderBy(desc(quotes.id)).limit(200);
 }
 
-export async function updateQuote(id: number, data: Partial<{ status: string; orderId: number }>) {
-  const db = await getDb();
-  if (!db) return;
-  await db.update(quotes).set(data).where(eq(quotes.id, id));
-}
-
+/** Solo sin pedido: con uno, el enlace es por donde el cliente paga lo que falta (cancélala en su lugar) */
 export async function deleteQuote(id: number) {
   const db = await getDb();
   if (!db) return;
-  await db.delete(quotes).where(eq(quotes.id, id));
+  const [r] = await db.delete(quotes).where(and(eq(quotes.id, id), isNull(quotes.orderId)));
+  if (!r.affectedRows) throw new Error("Este encargo ya tiene un pedido: no se elimina, se cancela");
 }
 
 /**
@@ -3331,7 +3238,7 @@ export async function getTransactions(opts?: { estado?: string; limit?: number }
 /** Resumen de dinero: cobrado, por verificar y pendiente */
 export async function getFinanceSummary() {
   const db = await getDb();
-  if (!db) return { cobrado: 0, porVerificar: 0, pendiente: 0, parcial: 0, cantidadPorVerificar: 0 };
+  if (!db) return { cobrado: 0, porVerificar: 0, pendiente: 0, parcial: 0, cantidadPorVerificar: 0, sinEstado: 0 };
 
   const [resetRow] = await db.select().from(siteSettings).where(eq(siteSettings.key, 'revenue_reset_at')).limit(1);
   const resetAt = resetRow?.value ? new Date(resetRow.value) : null;
@@ -3339,7 +3246,7 @@ export async function getFinanceSummary() {
 
   const todas = await db.select().from(orders).where(desdeCorte);
 
-  let cobrado = 0, porVerificar = 0, pendiente = 0, parcial = 0, cantidadPorVerificar = 0;
+  let cobrado = 0, porVerificar = 0, pendiente = 0, parcial = 0, cantidadPorVerificar = 0, sinEstado = 0;
 
   for (const o of todas) {
     const total = parseFloat(o.total as any) || 0;
@@ -3362,7 +3269,9 @@ export async function getFinanceSummary() {
         if (pagado > 0 && pagado < total) pendiente += total - pagado;
         cantidadPorVerificar++;
         break;
-      default: pendiente += total;
+      case 'pending': case 'rejected': pendiente += total; break;
+      // Vacío o desconocido: no se sabe si se cobró, así que no entra en ninguna suma. Solo se cuenta
+      default: sinEstado++;
     }
   }
 
@@ -3371,39 +3280,8 @@ export async function getFinanceSummary() {
     porVerificar: Math.round(porVerificar * 100) / 100,
     pendiente: Math.round(pendiente * 100) / 100,
     parcial: Math.round(parcial * 100) / 100,
-    cantidadPorVerificar,
+    cantidadPorVerificar, sinEstado,
   };
-}
-
-/**
- * Elimina un pedido y sus líneas. Se usa para limpiar duplicados o pruebas.
- *
- * Si el pedido no estaba cancelado, primero devuelve el stock reservado: de lo
- * contrario esas unidades quedarían descontadas para siempre sin venta detrás.
- */
-export async function deleteOrder(id: number) {
-  soloConsulta();
-  const db = await getDb();
-  if (!db) return { ok: false };
-
-  const pedido = await getOrderById(id);
-  if (!pedido) return { ok: false };
-
-  if ((pedido as any).status !== 'cancelled') {
-    const lineas = (((pedido as any).items) ?? [])
-      .filter((i: any) => i.productId)
-      .map((i: any) => ({ productId: i.productId, variantId: i.variantId ?? null, quantity: i.quantity }));
-    if (lineas.length) {
-      try {
-        const { devolverStock } = await import('./orderValidation');
-        await devolverStock(lineas);
-      } catch (e) { console.error('[Pedido] No se pudo devolver el stock al eliminar:', e); }
-    }
-  }
-
-  await db.delete(orderItems).where(eq(orderItems.orderId, id));
-  await db.delete(orders).where(eq(orders.id, id));
-  return { ok: true };
 }
 
 /**
@@ -3425,13 +3303,6 @@ export async function editQuote(id: number, data: {
   depositPercent?: number;
   expiresInDays?: number;
 }) {
-  const db = await getDb();
-  if (!db) throw new Error("DB not available");
-
-  const [actual] = await db.select().from(quotes).where(eq(quotes.id, id)).limit(1);
-  if (!actual) throw new Error("La cotización no existe");
-  if (actual.status === "paid") throw new Error("No se puede editar una cotización ya pagada");
-
   const cambios: any = {};
   if (data.customerName !== undefined) cambios.customerName = data.customerName;
   if (data.customerEmail !== undefined) cambios.customerEmail = data.customerEmail;
@@ -3457,183 +3328,7 @@ export async function editQuote(id: number, data: {
       : null;
   }
 
-  await db.update(quotes).set(cambios).where(eq(quotes.id, id));
-  const [nueva] = await db.select().from(quotes).where(eq(quotes.id, id)).limit(1);
-  return nueva;
-}
-
-/**
- * Registra un abono sobre un pedido.
- *
- * Suma al importe ya pagado y ajusta el estado solo: si con este abono se
- * completa el total, el pedido pasa a cobrado; si no, queda como parcial.
- * Antes solo se podía cambiar el estado a mano, sin llevar la cuenta del
- * dinero recibido.
- */
-export async function registrarAbono(orderId: number, monto: number, nota?: string, pago?: { metodo?: string; referencia?: string; comprobante?: string }) {
-  soloConsulta();
-  const db = await getDb();
-  if (!db) throw new Error("DB not available");
-
-  const [pedido] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
-  if (!pedido) throw new Error("El pedido no existe");
-
-  const total = parseFloat(pedido.total as any) || 0;
-  const yaPagado = parseFloat((pedido.amountPaid as any) ?? "0") || 0;
-  const nuevoPagado = Math.round((yaPagado + monto) * 100) / 100;
-
-  if (monto <= 0) throw new Error("El abono debe ser mayor que cero");
-  if (nuevoPagado > total + 0.01) {
-    throw new Error(`Ese abono supera el saldo pendiente ($${(total - yaPagado).toFixed(2)})`);
-  }
-
-  const completo = nuevoPagado >= total - 0.01;
-
-  // Queda como pago verificado: así aparece en Finanzas → movimientos del mes
-  await db.insert(orderPayments).values({
-    orderId, amount: monto.toFixed(2), method: pago?.metodo ?? null, reference: pago?.referencia ?? (nota ? nota.slice(0, 250) : null),
-    receiptUrl: pago?.comprobante ?? null, status: "approved", source: "admin",
-  });
-  await db.update(orders).set({
-    amountPaid: nuevoPagado.toFixed(2),
-    notes: nota
-      ? `${pedido.notes ? pedido.notes + " · " : ""}Abono $${monto.toFixed(2)}: ${nota}`
-      : pedido.notes,
-  }).where(eq(orders.id, orderId));
-
-  // El estado y la comisión los fija el punto único
-  await marcarPedidoPagado(orderId, { montoPagado: nuevoPagado });
-
-  return {
-    pagado: nuevoPagado,
-    total,
-    saldo: Math.max(0, Math.round((total - nuevoPagado) * 100) / 100),
-    completo,
-    /** Si ya estaba cobrado, la comisión ya se pagó y no debe repetirse */
-    yaEstabaAprobado: pedido.paymentStatus === "approved",
-  };
-}
-
-// ─── Abonos ───────────────────────────────────────────────────────────────────
-
-/** Registra un abono con su comprobante. Queda pendiente hasta que lo apruebes. */
-export async function crearAbono(data: {
-  orderId: number;
-  amount: number;
-  method?: string;
-  reference?: string;
-  holder?: string;
-  receiptUrl?: string;
-  source?: string;
-  /** Si es del admin, se da por aprobado y suma de inmediato */
-  autoAprobar?: boolean;
-}) {
-  soloConsulta();
-  const db = await getDb();
-  if (!db) throw new Error("DB not available");
-
-  const [pedido] = await db.select().from(orders).where(eq(orders.id, data.orderId)).limit(1);
-  if (!pedido) throw new Error("El pedido no existe");
-
-  const total = parseFloat(pedido.total as any) || 0;
-  const yaPagado = parseFloat((pedido.amountPaid as any) ?? "0") || 0;
-  const saldo = Math.round((total - yaPagado) * 100) / 100;
-
-  if (data.amount <= 0) throw new Error("El abono debe ser mayor que cero");
-  if (saldo <= 0.01) throw new Error("Este pedido ya está pagado por completo");
-  if (data.amount > saldo + 0.01) {
-    throw new Error(`Ese monto supera el saldo pendiente ($${saldo.toFixed(2)})`);
-  }
-
-  await db.insert(orderPayments).values({
-    orderId: data.orderId,
-    amount: data.amount.toFixed(2),
-    method: data.method,
-    reference: data.reference,
-    holder: data.holder,
-    receiptUrl: data.receiptUrl,
-    source: data.source ?? "cliente",
-    status: data.autoAprobar ? "approved" : "pending",
-  });
-
-  // Un abono del cliente NO suma hasta que se verifica: igual que el primer
-  // pago, primero se comprueba que el dinero llegó.
-  if (data.autoAprobar) {
-    return aplicarAbono(data.orderId, data.amount);
-  }
-
-  return { pendiente: true, saldo, total };
-}
-
-/** Suma el abono al pedido y ajusta su estado */
-export async function aplicarAbono(orderId: number, monto: number) {
-  soloConsulta();
-  const db = await getDb();
-  if (!db) throw new Error("DB not available");
-
-  // La suma la hace la base: con dos abonos aprobados a la vez, antes uno de
-  // los dos se perdía porque ambos partían del mismo saldo.
-  const [previo] = await db.select({ paymentStatus: orders.paymentStatus }).from(orders).where(eq(orders.id, orderId)).limit(1);
-  if (!previo) throw new Error("El pedido no existe");
-  await db.update(orders).set({ amountPaid: sql`COALESCE(${orders.amountPaid}, 0) + ${monto.toFixed(2)}` }).where(eq(orders.id, orderId));
-
-  const [pedido] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
-  const total = parseFloat(pedido.total as any) || 0;
-  const nuevoPagado = parseFloat((pedido.amountPaid as any) ?? "0") || 0;
-  const completo = nuevoPagado >= total - 0.01;
-  const yaEstabaAprobado = previo.paymentStatus === "approved";
-
-  await marcarPedidoPagado(orderId, { montoPagado: nuevoPagado });
-
-  // La cotización asociada sigue el mismo destino que su pedido
-  if (completo) {
-    await db.update(quotes).set({ status: "paid" }).where(eq(quotes.orderId, orderId));
-  }
-
-  return {
-    orderId,
-    pagado: nuevoPagado,
-    total,
-    saldo: Math.max(0, Math.round((total - nuevoPagado) * 100) / 100),
-    completo,
-    yaEstabaAprobado,
-    pendiente: false,
-  };
-}
-
-/** Aprueba un abono pendiente y lo suma al pedido */
-export async function aprobarAbono(abonoId: number) {
-  soloConsulta();
-  const db = await getDb();
-  if (!db) throw new Error("DB not available");
-
-  const [abono] = await db.select().from(orderPayments).where(eq(orderPayments.id, abonoId)).limit(1);
-  if (!abono) throw new Error("El abono no existe");
-  // Solo se suma si ESTE toque es el que lo aprueba (dos toques seguidos, o dos
-  // paneles abiertos, lo sumaban dos veces)
-  const [res] = await db.update(orderPayments).set({ status: "approved" })
-    .where(and(eq(orderPayments.id, abonoId), sql`${orderPayments.status} <> 'approved'`)) as any;
-  if (!filasAfectadas(res)) throw new Error("Ese abono ya fue aprobado");
-  return aplicarAbono(abono.orderId, parseFloat(abono.amount as any));
-}
-
-export async function rechazarAbono(abonoId: number) {
-  soloConsulta();
-  const db = await getDb();
-  if (!db) return;
-  // Un abono aprobado ya se sumó al pedido: rechazarlo después dejaba el dinero contado
-  const [res] = await db.update(orderPayments).set({ status: "rejected" })
-    .where(and(eq(orderPayments.id, abonoId), sql`${orderPayments.status} <> 'approved'`)) as any;
-  if (!filasAfectadas(res)) throw new Error("Ese abono ya fue aprobado y está sumado al pedido");
-}
-
-/** Abonos de un pedido, para ver el historial completo */
-export async function getAbonos(orderId: number) {
-  const db = await getDb();
-  if (!db) return [];
-  return db.select().from(orderPayments)
-    .where(eq(orderPayments.orderId, orderId))
-    .orderBy(desc(orderPayments.id));
+  return corregirCotizacion(id, cambios, q => (["paid", "partial", "verifying"].includes(q.status) ? "No se puede editar una cotización pagada o con un pago por revisar" : null));
 }
 
 /** Abonos esperando verificación, para el panel */
@@ -3738,93 +3433,6 @@ export async function resumenFeedback() {
 }
 
 /**
- * ÚNICO punto por el que un pedido pasa a estar pagado.
- *
- * Antes había cinco sitios distintos que ponían un pedido en "approved", y
- * cada uno tenía que acordarse de acreditar la comisión del cosplayer. Bastaba
- * con que uno lo olvidara para que alguien se quedara sin su dinero sin que
- * nadie lo notara — que es justo lo que pasó.
- *
- * Ahora todos pasan por aquí: se fija el estado y, si el pedido queda
- * cubierto, se paga la comisión en el mismo acto. Es seguro llamarla dos
- * veces: la comisión solo se acredita si no estaba ya en el libro.
- */
-export async function marcarPedidoPagado(
-  orderId: number,
-  opciones: { montoPagado?: number; forzarCompleto?: boolean } = {},
-) {
-  soloConsulta();
-  const db = await getDb();
-  if (!db) throw new Error("DB not available");
-
-  const [pedido] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
-  if (!pedido) throw new Error("El pedido no existe");
-
-  const total = parseFloat(pedido.total as any) || 0;
-  const pagado = opciones.montoPagado ?? (parseFloat((pedido.amountPaid as any) ?? "0") || 0);
-
-  // Sin abonos registrados se entiende que se pagó de una vez
-  const completo = opciones.forzarCompleto || pagado <= 0 || pagado >= total - 0.01;
-
-  await db.update(orders).set({
-    paymentStatus: completo ? "approved" : "partial",
-  }).where(eq(orders.id, orderId));
-
-  let comisionPagada = 0;
-
-  if (completo && (pedido as any).referralCosplayerId) {
-    /**
-     * Última barrera: aunque el pedido llegue con cosplayer asignado, no se
-     * paga si quien compró es del Guild. Entre ellos no se dan comisiones, ni
-     * pueden usar su propio código. La comprobación se repite aquí porque el
-     * pedido pudo crearse por una vía que no la hiciera.
-     */
-    if (pedido.customerEmail && await isCosplayerEmail(pedido.customerEmail)) {
-      console.warn(`[Comisiones] ${pedido.orderNumber}: el comprador es del Guild, no se paga comisión`);
-      return {
-        completo,
-        pagado,
-        total,
-        saldo: Math.max(0, Math.round((total - pagado) * 100) / 100),
-        comisionPagada: 0,
-      };
-    }
-
-    // Se comprueba en el libro para no pagar dos veces el mismo pedido
-    // (Se busca solo ese pedido: antes se traía el libro ENTERO en cada
-    // aprobación de pago, y con el tiempo eso hacía lento el panel.)
-    const libro = await db.select({ id: cosplayTicketLedger.id }).from(cosplayTicketLedger)
-      .where(and(
-        eq(cosplayTicketLedger.type, "earned"),
-        sql`UPPER(${cosplayTicketLedger.description}) LIKE ${"%" + pedido.orderNumber.toUpperCase() + "%"}`,
-      ))
-      .limit(1);
-    const yaPagado = libro.length > 0;
-
-    if (!yaPagado) {
-      const comision = getReferralCash(total);
-      const tickets = getReferralTickets(total);
-      try {
-        await creditCashToReferrer((pedido as any).referralCosplayerId, comision, pedido.orderNumber, tickets);
-        comisionPagada = comision;
-
-        await avisarComisionCosplayer((pedido as any).referralCosplayerId, comision, tickets, { id: pedido.id, orderNumber: pedido.orderNumber, total });
-      } catch (e) {
-        console.error(`[Comisiones] No se pudo acreditar ${pedido.orderNumber}:`, e);
-      }
-    }
-  }
-
-  return {
-    completo,
-    pagado,
-    total,
-    saldo: Math.max(0, Math.round((total - pagado) * 100) / 100),
-    comisionPagada,
-  };
-}
-
-/**
  * Aviso al cosplayer de que ganó una comisión: queda en sus notificaciones
  * de la web (la campanita), le llega al teléfono si activó los avisos y
  * recibe un correo. Ninguno de los tres frena el pago si falla.
@@ -3855,140 +3463,6 @@ export async function avisarComisionCosplayer(
   } catch (e) {
     console.warn("[Comisiones] aviso:", e);
   }
-}
-
-/**
- * Revisa las comisiones de referido y paga las que falten.
- *
- * Un pedido genera comisión cuando está aprobado y tiene cosplayer asignado.
- * Si por cualquier motivo el pago no llegó a acreditarse —un fallo al
- * aprobar, una aprobación por otra vía, un error puntual— el dinero queda
- * debiéndose sin que nadie lo note. Esto compara los pedidos con el libro de
- * movimientos y salda la diferencia.
- */
-/**
- * Por qué un pedido con código de cosplayer NO lleva comisión, o null si sí
- * la lleva. Es la misma regla que aplica marcarPedidoPagado al pagarla; aquí
- * se usa para explicarla en el panel en vez de responder «0 acreditadas».
- */
-async function motivoSinComision(pedido: { customerEmail: string | null; referralCosplayerId?: number | null }): Promise<string | null> {
-  const db = await getDb();
-  if (!db) return "Base de datos no disponible";
-  const id = pedido.referralCosplayerId;
-  if (!id) return "El pedido no tiene cosplayer";
-  const [c] = await db.select({ id: cosplayers.id }).from(cosplayers).where(eq(cosplayers.id, id)).limit(1);
-  if (!c) return "El cosplayer de ese código ya no existe en el Guild";
-  if (pedido.customerEmail && await isCosplayerEmail(pedido.customerEmail)) return "Quien compró es del Guild: entre cosplayers no se pagan comisiones";
-  return null;
-}
-
-export async function revisarComisiones(soloMirar = true) {
-  if (!soloMirar) soloConsulta();
-  const db = await getDb();
-  if (!db) return { pendientes: [], pagadas: 0, total: 0, noPagadas: [] as { orderNumber: string; motivo: string }[] };
-
-  const aprobados = (await db.select().from(orders))
-    .filter(o => o.paymentStatus === "approved" && (o as any).referralCosplayerId);
-
-  const libro = await db.select().from(cosplayTicketLedger);
-  // El número de pedido va dentro de la descripción, no en columna propia
-  const yaPagados = new Set(
-    libro
-      .filter(l => l.type === "earned")
-      .map(l => (l.description ?? "").match(/(?:ISK|IW)-[A-Z0-9-]+/i)?.[0]?.toUpperCase())
-      .filter(Boolean) as string[],
-  );
-
-  const pendientes = aprobados.filter(o => !yaPagados.has(o.orderNumber.toUpperCase()));
-  const nombres = new Map((await db.select({ id: cosplayers.id, nombre: cosplayers.artisticName }).from(cosplayers)).map(c => [c.id, c.nombre]));
-
-  const detalle = await Promise.all(pendientes.map(async o => {
-    const total = parseFloat(o.total as any) || 0;
-    const cosplayerId = (o as any).referralCosplayerId as number;
-    return {
-      orderNumber: o.orderNumber,
-      cliente: o.customerName,
-      total,
-      cosplayerId,
-      cosplayer: nombres.get(cosplayerId) ?? null,
-      comision: getReferralCash(total),
-      tickets: getReferralTickets(total),
-      // Si no se puede pagar, por qué (se muestra en el panel)
-      motivo: await motivoSinComision(o as any),
-    };
-  }));
-  const pagables = detalle.filter(d => !d.motivo);
-  const totalPagable = Math.round(pagables.reduce((a, d) => a + d.comision, 0) * 100) / 100;
-
-  if (soloMirar) return { pendientes: detalle, pagadas: 0, total: totalPagable, noPagadas: [] };
-
-  let pagadas = 0;
-  const noPagadas: { orderNumber: string; motivo: string }[] = detalle.filter(d => d.motivo).map(d => ({ orderNumber: d.orderNumber, motivo: d.motivo! }));
-  for (const d of pagables) {
-    try {
-      const pedido = aprobados.find(o => o.orderNumber === d.orderNumber);
-      if (!pedido) continue;
-      const r = await marcarPedidoPagado(pedido.id, { forzarCompleto: true });
-      if (r.comisionPagada > 0) pagadas++;
-      else noPagadas.push({ orderNumber: d.orderNumber, motivo: "No se pudo acreditar: revisa el registro del servidor" });
-    } catch (e: any) {
-      console.error(`[Comisiones] No se pudo pagar ${d.orderNumber}:`, e);
-      noPagadas.push({ orderNumber: d.orderNumber, motivo: `No se pudo acreditar: ${e?.message ?? "error"}` });
-    }
-  }
-
-  return { pendientes: detalle, pagadas, total: totalPagable, noPagadas };
-}
-
-/**
- * Quita de la lista un pedido cuya comisión no se va a pagar (comprador del
- * Guild, cosplayer que ya no existe): se le quita el cosplayer al pedido.
- * Solo para los que no se pueden pagar.
- */
-export async function descartarComision(orderNumber: string) {
-  soloConsulta();
-  const db = await getDb();
-  if (!db) throw new Error("Base de datos no disponible");
-  const [pedido] = await db.select().from(orders).where(eq(orders.orderNumber, orderNumber)).limit(1);
-  if (!pedido) throw new Error("El pedido no existe");
-  const motivo = await motivoSinComision(pedido as any);
-  if (!motivo) throw new Error("Esa comisión sí se puede pagar: usa «Acreditar»");
-  const nota = `[Comisión descartada: ${motivo}]`;
-  await db.update(orders).set({ referralCosplayerId: null, notes: pedido.notes ? `${pedido.notes}\n${nota}` : nota } as any).where(eq(orders.id, pedido.id));
-  return { ok: true, motivo };
-}
-
-/**
- * Revisión periódica de comisiones.
- *
- * Un pedido puede quedar aprobado por varias vías —verificar el pago,
- * registrar un abono, confirmarlo desde finanzas— y basta con que una de
- * ellas olvide acreditar la comisión para que el cosplayer se quede sin su
- * dinero sin que nadie lo note. En lugar de confiar en que todas lo hagan
- * bien, aquí se comprueba cada pocos minutos y se salda lo que falte.
- *
- * Es seguro repetirla: solo paga lo que no tiene apunte en el libro.
- */
-export function iniciarRevisionComisiones() {
-  return;   // en mantenimiento no se acredita nada
-  const CADA = 5 * 60 * 1000;
-
-  const revisar = async () => {
-    try {
-      const r = await revisarComisiones(false);
-      if (r.pagadas > 0) {
-        console.log(`[Comisiones] Acreditadas ${r.pagadas} comisiones pendientes ($${r.total})`);
-      }
-    } catch (e) {
-      console.error("[Comisiones] Fallo en la revisión periódica:", e);
-    }
-  };
-
-  // Al arrancar, con margen para que la base esté lista
-  setTimeout(() => { void revisar(); }, 25_000);
-  setInterval(() => { void revisar(); }, CADA);
-
-  console.log("[Comisiones] Revisión automática activada (cada 5 minutos)");
 }
 
 /**
@@ -4076,7 +3550,7 @@ export async function ventasPorMes(meses = 12) {
       } else if (o.paymentStatus === "partial") {
         actual.ingresos += pagado;
         actual.pendiente += Math.max(0, total - pagado);
-      } else {
+      } else if (estadoPagoConocido(o.paymentStatus)) {
         actual.pendiente += total;
       }
     }
@@ -4192,6 +3666,13 @@ export async function aplicarCuponACotizacion(token: string, codigo: string) {
   const { conCandado } = await import("./candado");
   return conCandado("cupones-cotizacion", () => aplicarCupon(token, codigo));
 }
+/** El descuento solo entra si la cotización sigue como se leyó y nadie la ha pagado. Si no, el código queda libre otra vez */
+async function ponerDescuento(cot: typeof quotes.$inferSelect, codigo: CodigoDelPedido, porcentaje: number, total: number) {
+  try {
+    await corregirCotizacion(cot.id, { couponCode: codigo.code, couponPercent: porcentaje, total: total.toFixed(2) },
+      q => (q.couponCode || String(q.total) !== String(cot.total) || q.status !== cot.status ? "La cotización cambió mientras aplicabas el cupón. Recarga la página" : null));
+  } catch (e) { await liberarCodigo(codigo).catch(() => {}); throw e; }
+}
 async function aplicarCupon(token: string, codigo: string) {
   const db = await getDb();
   if (!db) throw new Error("DB no disponible");
@@ -4222,11 +3703,7 @@ async function aplicarCupon(token: string, codigo: string) {
 
     // Se aparta como en la tienda, por si a la vez lo usan en el checkout
     if (!(await reservarCodigo({ tipo: 'cosplay', id: dcto.id, code: limpio }))) throw new Error("Ese descuento ya se usó");
-    await db.update(quotes).set({
-      couponCode: limpio,
-      couponPercent: pct,
-      total: nuevo.toFixed(2),
-    }).where(eq(quotes.id, cot.id));
+    await ponerDescuento(cot, { tipo: 'cosplay', id: dcto.id, code: limpio }, pct, nuevo);
 
     return {
       totalAnterior: total,
@@ -4262,11 +3739,7 @@ async function aplicarCupon(token: string, codigo: string) {
   const nuevoTotal = Math.round(total * (1 - porcentaje / 100) * 100) / 100;
 
   if (!(await reservarCodigo({ tipo: 'tarjeta', id: card.id, code: limpio }))) throw new Error("Ese cupón ya se usó");
-  await db.update(quotes).set({
-    couponCode: limpio,
-    couponPercent: Math.round(porcentaje),
-    total: nuevoTotal.toFixed(2),
-  }).where(eq(quotes.id, cot.id));
+  await ponerDescuento(cot, { tipo: 'tarjeta', id: card.id, code: limpio }, Math.round(porcentaje), nuevoTotal);
 
   const abono = Math.round(nuevoTotal * ((cot.depositPercent ?? 100) / 100) * 100) / 100;
 
@@ -4311,3 +3784,6 @@ export async function moverCategoria(id: number, direccion: "arriba" | "abajo") 
   await db.update(categories).set({ sortOrder: b.sortOrder ?? j + 1 }).where(eq(categories.id, a.id));
   await db.update(categories).set({ sortOrder: a.sortOrder ?? i + 1 }).where(eq(categories.id, b.id));
 }
+
+// Los cobros y las comisiones viven en cobros.ts; se exportan aquí para quien ya los usaba
+export { submitOrderReceipt, verifyOrderPayment, registrarAbono, crearAbono, aprobarAbono, rechazarAbono, getAbonos, dineroDe, borrarPedido, revisarComisiones, descartarComision, iniciarRevisionComisiones } from "./cobros";

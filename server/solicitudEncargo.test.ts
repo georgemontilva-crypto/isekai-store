@@ -14,6 +14,7 @@ describe.skipIf(!URL_PRUEBAS)("solicitud de encargo desde la tienda", () => {
     e = await import("./encargos");
     db = await (await import("./db")).getDb();
     await e.asegurarColumnasEncargos();
+    await (await import("./cobros.fixture")).abrirCobrosDePrueba();
   });
   afterAll(async () => {
     if (!db) return;
@@ -67,7 +68,7 @@ describe.skipIf(!URL_PRUEBAS)("solicitud de encargo desde la tienda", () => {
     expect(mios.find(q => q.titulo === `Casco ${m}`)).toMatchObject({ etapa: "por_cobrar", total: 80, token: y.token });
     expect(mios.find(q => q.titulo === `Espada ${m}`)).toMatchObject({ etapa: "solicitud", token: null }); // sin precio no hay enlace de pago
     // y se cobra como cualquier encargo
-    const p = await e.registrarPagoEncargo(x.id, { monto: 40, metodo: "pago_movil" });
+    const p = await e.registrarPagoEncargo(x.id, { clave: `${m}-pago`, monto: 40, metodo: "pago_movil" });
     expect(p).toMatchObject({ pagado: 40, saldo: 40 });
   });
 });

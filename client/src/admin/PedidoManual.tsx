@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { Panel, dinero } from "./ui";
+import { AvisoParecido, motivoDe, parecidoDe, useClaveDeCobro, type Parecido } from "./cobro";
 
 /**
  * Nueva venta → Producto de la tienda: ventas por WhatsApp, Instagram o en
@@ -44,16 +45,20 @@ export default function PedidoManual({ alCrear, alCerrar }: { alCrear: (numero: 
   const conCodigo = ((cosplayers.data ?? []) as { id: number; artisticName: string; referralCode: string | null; isActive: boolean }[]).filter(c => c.referralCode && c.isActive !== false);
 
   const total = useMemo(() => articulos.reduce((a, i) => a + (parseFloat(i.price) || 0) * i.quantity, 0), [articulos]);
+  const { clave, renovar } = useClaveDeCobro("venta");
+  const [ref, setRef] = useState("");
+  const [parecido, setParecido] = useState<Parecido>(null);
   const crear = trpc.orders.createManual.useMutation({
     onSuccess: r => {
-      toast.success(`Pedido ${r.orderNumber} creado. Le enviamos el resumen a ${correo.trim()}.`);
+      renovar();
+      toast.success(r.repetido ? `Esa venta ya estaba guardada como ${r.orderNumber}: no se creó otra.` : `Pedido ${r.orderNumber} creado. Le enviamos el resumen a ${correo.trim()}.`);
       void utils.orders.invalidate();
       reiniciar(); setAbierto(false); alCrear(r.orderNumber);
     },
-    onError: e => { let m = e.message; try { m = JSON.parse(m)[0]?.message ?? m; } catch { /* texto */ } toast.error(m); },
+    onError: (e, x) => { const p = parecidoDe(e, resolver => crear.mutate({ ...x, resolver })); if (p) { setParecido(p); return; } let m = e.message; try { m = JSON.parse(m)[0]?.message ?? m; } catch { /* texto */ } toast.error(m); if (motivoDe(e) === "clave") { renovar(); void utils.orders.invalidate(); } },
   });
 
-  const reiniciar = () => { setCorreo(""); setNombre(""); setTelefono(""); setUserId(undefined); setArticulos([{ ...VACIO }]); setPago("pending"); setAbono(""); setMetodo(""); setReferido(""); setNotas(""); };
+  const reiniciar = () => { setCorreo(""); setNombre(""); setTelefono(""); setUserId(undefined); setArticulos([{ ...VACIO }]); setPago("pending"); setAbono(""); setMetodo(""); setRef(""); setParecido(null); setReferido(""); setNotas(""); };
   const cambiar = (i: number, campo: keyof Articulo, v: string | number) => setArticulos(a => a.map((x, j) => {
     if (j !== i) return x;
     const nuevo = { ...x, [campo]: v };
@@ -70,15 +75,15 @@ export default function PedidoManual({ alCrear, alCerrar }: { alCrear: (numero: 
     if (items.length === 0 || items.some(a => !(parseFloat(a.price) > 0))) return toast.error("Cada artículo necesita nombre y precio");
     if (pago === "partial" && !(parseFloat(abono) > 0 && parseFloat(abono) < total)) return toast.error(`El abono debe ser mayor que 0 y menor que ${dinero(total)}`);
     crear.mutate({
-      customerName: nombre.trim(), customerEmail: correo.trim(), customerPhone: telefono.trim() || undefined, userId,
+      clave, customerName: nombre.trim(), customerEmail: correo.trim(), customerPhone: telefono.trim() || undefined, userId,
       items: items.map(a => ({ productName: a.productName.trim(), quantity: a.quantity, price: (parseFloat(a.price) || 0).toFixed(2) })),
       total: total.toFixed(2), paymentStatus: pago, amountPaid: pago === "partial" ? (parseFloat(abono) || 0).toFixed(2) : undefined,
-      paymentMethod: pago !== "pending" ? metodo || undefined : undefined, referralCode: referido || undefined, notes: notas.trim() || undefined,
+      paymentMethod: pago !== "pending" ? metodo || undefined : undefined, paymentReference: pago !== "pending" ? ref.trim() || undefined : undefined, referralCode: referido || undefined, notes: notas.trim() || undefined,
     });
   };
 
   return (
-    <Panel title="Nueva venta · producto de la tienda" lead="El cliente recibe el resumen por correo. Si ya pagó, el pedido entra directo a preparar." action={<button type="button" className="pa-accion" onClick={() => { reiniciar(); setAbierto(false); }}>Cancelar</button>}>
+    <Panel title="Nueva venta · producto de la tienda" lead="El cliente recibe el resumen por correo. Si ya pagó, el pedido entra directo a preparar." action={<button type="button" className="pa-accion" onClick={() => { renovar(); reiniciar(); setAbierto(false); }}>Cancelar</button>}>
       <form className="form pm" onSubmit={enviar} noValidate>
         <fieldset className="pm-grupo">
           <legend className="ped__sub">Cliente</legend>
@@ -141,6 +146,9 @@ export default function PedidoManual({ alCrear, alCerrar }: { alCrear: (numero: 
                 {METODOS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
               </select></label>
           )}
+          {pago !== "pending" && metodo !== "efectivo" && (
+            <label className="field"><span className="field__label">Referencia del pago (si la tiene)</span><input value={ref} onChange={e => setRef(e.target.value)} maxLength={250} /></label>
+          )}
         </fieldset>
 
         <fieldset className="pm-grupo">
@@ -155,6 +163,7 @@ export default function PedidoManual({ alCrear, alCerrar }: { alCrear: (numero: 
             <textarea rows={2} value={notas} onChange={e => setNotas(e.target.value)} maxLength={500} placeholder="Ej: entrega en el Fest, retira en tienda" /></label>
         </fieldset>
 
+        <AvisoParecido aviso={parecido} alCerrar={() => setParecido(null)} />
         <button className="btn" type="submit" disabled={crear.isPending}>{crear.isPending ? "Creando…" : `Crear pedido · ${dinero(total)}`}</button>
       </form>
     </Panel>

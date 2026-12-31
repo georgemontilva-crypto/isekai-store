@@ -13,3 +13,13 @@ export const ERROR_GENERICO = "No se pudo completar. Intenta de nuevo en un mome
 export const mensajeSeguro = (e: any): string => (esDeBase(e) ? ERROR_GENERICO : String(e?.message ?? ERROR_GENERICO));
 /** Para el registro */
 export const resumenDe = (e: any): string => (esDeBase(e) ? `mysql=${errnoDe(e) ?? "?"}` : String(e?.message ?? e).slice(0, 200));
+
+/** Por qué no se hizo un cobro, para que el panel sepa qué ofrecer: recargar, confirmar o renovar la clave */
+export type MotivoCobro = "clave" | "revision" | "parecido" | "conciliar";
+/** Otro cobro ya aprobado con la misma referencia o comprobante: lo que ve quien tiene que decidir */
+export type ConflictoCobro = { /** Resumen exacto de lo que se muestra: hay que devolverlo para resolver */ huella: string; coincidencias: { pedido: string; monto: number; metodo: string | null; por: "referencia" | "comprobante" | "ambos" }[] };
+/** Un «no se puede» con su explicación para la persona: no es un fallo, y no se guardó nada */
+export class CobroNoValido extends Error { constructor(mensaje: string, readonly motivo?: MotivoCobro, readonly conflicto?: ConflictoCobro) { super(mensaje); } }
+export const AVISO_COBROS = "Los cobros están en mantenimiento por unos minutos. No se guardó nada: conserva el comprobante y no repitas el pago.";
+/** Los cobros están cerrados, a propósito o porque su base no está como este código la necesita */
+export class CobrosCerrados extends Error { constructor(readonly paso: string) { super(AVISO_COBROS); } }

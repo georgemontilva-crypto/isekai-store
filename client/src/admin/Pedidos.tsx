@@ -1,8 +1,10 @@
+import { estadoPagoConocido } from "@shared/cobros";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { PAYMENT_METHOD_LABELS } from "@shared/payment";
 import { Panel, Badge, Confirmar, num, dinero, fecha, paraWhatsApp } from "./ui";
+import { AvisoParecido, motivoDe, parecidoDe, useClaveDeCobro, type Parecido } from "./cobro";
 
 /**
  * Pedidos: una sola bandeja para el pedido y su pago.
@@ -15,11 +17,14 @@ type Pedido = {
   id: number; orderNumber: string; customerName: string; customerEmail: string; customerPhone: string | null;
   shippingAddress: { street?: string; city?: string; state?: string; country?: string; zip?: string } | null;
   total: string; status: string; trackingNumber: string | null; trackingCarrier: string | null; notes: string | null;
-  paymentMethod: string | null; paymentStatus: string; amountPaid: string | null; paymentReference: string | null;
+  paymentMethod: string | null; paymentStatus: string | null; amountPaid: string | null; paymentReference: string | null;
   receiptUrl: string | null; receiptHolder: string | null; referralCode: string | null; giftCardCode: string | null; giftCardDiscount: string | null;
   archived: boolean; createdAt: string | Date;
   articulos?: { nombre: string; variante: string | null; cantidad: number }[];
+  /** El dinero tal como está anotado en la base (server/cobros.ts) */
+  dinero?: Dinero | null;
 };
+type Dinero = { cobrado: number; reportado?: number | null; revision: string | null; conciliar: boolean; borrable: boolean };
 type Abono = { id: number; orderId: number; amount: string; method: string | null; reference: string | null; holder: string | null; receiptUrl: string | null; status?: string; source: string; createdAt: string | Date };
 
 const ESTADO: Record<string, string> = {
@@ -49,6 +54,8 @@ function loQuePidio(p: Pedido): string {
   return `${uno(a[0])}, ${uno(a[1])} y ${a.length - 2} más`;
 }
 const esKit = (p: Pedido) => p.orderNumber.startsWith("IW-KIT-");
+/** El cliente reportó un pago y falta revisarlo */
+const conReporte = (p: Pedido) => p.paymentStatus === "verifying" || (p.paymentStatus === "pending" && num(p.amountPaid) > 0);
 const pagado = (p: Pedido) => p.paymentStatus === "approved" || p.paymentStatus === "partial";
 
 type Filtro = "atender" | "espera" | "proceso" | "enviados" | "entregados" | "cancelados" | "kits" | "archivados";
@@ -74,6 +81,48 @@ function Comprobante({ url }: { url: string | null }) {
   return <a className="ped__comprobante" href={url} target="_blank" rel="noreferrer"><img src={url} alt="Comprobante de pago" loading="lazy" /><span>Abrir comprobante</span></a>;
 }
 
+const METODOS: [string, string][] = [["pago_movil", "Pago Móvil"], ["zelle", "Zelle"], ["transferencia", "Transferencia"], ["efectivo", "Efectivo"], ["binance", "Binance"], ["paypal", "PayPal"], ["otro", "Otro"]];
+const MANTENIMIENTO = "Los cobros están en mantenimiento: por ahora solo se pueden consultar.";
+const metodoDe = (m: string | null) => PAYMENT_METHOD_LABELS[m ?? ""] ?? m ?? "un método sin indicar";
+
+/**
+ * El pago que reportó el cliente. Se aprueba lo que de verdad llegó, escrito por quien lo revisa,
+ * y con la revisión de lo que está viendo: si el cliente cambia el comprobante, no se aprueba el viejo.
+ */
+function RevisarPago({ pedido, dinero: d, refrescar }: { pedido: Pedido; dinero: Dinero; refrescar: () => void }) {
+  const total = num(pedido.total), dijo = d.reportado ?? null;
+  const [monto, setMonto] = useState(dijo !== null ? dijo.toFixed(2) : "");
+  const [parecido, setParecido] = useState<Parecido>(null);
+  const verificar = trpc.orders.verifyPayment.useMutation({
+    onSuccess: (_r, x) => { toast.success(x.approved ? "Pago aprobado" : "Pago rechazado"); refrescar(); },
+    onError: (e, x) => {
+      const p = parecidoDe(e, resolver => verificar.mutate({ ...x, resolver }));
+      if (p) { setParecido(p); return; }
+      toast.error(e.message);
+      if (motivoDe(e)) refrescar();
+    },
+  });
+  const m = /^\d+([.,]\d{1,2})?$/.test(monto.trim()) ? parseFloat(monto.trim().replace(",", ".")) : NaN;
+  const vale = m > 0 && m <= total + 0.001 || (total === 0 && m === 0);
+  return (
+    <div className="ped__paso">
+      <h3>Revisa el pago</h3>
+      <p>El cliente {dijo === null ? "envió un pago sin decir cuánto" : `reportó ${dinero(dijo)}`} de {dinero(total)} por {metodoDe(pedido.paymentMethod)}
+        {pedido.paymentReference ? <>, referencia <strong>{pedido.paymentReference}</strong></> : null}{pedido.receiptHolder ? <>, a nombre de <strong>{pedido.receiptHolder}</strong></> : null}. Todavía no cuenta como cobrado.</p>
+      <Comprobante url={pedido.receiptUrl} />
+      {d.conciliar ? null : !d.revision ? <p className="notice notice--info">{MANTENIMIENTO}</p> : (
+        <form className="form form--inline" onSubmit={e => { e.preventDefault(); if (vale) verificar.mutate({ orderId: pedido.id, approved: true, revision: d.revision!, monto: m }); }}>
+          <label className="field"><span className="field__label">Cuánto llegó de verdad (USD)</span>
+            <input value={monto} onChange={e => setMonto(e.target.value)} inputMode="decimal" placeholder="Míralo en tu banco" required /></label>
+          <button className="btn btn--small" type="submit" disabled={!vale || verificar.isPending}>{vale ? `Aprobar ${dinero(m)}${m < total ? " como abono" : ""}` : "Aprobar pago"}</button>
+          <Confirmar texto="Rechazar" pregunta="¿Rechazar este pago? No se suma nada y el cliente recibe el aviso." si="Sí, rechazar" disabled={verificar.isPending} onSi={() => verificar.mutate({ orderId: pedido.id, approved: false, revision: d.revision! })} />
+        </form>
+      )}
+      <AvisoParecido aviso={parecido} alCerrar={() => setParecido(null)} />
+    </div>
+  );
+}
+
 function Ficha({ pedido, abonosPendientes }: { pedido: Pedido; abonosPendientes: Abono[] }) {
   const refrescar = useRefrescar();
   const detalle = trpc.orders.adminById.useQuery({ id: pedido.id });
@@ -81,11 +130,18 @@ function Ficha({ pedido, abonosPendientes }: { pedido: Pedido; abonosPendientes:
   const alFallar = (e: { message: string }) => toast.error(e.message);
   const hecho = (texto: string) => () => { toast.success(texto); refrescar(); };
   const estado = trpc.orders.updateStatus.useMutation({ onSuccess: hecho("Pedido actualizado"), onError: alFallar });
-  const verificar = trpc.orders.verifyPayment.useMutation({ onSuccess: refrescar, onError: alFallar });
-  const aprobarAbono = trpc.orders.aprobarAbono.useMutation({ onSuccess: hecho("Abono aprobado"), onError: alFallar });
-  const rechazarAbono = trpc.orders.rechazarAbono.useMutation({ onSuccess: hecho("Abono rechazado"), onError: alFallar });
-  const registrar = trpc.orders.registrarAbono.useMutation({ onSuccess: () => { setMonto(""); setNota(""); hecho("Abono registrado")(); }, onError: alFallar });
-  const marcarPago = trpc.orders.updatePaymentStatus.useMutation({ onSuccess: hecho("Pago actualizado"), onError: alFallar });
+  const [parecido, setParecido] = useState<Parecido>(null);
+  const aprobarAbono = trpc.orders.aprobarAbono.useMutation({
+    onSuccess: hecho("Abono aprobado"),
+    onError: (e, x) => { const p = parecidoDe(e, resolver => aprobarAbono.mutate({ ...x, resolver })); if (p) setParecido(p); else { toast.error(e.message); refrescar(); } },
+  });
+  const rechazarAbono = trpc.orders.rechazarAbono.useMutation({ onSuccess: hecho("Abono rechazado"), onError: e => { toast.error(e.message); refrescar(); } });
+  const { clave, renovar } = useClaveDeCobro(`pedido:${pedido.id}`);
+  const registrar = trpc.orders.registrarAbono.useMutation({
+    onSuccess: r => { renovar(); setMonto(""); setNota(""); setRef(""); hecho(r.repetido ? "Ese abono ya estaba anotado: no se sumó otra vez" : "Abono registrado")(); },
+    // La clave solo cambia si el servidor dijo que ya se usó: ante un corte, el reintento es el mismo cobro
+    onError: (e, x) => { const p = parecidoDe(e, resolver => registrar.mutate({ ...x, resolver })); if (p) { setParecido(p); return; } toast.error(e.message); if (motivoDe(e) === "clave") { renovar(); refrescar(); } },
+  });
   const archivar = trpc.orders.setArchived.useMutation({ onSuccess: hecho(pedido.archived ? "Pedido de vuelta en la bandeja" : "Pedido archivado"), onError: alFallar });
   const borrar = trpc.orders.delete.useMutation({ onSuccess: hecho("Pedido eliminado"), onError: alFallar });
 
@@ -93,14 +149,20 @@ function Ficha({ pedido, abonosPendientes }: { pedido: Pedido; abonosPendientes:
   const [transporte, setTransporte] = useState(pedido.trackingCarrier ?? "");
   const [monto, setMonto] = useState("");
   const [nota, setNota] = useState("");
+  const [metodo, setMetodo] = useState("");
+  const [ref, setRef] = useState("");
 
-  const total = num(pedido.total), abonado = num(pedido.amountPaid);
-  const saldo = Math.max(0, total - abonado);
+  const total = num(pedido.total), d = pedido.dinero ?? null;
+  // Lo que el cliente dijo que pagó y nadie ha aprobado todavía no es dinero cobrado
+  const porRevisar = conReporte(pedido);
+  // Un pago único de antes se aprobaba sin anotar cuánto: manda el estado
+  const abonado = pedido.paymentStatus === "approved" ? num(pedido.amountPaid) || total : pedido.paymentStatus === "partial" ? num(pedido.amountPaid) : 0;
+  const saldo = Math.max(0, Math.round((total - abonado) * 100) / 100);
   const paso = SIGUIENTE[pedido.status];
-  const ocupado = estado.isPending || verificar.isPending;
+  const ocupado = estado.isPending;
   // Según la base, la dirección llega como objeto o como texto JSON
-  const d = (() => { const v = pedido.shippingAddress as unknown; if (typeof v !== "string") return pedido.shippingAddress; try { return JSON.parse(v) as Pedido["shippingAddress"]; } catch { return null; } })();
-  const direccion = d ? [d.street, d.city, d.state, d.zip, d.country].filter(Boolean).join(", ") : "";
+  const dir = (() => { const v = pedido.shippingAddress as unknown; if (typeof v !== "string") return pedido.shippingAddress; try { return JSON.parse(v) as Pedido["shippingAddress"]; } catch { return null; } })();
+  const direccion = dir ? [dir.street, dir.city, dir.state, dir.zip, dir.country].filter(Boolean).join(", ") : "";
   const tel = paraWhatsApp(pedido.customerPhone);
   const items = ((detalle.data as any)?.items ?? []) as { id: number; productName: string; variantName: string | null; price: string; quantity: number; imageUrl: string | null }[];
   const abonos = ((historial.data ?? []) as Abono[]).filter(a => a.status !== "pending");
@@ -109,36 +171,29 @@ function Ficha({ pedido, abonosPendientes }: { pedido: Pedido; abonosPendientes:
     e.preventDefault();
     const m = parseFloat(monto.replace(",", "."));
     if (!(m > 0)) { toast.error("Escribe el monto del abono"); return; }
-    registrar.mutate({ orderId: pedido.id, monto: m, nota: nota.trim() || undefined });
+    registrar.mutate({ orderId: pedido.id, monto: m, nota: nota.trim() || undefined, metodo: metodo || undefined, referencia: ref.trim() || undefined, clave });
   };
 
   return (
     <div className="ped__ficha">
       {/* ── Lo que toca hacer ahora ── */}
-      {pedido.paymentStatus === "verifying" && (
-        <div className="ped__paso">
-          <h3>Revisa el pago</h3>
-          <p>El cliente reportó {dinero(total)} por {PAYMENT_METHOD_LABELS[pedido.paymentMethod ?? ""] ?? pedido.paymentMethod ?? "un método sin indicar"}
-            {pedido.paymentReference ? <>, referencia <strong>{pedido.paymentReference}</strong></> : null}{pedido.receiptHolder ? <>, a nombre de <strong>{pedido.receiptHolder}</strong></> : null}.</p>
-          <Comprobante url={pedido.receiptUrl} />
-          <div className="eq-acciones">
-            <button className="btn btn--small" type="button" disabled={ocupado} onClick={() => verificar.mutate({ orderId: pedido.id, approved: true }, { onSuccess: () => toast.success("Pago aprobado") })}>Aprobar pago</button>
-            <button className="btn btn--ghost btn--small" type="button" disabled={ocupado} onClick={() => verificar.mutate({ orderId: pedido.id, approved: false }, { onSuccess: () => toast.success("Pago rechazado") })}>Rechazar</button>
-          </div>
-        </div>
+      {porRevisar && d && <RevisarPago key={d.revision ?? "cerrado"} pedido={pedido} dinero={d} refrescar={refrescar} />}
+      {d?.conciliar && pedido.paymentStatus !== "approved" && (
+        <p className="notice" role="status">{estadoPagoConocido(pedido.paymentStatus) ? "Este pedido tiene dinero de antes que no está anotado cobro por cobro" : "No se sabe si este pedido está pagado: su estado de pago está vacío o no se reconoce"} (anotado: {dinero(d.cobrado)}). Queda en espera de conciliación: hasta entonces no se le suma ni se le confirma ningún pago.</p>
       )}
+      <AvisoParecido aviso={parecido} alCerrar={() => setParecido(null)} />
       {abonosPendientes.map(a => (
         <div className="ped__paso" key={a.id}>
           <h3>Revisa un abono de {dinero(a.amount)}</h3>
           <p>{PAYMENT_METHOD_LABELS[a.method ?? ""] ?? a.method ?? "Método sin indicar"}{a.reference ? <>, referencia <strong>{a.reference}</strong></> : null}{a.holder ? <>, a nombre de <strong>{a.holder}</strong></> : null}. Enviado el {fecha(a.createdAt)}.</p>
           <Comprobante url={a.receiptUrl} />
           <div className="eq-acciones">
-            <button className="btn btn--small" type="button" disabled={aprobarAbono.isPending} onClick={() => aprobarAbono.mutate({ id: a.id })}>Aprobar abono</button>
-            <button className="btn btn--ghost btn--small" type="button" disabled={rechazarAbono.isPending} onClick={() => rechazarAbono.mutate({ id: a.id })}>Rechazar</button>
+            {!d?.conciliar && <button className="btn btn--small" type="button" disabled={aprobarAbono.isPending || porRevisar} onClick={() => aprobarAbono.mutate({ id: a.id, monto: num(a.amount) })}>Aprobar {dinero(a.amount)}</button>}
+            <button className="btn btn--ghost btn--small" type="button" disabled={rechazarAbono.isPending || !estadoPagoConocido(pedido.paymentStatus)} onClick={() => rechazarAbono.mutate({ id: a.id })}>Rechazar</button>
           </div>
         </div>
       ))}
-      {pedido.paymentStatus !== "verifying" && paso && pedido.status !== "cancelled" && (pagado(pedido) || pedido.status !== "pending") && (
+      {!porRevisar && paso && pedido.status !== "cancelled" && (pagado(pedido) || pedido.status !== "pending") && (
         <div className="ped__paso">
           <h3>{paso.texto}</h3>
           {paso.a === "shipped" ? (
@@ -155,7 +210,7 @@ function Ficha({ pedido, abonosPendientes }: { pedido: Pedido; abonosPendientes:
           )}
         </div>
       )}
-      {pedido.status === "pending" && !pagado(pedido) && pedido.paymentStatus !== "verifying" && abonosPendientes.length === 0 && (
+      {pedido.status === "pending" && estadoPagoConocido(pedido.paymentStatus) && !pagado(pedido) && !porRevisar && abonosPendientes.length === 0 && (
         <p className="notice notice--info">Esperando el pago del cliente. Si te pagó por otra vía, registra el abono más abajo.</p>
       )}
 
@@ -165,7 +220,9 @@ function Ficha({ pedido, abonosPendientes }: { pedido: Pedido; abonosPendientes:
           {tel && <small><a href={`https://wa.me/${tel}`} target="_blank" rel="noreferrer">WhatsApp {pedido.customerPhone}</a></small>}</dd></div>
         <div><dt>Envío</dt><dd>{direccion || <span className="pa-tenue">Sin dirección</span>}
           {pedido.trackingNumber && <small>Guía {pedido.trackingNumber}{pedido.trackingCarrier ? ` · ${pedido.trackingCarrier}` : ""}</small>}</dd></div>
-        <div><dt>Pago</dt><dd>{dinero(abonado)} de {dinero(total)}{saldo > 0 && abonado > 0 ? <small>Falta {dinero(saldo)}</small> : null}
+        <div><dt>Pago</dt><dd>{dinero(abonado)} cobrados de {dinero(total)}{saldo > 0 && abonado > 0 ? <small>Falta {dinero(saldo)}</small> : null}
+          {porRevisar && <small>Por revisar: {d?.reportado ? dinero(d.reportado) : "el cliente no dijo cuánto"}</small>}
+          {d?.conciliar && pedido.paymentStatus === "approved" && <small>Pago de antes, sin sus cobros anotados</small>}
           <small>{PAYMENT_METHOD_LABELS[pedido.paymentMethod ?? ""] ?? pedido.paymentMethod ?? "Método sin indicar"}{pedido.paymentReference ? ` · ref. ${pedido.paymentReference}` : ""}</small>
           {pedido.referralCode && <small>Código de referido {pedido.referralCode}</small>}
           {pedido.giftCardCode && <small>Tarjeta de regalo {pedido.giftCardCode} (−{dinero(pedido.giftCardDiscount)})</small>}</dd></div>
@@ -190,17 +247,19 @@ function Ficha({ pedido, abonosPendientes }: { pedido: Pedido; abonosPendientes:
         <ul className="rows">
           {abonos.map(a => (
             <li key={a.id}>
-              <span className="rows__main"><strong>{dinero(a.amount)}{a.status === "rejected" ? " · rechazado" : ""}</strong>
-                <small>{fecha(a.createdAt)} · {a.source === "admin" ? "registrado por ti" : "enviado por el cliente"}{a.reference ? ` · ${a.reference}` : ""}</small></span>
+              <span className="rows__main"><strong>{a.status === "rejected" && num(a.amount) === 0 ? "Monto sin indicar" : dinero(a.amount)}{a.status === "rejected" ? " · rechazado" : ""}</strong>
+                <small>{fecha(a.createdAt)}{a.method ? ` · ${PAYMENT_METHOD_LABELS[a.method] ?? METODOS.find(m => m[0] === a.method)?.[1] ?? a.method}` : ""} · {a.source === "admin" ? "registrado por ti" : "enviado por el cliente"}{a.reference ? ` · ${a.reference}` : ""}</small></span>
               {a.receiptUrl && <a className="pa-accion" href={a.receiptUrl} target="_blank" rel="noreferrer">Comprobante</a>}
             </li>
           ))}
         </ul>
       )}
-      {saldo > 0 && pedido.status !== "cancelled" ? (
+      {saldo > 0 && pedido.status !== "cancelled" && !porRevisar && !d?.conciliar ? !d?.revision ? <p className="notice notice--info">{MANTENIMIENTO}</p> : (
         <form className="form form--inline" onSubmit={abonar}>
           <label className="field"><span className="field__label">Registrar un abono (USD)</span><input value={monto} onChange={e => setMonto(e.target.value)} inputMode="decimal" placeholder={saldo.toFixed(2)} /></label>
-          <label className="field"><span className="field__label">Nota</span><input value={nota} onChange={e => setNota(e.target.value)} placeholder="Efectivo, Zelle… (opcional)" maxLength={200} /></label>
+          <label className="field"><span className="field__label">Cómo pagó</span><select value={metodo} onChange={e => setMetodo(e.target.value)}><option value="">Sin indicar</option>{METODOS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>
+          <label className="field"><span className="field__label">Referencia</span><input value={ref} onChange={e => setRef(e.target.value)} placeholder="Si la tiene" maxLength={250} /></label>
+          <label className="field"><span className="field__label">Nota</span><input value={nota} onChange={e => setNota(e.target.value)} placeholder="Opcional" maxLength={200} /></label>
           <button className="btn btn--ghost btn--small" type="submit" disabled={registrar.isPending}>Registrar abono</button>
         </form>
       ) : abonos.length === 0 ? <p className="empty">Sin abonos.</p> : null}
@@ -212,15 +271,10 @@ function Ficha({ pedido, abonosPendientes }: { pedido: Pedido; abonosPendientes:
             {Object.entries(ESTADO).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </label>
-        <label className="pa-select">Marcar el pago como
-          <select value={["pending", "partial", "approved"].includes(pedido.paymentStatus) ? pedido.paymentStatus : ""} disabled={marcarPago.isPending}
-            onChange={e => e.target.value && marcarPago.mutate({ orderId: pedido.id, paymentStatus: e.target.value as "pending" | "partial" | "approved" })}>
-            <option value="" disabled>{PAGO[pedido.paymentStatus]?.texto ?? "—"}</option>
-            <option value="pending">Sin pagar</option><option value="partial">Abonado</option><option value="approved">Pagado</option>
-          </select>
-        </label>
         <button type="button" className="pa-accion" disabled={archivar.isPending} onClick={() => archivar.mutate({ id: pedido.id, archived: !pedido.archived })}>{pedido.archived ? "Devolver a la bandeja" : "Archivar"}</button>
-        <Confirmar texto="Eliminar" pregunta="¿Eliminar este pedido para siempre?" si="Sí, eliminar" disabled={borrar.isPending} onSi={() => borrar.mutate({ id: pedido.id })} />
+        {d?.borrable
+          ? d.revision && <Confirmar texto="Eliminar" pregunta="¿Eliminar este pedido para siempre?" si="Sí, eliminar" disabled={borrar.isPending} onSi={() => borrar.mutate({ id: pedido.id })} />
+          : <small className="pa-tenue">No se puede eliminar porque tiene pagos o comprobantes. Archívalo.</small>}
       </div>
     </div>
   );
@@ -248,7 +302,7 @@ export default function Pedidos({ buscar: buscarInicial = "" }: { buscar?: strin
     if (p.archived) return "archivados";
     if (esKit(p)) return "kits";
     if (p.status === "cancelled") return "cancelados";
-    if (p.paymentStatus === "verifying" || abonosPorPedido.has(p.id) || (p.status === "pending" && pagado(p))) return "atender";
+    if (!estadoPagoConocido(p.paymentStatus) || conReporte(p) || abonosPorPedido.has(p.id) || (p.status === "pending" && pagado(p))) return "atender";
     if (p.status === "pending") return "espera";
     if (p.status === "shipped") return "enviados";
     if (p.status === "delivered") return "entregados";
@@ -296,7 +350,7 @@ export default function Pedidos({ buscar: buscarInicial = "" }: { buscar?: strin
           <ul className="ped">
             {visibles.map(p => {
               const pend = abonosPorPedido.get(p.id) ?? [];
-              const pago = pend.length ? { texto: "Abono por revisar", tono: "hot" as const } : PAGO[p.paymentStatus] ?? { texto: p.paymentStatus, tono: "plain" as const };
+              const pago = p.dinero?.conciliar && p.paymentStatus !== "approved" ? { texto: "Por conciliar", tono: "warn" as const } : pend.length ? { texto: "Abono por revisar", tono: "hot" as const } : conReporte(p) ? PAGO.verifying : PAGO[p.paymentStatus ?? ""] ?? { texto: p.paymentStatus || "Por conciliar", tono: "plain" as const };
               const esteAbierto = abierto === p.id;
               return (
                 <li key={p.id} className={esteAbierto ? "is-open" : undefined}>

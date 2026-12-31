@@ -20,6 +20,7 @@ describe.skipIf(!URL_PRUEBAS)("encargos (base de datos real)", () => {
     e = await import("./encargos");
     db = await (await import("./db")).getDb();
     await e.asegurarColumnasEncargos();
+    await (await import("./cobros.fixture")).abrirCobrosDePrueba();
     await db.execute(sql`INSERT INTO cosplayers (applicationId, artisticName, tier, username, referralCode, isActive, cashBalance) VALUES (0, ${`Ref ${marca}`}, 'bronce', ${marca}, ${`ISK-${marca.toUpperCase()}`}, 1, 0)`);
     cosplayerId = (await filas(sql`SELECT id FROM cosplayers WHERE username = ${marca}`))[0].id;
   });
@@ -47,9 +48,9 @@ describe.skipIf(!URL_PRUEBAS)("encargos (base de datos real)", () => {
 
     // Producción sin pedido todavía: se pide registrar un pago primero
     await expect(e.cambiarEtapaEncargo(c.id, "produccion")).rejects.toThrow(/Primero registra un pago/);
-    await expect(e.registrarPagoEncargo(c.id, { monto: 81 })).rejects.toThrow(/supera el total/);
+    await expect(e.registrarPagoEncargo(c.id, { clave: `${marca}-1`, monto: 81 })).rejects.toThrow(/supera el total/);
 
-    const p1 = await e.registrarPagoEncargo(c.id, { monto: 40, metodo: "zelle", referencia: "ZL-1" });
+    const p1 = await e.registrarPagoEncargo(c.id, { clave: `${marca}-2`, monto: 40, metodo: "zelle", referencia: "ZL-1" });
     expect(p1).toMatchObject({ pagado: 40, saldo: 40, completo: false });
     x = await encargo(c.id);
     expect(x).toMatchObject({ etapa: "por_producir", pagado: 40, saldo: 40, status: "partial" });
@@ -61,9 +62,9 @@ describe.skipIf(!URL_PRUEBAS)("encargos (base de datos real)", () => {
 
     await e.cambiarEtapaEncargo(c.id, "produccion");
     expect((await encargo(c.id)).etapa).toBe("produccion");
-    await expect(e.registrarPagoEncargo(c.id, { monto: 41 })).rejects.toThrow(/supera el saldo/);
+    await expect(e.registrarPagoEncargo(c.id, { clave: `${marca}-3`, monto: 41 })).rejects.toThrow(/supera el saldo/);
 
-    const p2 = await e.registrarPagoEncargo(c.id, { monto: 40, metodo: "pago_movil" });
+    const p2 = await e.registrarPagoEncargo(c.id, { clave: `${marca}-4`, monto: 40, metodo: "pago_movil" });
     expect(p2).toMatchObject({ saldo: 0, completo: true });
     await e.cambiarEtapaEncargo(c.id, "listo");
     x = await encargo(c.id);
@@ -79,7 +80,7 @@ describe.skipIf(!URL_PRUEBAS)("encargos (base de datos real)", () => {
   });
 
   it("al crear se puede anotar la inicial que ya pagó", async () => {
-    const c = await e.crearEncargo({ customerName: `Luis ${marca}`, title: "Espada", total: 50, inicialPct: 60, pagoInicial: { monto: 30, metodo: "efectivo" } });
+    const c = await e.crearEncargo({ customerName: `Luis ${marca}`, title: "Espada", total: 50, inicialPct: 60, clave: `${marca}-5`, pagoInicial: { monto: 30, metodo: "efectivo" } });
     expect(c.pago).toMatchObject({ pagado: 30, saldo: 20 });
     expect(await encargo(c.id)).toMatchObject({ etapa: "por_producir", pagado: 30 });
   });
@@ -89,9 +90,10 @@ describe.skipIf(!URL_PRUEBAS)("encargos (base de datos real)", () => {
     const admin = appRouter.createCaller({ req: { headers: {}, socket: {} } as any, res: { cookie() {}, clearCookie() {}, setHeader() {} } as any, user: { id: 1, role: "admin", email: "a@x.test", openId: "a" } } as any);
     const numero = `IW-${marca}`;
     await db.execute(sql`INSERT INTO orders (orderNumber, customerName, customerEmail, status, paymentStatus, total, subtotal, amountPaid, referralCosplayerId)
-      VALUES (${numero}, ${`Mia ${marca}`}, 'mia@x.test', 'pending', 'partial', 100, 100, 50, ${cosplayerId})`);
+      VALUES (${numero}, ${`Mia ${marca}`}, 'mia@x.test', 'pending', 'pending', 100, 100, 0, ${cosplayerId})`);
     const [o] = await filas(sql`SELECT id FROM orders WHERE orderNumber = ${numero}`);
-    const r = await admin.orders.registrarAbono({ orderId: o.id, monto: 50, nota: "saldo" });
+    expect((await admin.orders.registrarAbono({ orderId: o.id, monto: 50, clave: `${marca}-6` })).completo).toBe(false);
+    const r = await admin.orders.registrarAbono({ orderId: o.id, monto: 50, nota: "saldo", clave: `${marca}-7` });
     expect(r.completo).toBe(true);
     const libro = await filas(sql`SELECT COUNT(*) AS n FROM cosplayTicketLedger WHERE cosplayerId = ${cosplayerId} AND description LIKE 'Comisi%' AND description LIKE ${`%${numero}%`}`);
     expect(Number(libro[0].n)).toBe(1); // antes salían dos: la ruta volvía a acreditarla
