@@ -17,6 +17,7 @@ import IntroSistema, { introPendiente, vieneAlMapa } from "@/components/fest/Int
 import PortadaPoster from "@/components/fest/PortadaPoster";
 import { FEST_ZONES } from "@/components/fest/festZones";
 import FestMap from "@/components/fest/FestMap";
+import MotasDoradas from "@/components/fest/MotasDoradas";
 import MazmorraJefe from "@/components/fest/MazmorraJefe";
 import { LLEGO_CON_INVITACION, invitacionPendiente, olvidarInvitacion } from "@/lib/invitacion";
 import RaidJefe from "@/components/fest/RaidJefe";
@@ -27,6 +28,7 @@ import fondoPortal from "@/assets/evento/isekai-portal-background.webp";
 import logoPortada from "@/assets/evento/logo-isekai-oficial-blanco.png";
 import "@/styles/guardian.css";
 import "@/styles/home-diagramacion.css";
+import "@/styles/home-magia.css";
 
 /**
  * Isekai World Fest — portada del sitio (/), al estilo de las webs oficiales
@@ -430,6 +432,14 @@ export default function HomeEvento() {
 
   useRevelar(lista);
 
+  /* Las motas de cada sección solo se mueven mientras se ven */
+  useEffect(() => {
+    if (typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(ents => ents.forEach(en => { (en.target as HTMLElement).dataset.vista = en.isIntersecting ? "si" : "no"; }));
+    document.querySelectorAll(".pk-motas-seccion").forEach(el => io.observe(el));
+    return () => io.disconnect();
+  }, []);
+
   /* Invitados: carril o rejilla, y ficha abierta */
   const [vistaRejilla, setVistaRejilla] = useState(false);
   const [ficha, setFicha] = useState<number | null>(null);
@@ -534,6 +544,7 @@ export default function HomeEvento() {
 
       {/* ═══ 001 ¿QUÉ ES? (del brochure) ═══ */}
       <section id="pk-que-es" className="pk-sec pk-oscuro pk-que-es">
+        <MotasDoradas donde="seccion" />
         <div className="pk-ancho">
           <Titulo n={1}>{capitulos[0][1]}</Titulo>
           <p className="pk-cond pk-que-es-palabra pk-rev"><span>ISEKAI</span> = {QUE_ES[en ? "en" : "es"].palabra}</p>
@@ -578,6 +589,7 @@ export default function HomeEvento() {
 
       {/* ═══ 003 UNIVERSO: las reglas del mundo del Fest ═══ */}
       <section id="pk-universo" className="pk-sec pk-universo">
+        <MotasDoradas donde="seccion" />
         <div className="pk-ancho">
           <div className="pk-cabeza">
           <Titulo n={3} intro={en ? "The rules on the other side of the portal." : "Las reglas al otro lado del portal."}>{capitulos[2][1]}</Titulo>
@@ -731,6 +743,7 @@ export default function HomeEvento() {
 
       {/* ═══ 006 RANGOS: metas con sello CLEAR! ═══ */}
       <section id="pk-rangos" className="pk-sec pk-oscuro">
+        <MotasDoradas donde="seccion" />
         <div className="pk-ancho">
           <div className="pk-cabeza">
           <Titulo n={7} intro={en ? "Try it: tap the missions and watch your rank go up." : "Pruébalo: toca las misiones y mira cómo subes de rango."}>{capitulos[6][1]}</Titulo>
@@ -875,6 +888,7 @@ export default function HomeEvento() {
 
       {/* ═══ 009 ACCESO ═══ */}
       <section id="pk-acceso" className="pk-sec pk-acceso">
+        <MotasDoradas donde="seccion" />
         <div className="pk-ancho">
           <Titulo n={9}>{capitulos[8][1]}</Titulo>
           <div className="pk-ventana pk-rev">

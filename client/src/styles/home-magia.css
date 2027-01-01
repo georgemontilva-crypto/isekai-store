@@ -1,0 +1,56 @@
+/* ═══ Isekai World Fest · movimiento del home ═══
+   Vaivén entre capas, motas doradas, entradas y respuesta al puntero. Solo lo carga HomeEvento y todo vive bajo
+   .pk-guardian. Solo se animan transform y opacity. Nada de esto se mueve con «menos movimiento» ni con ahorro de
+   datos ([data-magia="no"]); se pausa fuera de la vista o con la pestaña oculta, y en un equipo justo queda quieto. */
+
+/* ── Vaivén ── La escena respira: el Guardián y el portal van a destiempo. Los píxeles se descuentan del recorrido
+   en PortadaGuardian (VAIVEN) */
+.pk-guardian .pk-g-escena[data-magia="si"] .pk-g-figura { animation: pk-g-vaiven 8s ease-in-out infinite alternate; --v: 2.5px; }
+.pk-guardian .pk-g-escena[data-magia="si"] .pk-g-portal { animation: pk-g-vaiven 13s ease-in-out -4s infinite alternate-reverse; --v: 1.5px; }
+@keyframes pk-g-vaiven { from { transform: translate3d(0, calc(var(--v) * -1), 0); } to { transform: translate3d(0, var(--v), 0); } }
+
+/* ── Motas doradas ── Rombos diminutos con su halo, como el broche */
+.pk-guardian .pk-motas { position: absolute; inset: 0; pointer-events: none; }
+.pk-guardian .pk-motas-seccion { overflow: hidden; }
+.pk-guardian .pk-mota { position: absolute; opacity: .65; }
+.pk-guardian .pk-mota::before { content: ""; position: absolute; inset: -130%; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'%3E%3CradialGradient id='h' r='.36'%3E%3Cstop offset='0' stop-color='%23ffc96e' stop-opacity='.9'/%3E%3Cstop offset='1' stop-color='%23c6863a' stop-opacity='0'/%3E%3C/radialGradient%3E%3Cpath d='M30 0 60 30 30 60 0 30Z' fill='url(%23h)'/%3E%3Cpath d='M30 20 40 30 30 40 20 30Z' fill='%23ffe9b8'/%3E%3C/svg%3E") center / 100% 100% no-repeat; }
+.pk-guardian[data-magia="si"] .pk-mota { animation: pk-mota 14s ease-in-out infinite; }
+@keyframes pk-mota {
+  0%, 100% { opacity: .08; transform: translate3d(0, 5px, 0); }
+  30% { opacity: 1; }
+  50% { opacity: .6; transform: translate3d(var(--m-dx, 6px), -5px, 0); }
+  72% { opacity: 1; }
+}
+.pk-guardian .pk-motas-seccion { opacity: .85; }
+.pk-guardian .pk-mota-margen { display: none; }
+@media (min-width: 1360px) { .pk-guardian .pk-mota-margen { display: block; } }
+@media (max-width: 1023px) { .pk-guardian :is(.pk-motas-atras .pk-mota:nth-child(n+8), .pk-motas-delante .pk-mota:nth-child(n+4)) { display: none; } }
+/* Pausas */
+.pk-guardian .pk-g-escena[data-vista="no"] :is(.pk-g-figura, .pk-g-portal, .pk-mota), .pk-guardian .pk-motas-seccion[data-vista="no"] .pk-mota,
+.pk-guardian[data-pestana="no"] :is(.pk-g-figura, .pk-g-portal, .pk-mota, .pk-g-aura, .pk-g-cinta, .pk-g-brasa, .pk-g-destello) { animation-play-state: paused; }
+.pk-guardian[data-ahorro="si"] .pk-g-marco { opacity: 1 !important; animation: none !important; }
+.pk-guardian[data-nivel="ligero"] :is(.pk-g-figura, .pk-g-portal, .pk-mota) { animation: none !important; }
+
+/* ── Entradas ── Las esquinas del visor se cierran sobre su tarjeta al aparecer */
+@media (prefers-reduced-motion: no-preference) {
+  .pk-guardian .pk-visor i { transition: transform .55s cubic-bezier(.2, .9, .2, 1) .1s, opacity .4s ease .1s; }
+  .pk-guardian .pk-rev:not(.pk-rev-on) .pk-visor i { opacity: 0; transform: translate(var(--ex), var(--ey)); }
+}
+.pk-guardian .pk-visor i:nth-child(1) { --ex: -7px; --ey: -7px; } .pk-guardian .pk-visor i:nth-child(2) { --ex: 7px; --ey: -7px; }
+.pk-guardian .pk-visor i:nth-child(3) { --ex: -7px; --ey: 7px; } .pk-guardian .pk-visor i:nth-child(4) { --ex: 7px; --ey: 7px; }
+
+/* ── Respuesta al puntero y al teclado ── Lo que se puede tocar sube un poco; lo que solo se lee, no se mueve: se le
+   encienden las esquinas. Ni colores de texto ni fotos cambian */
+.pk-guardian :is(.pk-glosa, .pk-ventana, .pk-recompensa) > .pk-visor::after { content: ""; position: absolute; inset: 6px; opacity: 0; transition: opacity .45s ease;
+  background: radial-gradient(120% 90% at 0 0, rgba(198, 160, 106, .12), transparent 46%), radial-gradient(120% 90% at 100% 100%, rgba(181, 27, 67, .12), transparent 46%); }
+@media (hover: hover) and (pointer: fine) {
+  .pk-guardian :is(.pk-glosa, .pk-ventana, .pk-recompensa):hover > .pk-visor::after { opacity: 1; }
+  .pk-guardian :is(.pk-glosa, .pk-ventana, .pk-recompensa):hover > .pk-visor i { opacity: 1; }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .pk-guardian[data-magia="si"] :is(.pk-carta, .pk-glosa-zonas button, .pk-misiones button, .pk-stands-seccion, .pk-form button, #pk-marcas li a) { transition: transform .28s cubic-bezier(.2, .9, .2, 1), background-color .2s, border-color .2s; }
+  .pk-guardian[data-magia="si"] .pk-carta:hover { transform: translateY(-4px); }
+  .pk-guardian[data-magia="si"] :is(.pk-glosa-zonas button, .pk-misiones button:not(:disabled), .pk-stands-seccion, .pk-form button, #pk-marcas li a):hover { transform: translateY(-2px); }
+  .pk-guardian[data-magia="si"] :is(.pk-stands-seccion, .pk-pie-enlaces a, .pk-cab-cta) > svg:last-child { transition: transform .28s cubic-bezier(.2, .9, .2, 1); }
+  .pk-guardian[data-magia="si"] :is(.pk-stands-seccion, .pk-pie-enlaces a, .pk-cab-cta):hover > svg:last-child { transform: translateX(3px); }
+}
