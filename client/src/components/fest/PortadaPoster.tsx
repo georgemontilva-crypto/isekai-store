@@ -11,9 +11,8 @@ import PortadaGuardian from "@/components/fest/PortadaGuardian";
  *
  * - `guardian`: composición del evento público. El portal y el Guardián, en
  *   capas propias (PortadaGuardian), en lugar del fondo y la figura del panel:
- *   no se piden ni se dibujan `fondo`, `video` ni `figura`, tampoco el maná. El
- *   acceso al Level Pass baja a los botones, para no tapar la ilustración. Su
- *   piel está en styles/guardian.css.
+ *   no se piden ni se dibujan `fondo`, `video` ni `figura`, tampoco el maná ni
+ *   la insignia del Level Pass. Su piel está en styles/guardian.css.
  * - `lista`: arranca la entrada de la figura y del texto (después de la intro).
  * - `conBarra`: la página tiene arriba la barra de la tienda (65 px), así que
  *   el póster ocupa el resto de la pantalla.
@@ -104,8 +103,8 @@ export default function PortadaPoster({
           : <p className="pk-cond pk-hero-logo-txt">ISEKAI WORLD</p>}
         <h1 className="pk-lema">{lema1} <span>{lema2}</span></h1>
         {guardian && <p className="pk-g-presentacion">{guardian.presentacion}</p>}
-        <p className="pk-mono pk-hero-dato">{fecha} &nbsp;/&nbsp; {lugar}</p>
-        <div className="pk-hero-acciones">
+        <p className="pk-mono pk-hero-dato">{fecha} <span className="pk-hero-dato-sep">&nbsp;/&nbsp;</span> {lugar}</p>
+        {(textoBoletos || textoStands || onMapa) && <div className="pk-hero-acciones">
           {textoBoletos && (
             <a href={COMPRAR_BOLETOS} className="pk-hero-stands">
               <Ticket size={17} strokeWidth={2} /> {textoBoletos} <ChevronRight size={16} />
@@ -121,10 +120,7 @@ export default function PortadaPoster({
               <MapaIcono size={14} strokeWidth={1.8} /> {textoMapa}
             </button>
           )}
-          {onInsignia && guardian && (
-            <button className="pk-g-pass" onClick={onInsignia}>Level Pass <ChevronRight size={15} aria-hidden="true" /></button>
-          )}
-        </div>
+        </div>}
       </div>
       <span className="pk-hero-bajar" aria-hidden="true" />
     </section>

@@ -120,9 +120,6 @@
 .pk-guardian .pk-g-presentacion { margin-top: 12px; max-width: 42ch; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 13.5px; line-height: 1.7; color: #e2d6ca; }
 .pk-guardian .pk-hero-dato { margin-top: 14px; color: var(--g-oro); }
 .pk-guardian .pk-hero-acciones { margin-top: 18px; justify-content: flex-start; }
-.pk-guardian .pk-g-pass { display: inline-flex; align-items: center; gap: 8px; min-height: 46px; padding: 0 18px; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 11.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
-  color: var(--g-marfil); background: rgba(16, 12, 18, .55); border: 1px solid var(--g-oro); border-radius: 2px; transition: background .2s, color .2s; }
-.pk-guardian .pk-g-pass:hover { color: #170f0a; background: var(--g-oro); }
 .pk-guardian .pk-hero-stands { border: 0; border-radius: 2px; clip-path: none; background: var(--g-carmesi); animation: none; transition: background .2s; }
 .pk-guardian .pk-hero-stands:hover { filter: none; background: #c9214d; }
 .pk-guardian :is(.pk-hero-mapa, .pk-compartir-mapa) { color: var(--g-marfil); border-color: var(--g-oro); background: rgba(16, 12, 18, .55); clip-path: none; border-radius: 2px; }
@@ -132,6 +129,8 @@
 @media (max-width: 1023px) {
   .pk-guardian .pk-g-portal { height: 76%; object-position: 74% 0; }
   .pk-guardian .pk-g-marco { height: 54%; top: 8%; left: 50%; }
+  /* el recorte termina en seco abajo: con el texto más bajo ya no lo tapa, así que la túnica se funde con la sombra */
+  .pk-guardian .pk-g-capa-figura .pk-g-marco { -webkit-mask: linear-gradient(180deg, #000 74%, transparent 98%); mask: linear-gradient(180deg, #000 74%, transparent 98%); }
   .pk-guardian .pk-g-capa-magia > .pk-g-brasa:nth-of-type(n+8), .pk-guardian .pk-g-capa-frente .pk-g-brasa:nth-of-type(n+5) { display: none; }
 }
 @media (min-width: 1024px) {
@@ -139,21 +138,35 @@
 }
 @media (max-width: 1023px) {
   .pk-guardian .pk-hero-velo { background:
-    linear-gradient(0deg, var(--pk-negro) 0, var(--pk-negro) 30%, rgba(16, 12, 18, .82) 46%, rgba(16, 12, 18, 0) 62%),
+    linear-gradient(0deg, var(--pk-negro) 0, var(--pk-negro) 25%, rgba(16, 12, 18, .8) 38%, rgba(16, 12, 18, 0) 54%),
     linear-gradient(180deg, rgba(16, 12, 18, .7), rgba(16, 12, 18, 0) 13%); }
-  .pk-guardian .pk-hero-logo { width: min(70vw, 320px); margin: 0 auto 16px; }
+  .pk-guardian .pk-hero-logo { width: min(70vw, 320px); margin: 0 auto 10px; }
   .pk-guardian .pk-hero-pie { text-align: center; }
-  .pk-guardian .pk-g-presentacion { margin-left: auto; margin-right: auto; }
+  .pk-guardian .pk-g-presentacion { margin: 8px auto 0; }
+  .pk-guardian .pk-hero-dato { margin-top: 10px; }
   .pk-guardian .pk-hero-acciones { justify-content: center; }
 }
+/* Teléfono: el bloque baja todo lo que puede para dejar ver el pecho y las manos. Abajo a la derecha flota el botón de
+   Instagram (entre 94 y 160 px sobre el borde): la frase queda justo por encima y la fecha, en dos líneas, a su lado */
+@media (max-width: 599px) {
+  /* la portada mide 560 px como mínimo: en una pantalla más baja, la diferencia se suma */
+  .pk-guardian .pk-hero-pie { bottom: calc(env(safe-area-inset-bottom) + 92px); bottom: calc(env(safe-area-inset-bottom) + 92px + max(0px, 560px - 100dvh)); }
+  .pk-guardian .pk-hero-logo { margin-bottom: 6px; }
+  .pk-guardian .pk-g-presentacion { margin-top: 6px; }
+  .pk-guardian .pk-hero-dato { margin-top: 35px; }
+  .pk-guardian .pk-hero-dato-sep { display: block; height: 0; overflow: hidden; }
+}
+/* Muy angosto: la fecha se centra en el espacio que deja libre el botón */
+@media (max-width: 359px) { .pk-guardian .pk-hero-dato { padding-right: 78px; } }
 /* Teléfono bajo: el texto sube sobre la figura, así que el velo también */
 @media (max-width: 1023px) and (max-height: 720px) {
   .pk-guardian .pk-hero-velo { background:
-    linear-gradient(0deg, var(--pk-negro) 0, var(--pk-negro) 38%, rgba(16, 12, 18, .84) 58%, rgba(16, 12, 18, 0) 76%),
+    linear-gradient(0deg, var(--pk-negro) 0, var(--pk-negro) 32%, rgba(16, 12, 18, .82) 49%, rgba(16, 12, 18, 0) 66%),
     linear-gradient(180deg, rgba(16, 12, 18, .7), rgba(16, 12, 18, 0) 13%); }
 }
 @media (min-width: 1024px) {
-  .pk-guardian .pk-hero-pie { left: 6%; bottom: auto; top: 54%; width: 37%; max-width: 700px; padding: 0; translate: 0 -54%; }
+  /* los 72 px de abajo son los del botón que hubo: sin él, el logo y los textos no se mueven de su sitio */
+  .pk-guardian .pk-hero-pie { left: 6%; bottom: auto; top: 54%; width: 37%; max-width: 700px; padding: 0 0 72px; translate: 0 -54%; }
   .pk-guardian .pk-hero-logo { width: clamp(290px, 29vw, 480px); max-height: 32vh; margin-bottom: 26px; translate: -2.8% 0; /* el archivo trae aire a la izquierda: así la «I» cae a plomo con el texto */ }
   .pk-guardian .pk-g-presentacion { margin-top: 16px; font-size: 15px; }
   .pk-guardian .pk-hero-dato { margin-top: 20px; }
@@ -170,7 +183,7 @@
 @media (min-width: 1024px) and (max-aspect-ratio: 3/2) { .pk-guardian .pk-g-marco { height: 82%; top: 18%; left: 74%; } }
 /* Ventana baja: todo más junto, sin que la barra fija tape el botón */
 @media (min-width: 1024px) and (max-height: 700px) {
-  .pk-guardian .pk-hero-pie { top: 48%; translate: 0 -48%; }
+  .pk-guardian .pk-hero-pie { top: 48%; padding-bottom: 62px; translate: 0 -48%; }
   .pk-guardian .pk-hero-logo { width: 260px; margin-bottom: 14px; }
   .pk-guardian .pk-g-presentacion { margin-top: 10px; font-size: 13.5px; }
   .pk-guardian .pk-hero-dato { margin-top: 12px; }
@@ -308,6 +321,6 @@ html.dark .pk.pk-guardian h2.pk-titulo:not(.pk-titulo-claro), .pk.pk-guardian h2
 .pk-guardian .pk-barra-stand { color: #170f0a; background: var(--g-oro); }
 @media (min-width: 1024px) { .pk-guardian .pk-barra-stand { flex: 0 0 260px; } .pk-guardian .pk-barra button { flex: 0 0 300px; } }
 @media (prefers-reduced-motion: reduce) {
-  .pk-guardian :is(.pk-g-pass, .pk-hero-stands) { transition: none; }
+  .pk-guardian .pk-hero-stands { transition: none; }
   .pk-guardian :is(.pk-mazmorra-aviso, .pk-mazmorra-btn, .pk-mazmorra-suelo) { animation: none; }
 }
