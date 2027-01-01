@@ -285,8 +285,10 @@ export const es = {
   // ── Portada del evento ──────────────────────────────────────────────────
   evento: {
     etiquetaAnio: "Isekai World Fest 2027",
-    heroTitulo1: "EL SISTEMA",
-    heroTitulo2: "HA DESPERTADO.",
+    heroTitulo1: "Cruza el portal.",
+    heroTitulo2: "Despierta tu poder.",
+    heroPresentacion: "Una aventura de fantasía oscura: portales, mazmorras, desafíos y ascenso de rango.",
+    heroAlt: "El Guardián de Isekai World, con máscara de calavera y túnica carmesí, tiende la mano frente a un portal de piedra",
     heroTexto: "Has sido seleccionado. Durante dos días, Maracaibo se convierte en tu mazmorra: combates, retos, zonas ocultas y recompensas reales. Cada paso suma experiencia. Cada experiencia te acerca al rango S.",
     heroFecha: "14 — 15 AGOSTO 2027",
     heroLugar: "Maracaibo, Venezuela",
@@ -296,7 +298,7 @@ export const es = {
 
     bienvenidaT1: "NO VIENES A VER EL MUNDO.",
     bienvenidaT2: "VIENES A ENTRAR EN ÉL.",
-    bienvenidaP1: "Isekai World Fest es una experiencia de entretenimiento inmersiva inspirada en el universo de Solo Leveling, donde el anime, los videojuegos, el cosplay y la cultura geek cobran vida.",
+    bienvenidaP1: "Isekai World Fest es una experiencia de entretenimiento inmersiva de fantasía oscura, donde el anime, los videojuegos, el cosplay y la cultura geek cobran vida.",
     bienvenidaP2: "Durante dos días, el recinto se transformará por completo para crear una experiencia donde cada visitante podrá explorar, jugar, competir, descubrir personajes, vivir historias y formar parte del mundo.",
     bienvenidaFrase1: "Aquí no eres espectador.",
     bienvenidaFrase2: "Eres parte de la historia.",
@@ -378,7 +380,7 @@ export const es = {
     listaBoton: "Avísame",
     // Listas: el orden coincide con los iconos y colores del componente
     mundoItems: [
-      { titulo: "Decoración total", texto: "El evento será transformado de principio a fin para crear una experiencia visual inspirada en el universo de Solo Leveling." },
+      { titulo: "Decoración total", texto: "El evento será transformado de principio a fin para crear un mundo de fantasía oscura, con sus portales y mazmorras." },
       { titulo: "Personajes a tamaño real", texto: "Personajes y elementos icónicos convertidos en piezas físicas para que puedas encontrarlos, fotografiarlos y vivirlos de cerca." },
       { titulo: "Experiencias inmersivas", texto: "Zonas diseñadas para que no solamente las observes. Las vivas." },
       { titulo: "Portales y dungeons", texto: "Actividades y misiones repartidas por el recinto con las que ganarás EXP. Algunas se revelarán solo durante el evento." },

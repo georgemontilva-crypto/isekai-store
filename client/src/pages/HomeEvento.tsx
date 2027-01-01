@@ -13,7 +13,6 @@ import { useLang } from "@/i18n/LangContext";
 import { MOSTRAR_COMPRA_PUBLICA } from "@shared/boleteria";
 import { useSEO } from "@/hooks/useSEO";
 import { useAntiSpam } from "@/hooks/useAntiSpam";
-import { useFiguraRecortada } from "@/hooks/useFiguraRecortada";
 import IntroSistema, { introPendiente, vieneAlMapa } from "@/components/fest/IntroSistema";
 import PortadaPoster from "@/components/fest/PortadaPoster";
 import { FEST_ZONES } from "@/components/fest/festZones";
@@ -23,13 +22,21 @@ import { LLEGO_CON_INVITACION, invitacionPendiente, olvidarInvitacion } from "@/
 import RaidJefe from "@/components/fest/RaidJefe";
 import KoiBatalla from "@/components/fest/KoiBatalla";
 import AvisoPropiedadIntelectual from "@/components/AvisoPropiedadIntelectual";
+import figuraGuardian from "@/assets/evento/isekai-guardian-foreground.webp";
+import fondoPortal from "@/assets/evento/isekai-portal-background.webp";
+import logoPortada from "@/assets/evento/logo-isekai-oficial-blanco.png";
+import "@/styles/guardian.css";
 
 /**
  * Isekai World Fest — portada del sitio (/), al estilo de las webs oficiales
  * de juegos.
  *
  * - Intro con el logo, cabecera propia y menú de capítulos a pantalla completa.
- * - Portada tipo póster: ilustración a pantalla completa y el logo abajo.
+ * - Portada con el Guardián, el personaje propio de Isekai World: él y el portal
+ *   son dos imágenes independientes que van con la web (src/assets/evento), con
+ *   profundidad entre capas (PortadaGuardian). El texto encima es HTML. Los ajustes
+ *   wf_hero_figura, wf_hero_bg y worldfest_hero_image ya no se usan aquí.
+ * - Colores y tipografía del evento: styles/guardian.css, solo bajo .pk-guardian.
  * - Capítulos: ¿Qué es?, Concepto, Universo, Cómo funciona, El evento (mapa
  *   interactivo del recinto), Invitados, Rangos (con la recompensa de Rango
  *   S), El jefe (la mazmorra y el raid) y la lista de acceso.
@@ -99,7 +106,8 @@ const PASOS = {
 
 const UNIVERSO = {
   es: {
-    intro: "Isekai World Fest toma el universo de Solo Leveling —la historia del cazador que empezó como el más débil y terminó siendo el más fuerte— y lo convierte en un evento real. Aquí el cazador eres tú.",
+    intro: "Al otro lado del portal hay un mundo de fantasía oscura: mazmorras que te ponen a prueba, rangos que se ganan y un Guardián que vigila el umbral. Aquí el cazador eres tú.",
+    nota: "Creación propia de Isekai World, inspirada en las historias de cazadores y mazmorras, entre ellas Solo Leveling. No está afiliada a esas obras ni a sus titulares, ni cuenta con su respaldo.",
     items: [
       ["Gates", "Las puertas a otro mundo. En el Fest, cada área es un Gate con sus propios retos."],
       ["Cazador", "Tú. Tu boleto es tu licencia y empiezas desde abajo, en Rango E."],
@@ -110,7 +118,8 @@ const UNIVERSO = {
     ],
   },
   en: {
-    intro: "Isekai World Fest takes the Solo Leveling universe —the story of the hunter who started as the weakest and became the strongest— and turns it into a real event. Here, the hunter is you.",
+    intro: "Beyond the portal lies a world of dark fantasy: dungeons that test you, ranks you have to earn and a Guardian who watches the threshold. Here, the hunter is you.",
+    nota: "An original Isekai World creation inspired by hunter and dungeon stories, Solo Leveling among them. It is not affiliated with or endorsed by those works or their owners.",
     items: [
       ["Gates", "Doors to another world. At the Fest, every area is a Gate with its own challenges."],
       ["Hunter", "You. Your ticket is your license and you start at the bottom, Rank E."],
@@ -289,13 +298,11 @@ export default function HomeEvento() {
   const RANGOS = RANGOS_ESTILO.map((x, i) => ({ ...x, ...e.rangosItems[i] }));
 
   const logo = settings ? (s("store_logo_dark_url") || s("store_logo_url") || null) : undefined;
-  const heroBg = s("wf_hero_bg") || s("worldfest_hero_image");
-  const figura = useFiguraRecortada(s("wf_hero_figura"));
   const mundoBg = s("wf_mundo_bg");
   const premioImg = s("wf_premio_image");
 
   useSEO({
-    title: en ? "Isekai World Fest 2027 — The System has awakened" : "Isekai World Fest 2027 — El Sistema ha despertado",
+    title: en ? "Isekai World Fest 2027 — Cross the portal" : "Isekai World Fest 2027 — Cruza el portal",
     description: en
       ? "August 14–15, 2027 in Maracaibo, Venezuela. Two days where anime, video games and cosplay come to life."
       : "14 y 15 de agosto de 2027 en Maracaibo, Venezuela. Dos días donde el anime, los videojuegos y el cosplay cobran vida.",
@@ -455,7 +462,7 @@ export default function HomeEvento() {
   }, [menu, ficha]);
 
   return (
-    <div className="pk">
+    <div className="pk pk-guardian">
       {intro && (
         <IntroSistema
           logo={logo}
@@ -494,9 +501,8 @@ export default function HomeEvento() {
 
       {/* ═══ Portada: póster a pantalla completa ═══ */}
       <PortadaPoster
-        fondo={heroBg}
-        figura={figura.estado !== "cargando" ? figura.src : undefined}
-        logo={logo}
+        guardian={{ fondo: fondoPortal, figura: figuraGuardian, alt: e.heroAlt, presentacion: e.heroPresentacion }}
+        logo={logoPortada}
         lema1={e.heroTitulo1}
         lema2={e.heroTitulo2}
         fecha={e.heroFecha}
@@ -547,10 +553,10 @@ export default function HomeEvento() {
 
       <Cinta items={en ? ["GATE OPEN", "RANK E → S", "+EXP", "RAID BOSS", "SHADOW ZONES", "AUG 14—15 2027"] : ["GATE ABIERTO", "RANGO E → S", "+EXP", "JEFE DE RAID", "ZONAS DE SOMBRA", "14—15 AGO 2027"]} />
 
-      {/* ═══ 003 UNIVERSO: qué tomamos de Solo Leveling ═══ */}
+      {/* ═══ 003 UNIVERSO: las reglas del mundo del Fest ═══ */}
       <section id="pk-universo" className="pk-sec pk-universo">
         <div className="pk-ancho">
-          <Titulo n={3} intro={en ? "Inspired by Solo Leveling." : "Inspirado en Solo Leveling."}>{capitulos[2][1]}</Titulo>
+          <Titulo n={3} intro={en ? "The rules on the other side of the portal." : "Las reglas al otro lado del portal."}>{capitulos[2][1]}</Titulo>
           <p className="pk-texto pk-rev mb-9 max-w-2xl text-[14.5px] text-[#e5e0f2]">{UNIVERSO[en ? "en" : "es"].intro}</p>
           <div className="pk-glosario pk-rev pk-rev-hijos">
             {UNIVERSO[en ? "en" : "es"].items.map(([t, d], i) => {
@@ -566,7 +572,7 @@ export default function HomeEvento() {
                   {i === 0 && (
                     <div className="pk-glosa-zonas">
                       {FEST_ZONES.map((z, k) => (
-                        <button key={z.id} onClick={() => ir("pk-evento")} style={{ ["--c" as string]: k % 2 ? "#6ff0ff" : "#ff3d9e" }}>
+                        <button key={z.id} onClick={() => ir("pk-evento")} style={{ ["--c" as string]: k % 2 ? "#c6a06a" : "#b51b43" }}>
                           <span className="pk-mono">{String(k + 1).padStart(2, "0")}</span>
                           {z.nombre}
                         </button>
@@ -577,6 +583,7 @@ export default function HomeEvento() {
               );
             })}
           </div>
+          <p className="pk-g-nota">{UNIVERSO[en ? "en" : "es"].nota}</p>
         </div>
       </section>
 

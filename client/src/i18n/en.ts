@@ -275,8 +275,10 @@ export const en: Translations = {
   // ── Event landing ───────────────────────────────────────────────────────
   evento: {
     etiquetaAnio: "Isekai World Fest 2027",
-    heroTitulo1: "THE SYSTEM",
-    heroTitulo2: "HAS AWAKENED.",
+    heroTitulo1: "Cross the portal.",
+    heroTitulo2: "Awaken your power.",
+    heroPresentacion: "A dark fantasy adventure: portals, dungeons, challenges and ranks to climb.",
+    heroAlt: "The Isekai World Guardian, in a skull mask and crimson robe, reaches out a hand in front of a stone portal",
     heroTexto: "You have been selected. For two days, Maracaibo becomes your dungeon: battles, challenges, hidden zones and real rewards. Every step earns experience. Every bit of experience brings you closer to S rank.",
     heroFecha: "AUGUST 14 — 15, 2027",
     heroLugar: "Maracaibo, Venezuela",
@@ -286,7 +288,7 @@ export const en: Translations = {
 
     bienvenidaT1: "YOU'RE NOT HERE TO WATCH THE WORLD.",
     bienvenidaT2: "YOU'RE HERE TO ENTER IT.",
-    bienvenidaP1: "Isekai World Fest is an immersive entertainment experience inspired by the Solo Leveling universe, where anime, video games, cosplay and geek culture come to life.",
+    bienvenidaP1: "Isekai World Fest is an immersive dark fantasy entertainment experience where anime, video games, cosplay and geek culture come to life.",
     bienvenidaP2: "For two days the venue will be completely transformed into an experience where every visitor can explore, play, compete, discover characters, live stories and become part of the world.",
     bienvenidaFrase1: "Here you're not a spectator.",
     bienvenidaFrase2: "You're part of the story.",
@@ -368,7 +370,7 @@ export const en: Translations = {
     listaBoton: "Notify me",
     // Lists: order matches the icons and colours in the component
     mundoItems: [
-      { titulo: "Full Decoration", texto: "The venue will be transformed from end to end into a visual experience inspired by the world of Solo Leveling." },
+      { titulo: "Full Decoration", texto: "The venue will be transformed from end to end into a dark fantasy world, with its own portals and dungeons." },
       { titulo: "Life-Size Characters", texto: "Iconic characters and objects built as physical pieces you can find, photograph and experience up close." },
       { titulo: "Immersive Experiences", texto: "Zones designed not just to be seen. To be lived." },
       { titulo: "Gates and Dungeons", texto: "Quests and activities spread across the venue that earn you EXP. Some will only be revealed during the event." },

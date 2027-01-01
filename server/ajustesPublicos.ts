@@ -24,7 +24,7 @@ const PUBLICOS = new Set([
   ...["fondo", "hero", "media", "previa", "cierre"].map(c => `invitacion_${c}_image`),
   "linkbio_avatar_image", "linkbio_banner_image", "linkbio_bottom_image", "linkbio_bio_text",
   // Portada del Fest
-  "worldfest_hero_image", "wf_hero_figura", "wf_hero_bg", "wf_mundo_bg", "wf_raid_jefe", "wf_boss_koi",
+  "wf_mundo_bg", "wf_raid_jefe", "wf_boss_koi",
 ]);
 
 /** La recompensa del raid: aparece cuando la comunidad derrota al jefe */

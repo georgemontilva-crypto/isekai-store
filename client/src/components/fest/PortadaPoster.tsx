@@ -1,13 +1,19 @@
 import { COMPRAR_BOLETOS } from "@shared/boleteria";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronRight, Map as MapaIcono, Store, Ticket } from "lucide-react";
 import ManaParticulas from "@/components/fest/ManaParticulas";
+import PortadaGuardian from "@/components/fest/PortadaGuardian";
 
 /**
  * Portada tipo póster (como las webs oficiales de juegos): la ilustración
  * llena la pantalla, la figura al centro y abajo el logo, el lema y la fecha.
  * La usan el home y la propuesta (/propuesta), para que sean idénticas.
  *
+ * - `guardian`: composición del evento público. El portal y el Guardián, en
+ *   capas propias (PortadaGuardian), en lugar del fondo y la figura del panel:
+ *   no se piden ni se dibujan `fondo`, `video` ni `figura`, tampoco el maná. El
+ *   acceso al Level Pass baja a los botones, para no tapar la ilustración. Su
+ *   piel está en styles/guardian.css.
  * - `lista`: arranca la entrada de la figura y del texto (después de la intro).
  * - `conBarra`: la página tiene arriba la barra de la tienda (65 px), así que
  *   el póster ocupa el resto de la pantalla.
@@ -27,7 +33,7 @@ export function useFuentesJuego() {
 
 export default function PortadaPoster({
   fondo, video, figura, logo, lema1, lema2, fecha, lugar, etiqueta, lista, ligero = false,
-  conBarra = false, onInsignia, superpuesto, onMapa, textoMapa, textoStands, textoBoletos,
+  conBarra = false, onInsignia, superpuesto, onMapa, textoMapa, textoStands, textoBoletos, guardian,
 }: {
   fondo?: string; video?: string; figura?: string; logo?: string | null;
   lema1: string; lema2: string; fecha: string; lugar: string; etiqueta: string;
@@ -38,16 +44,21 @@ export default function PortadaPoster({
   /** Botón grande «Reserva tu stand» */
   textoStands?: string;
   textoBoletos?: string;
+  /** Composición con el Guardián: sus dos capas, cómo se describe y la frase bajo el lema */
+  guardian?: { fondo: string; figura: string; alt: string; presentacion: string };
   /** Capa encima de la figura (por ejemplo, la Zona de Sombras) */
   superpuesto?: React.ReactNode;
 }) {
   useFuentesJuego();
   const ref = useRef<HTMLElement>(null);
+  // Si el logo no carga, queda el nombre escrito
+  const [sinLogo, setSinLogo] = useState(false);
 
-  // Profundidad al bajar: el fondo va más lento que la figura
+  // Profundidad al bajar: el fondo va más lento que la figura. El Guardián lleva la suya
+  const porCapas = !!guardian;
   useEffect(() => {
     const el = ref.current;
-    if (!el || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    if (!el || porCapas || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     let raf = 0;
     const f = () => {
       raf = 0;
@@ -57,25 +68,29 @@ export default function PortadaPoster({
     const alBajar = () => { if (!raf) raf = requestAnimationFrame(f); };
     window.addEventListener("scroll", alBajar, { passive: true });
     return () => { window.removeEventListener("scroll", alBajar); if (raf) cancelAnimationFrame(raf); };
-  }, []);
+  }, [porCapas]);
 
   return (
-    <section ref={ref} className={`pk-hero ${conBarra ? "pk-hero-conbarra" : ""}`}>
-      <div className="pk-hero-arte" aria-hidden="true">
-        <div className="pk-hero-capa-fondo">
-          {fondo && <img src={fondo} alt="" className="pk-hero-fondo" />}
-          {video && <video src={video} autoPlay muted loop playsInline poster={fondo || undefined} className="pk-hero-fondo" style={{ opacity: 0.55 }} />}
+    <section ref={ref} className={`pk-hero ${conBarra ? "pk-hero-conbarra" : ""} ${guardian ? "pk-hero-guardian" : ""}`}>
+      {guardian ? (
+        <PortadaGuardian fondo={guardian.fondo} figura={guardian.figura} alt={guardian.alt} lista={lista} />
+      ) : (
+        <div className="pk-hero-arte" aria-hidden="true">
+          <div className="pk-hero-capa-fondo">
+            {fondo && <img src={fondo} alt="" className="pk-hero-fondo" />}
+            {video && <video src={video} autoPlay muted loop playsInline poster={fondo || undefined} className="pk-hero-fondo" style={{ opacity: 0.55 }} />}
+          </div>
+          <span className="pk-hero-luz" />
+          <div className="pk-hero-capa-figura">
+            {figura && <img src={figura} alt="" className={`pk-hero-figura ${lista ? "pk-entra" : ""}`} />}
+          </div>
+          <span className="pk-hero-velo" />
         </div>
-        <span className="pk-hero-luz" />
-        <div className="pk-hero-capa-figura">
-          {figura && <img src={figura} alt="" className={`pk-hero-figura ${lista ? "pk-entra" : ""}`} />}
-        </div>
-        <span className="pk-hero-velo" />
-      </div>
-      <ManaParticulas className="absolute inset-0 z-[1] h-full w-full" cantidad={36} ligero={ligero} />
+      )}
+      {!guardian && <ManaParticulas className="absolute inset-0 z-[1] h-full w-full" cantidad={36} ligero={ligero} />}
       {superpuesto}
 
-      {onInsignia && (
+      {onInsignia && !guardian && (
         <button className="pk-insignia" onClick={onInsignia}>
           <span className="pk-mono">{etiqueta}</span>
           <b>LEVEL PASS</b>
@@ -84,10 +99,11 @@ export default function PortadaPoster({
       )}
 
       <div className={`pk-hero-pie ${lista ? "pk-entra-pie" : ""}`}>
-        {logo
-          ? <img src={logo} alt="Isekai World" className="pk-hero-logo" />
+        {logo && !(guardian && sinLogo)
+          ? <img src={logo} alt="Isekai World" className="pk-hero-logo" onError={() => setSinLogo(true)} />
           : <p className="pk-cond pk-hero-logo-txt">ISEKAI WORLD</p>}
         <h1 className="pk-lema">{lema1} <span>{lema2}</span></h1>
+        {guardian && <p className="pk-g-presentacion">{guardian.presentacion}</p>}
         <p className="pk-mono pk-hero-dato">{fecha} &nbsp;/&nbsp; {lugar}</p>
         <div className="pk-hero-acciones">
           {textoBoletos && (
@@ -104,6 +120,9 @@ export default function PortadaPoster({
             <button className="pk-mono pk-hero-mapa" onClick={onMapa}>
               <MapaIcono size={14} strokeWidth={1.8} /> {textoMapa}
             </button>
+          )}
+          {onInsignia && guardian && (
+            <button className="pk-g-pass" onClick={onInsignia}>Level Pass <ChevronRight size={15} aria-hidden="true" /></button>
           )}
         </div>
       </div>

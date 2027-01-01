@@ -1,0 +1,313 @@
+/* ═══ Isekai World Fest · la portada del Guardián ═══
+   Piel del evento público. Todo vive bajo .pk-guardian (HomeEvento): ni variables
+   globales ni reglas sueltas, para no tocar tienda, boletería, Level Pass ni paneles.
+   Los colores salen del personaje: la túnica (merlot y carmesí), los galones (oro),
+   la máscara (marfil) y el damero de las hombreras. El magenta de la marca queda para
+   detalles. Los colores de rangos, estados y jefes no se cambian, y la letra tampoco:
+   familias, tamaños, pesos y mayúsculas son los de index.css. */
+.pk-guardian {
+  --pk-cian: #c6a06a;            /* acento: el oro de los galones */
+  --pk-rosa: #dd105b;            /* magenta de la marca, en detalles */
+  --pk-negro: #100c12;           /* grafito */
+  --pk-claro: #e7ddd0;           /* marfil de la máscara */
+  --g-merlot: #1f0d16;
+  --g-carmesi: #b51b43;
+  --g-oro: #c6a06a;
+  --g-marfil: #f3e9dc;
+  --g-texto: #d3c6bc;
+  --g-tenue: #a89a94;
+  --g-filo: rgba(198, 160, 106, .28);
+  color: var(--g-marfil);
+}
+.pk-guardian .pk-texto { max-width: 65ch; color: var(--g-texto); }
+.pk-guardian .pk-etq-claro { color: #8f1435; }
+.pk-guardian :is(button, a, input):focus-visible { outline: 2px solid var(--g-oro); outline-offset: 3px; }
+.pk-guardian .pk-claro :is(button, a):focus-visible { outline-color: #8f1435; }
+
+/* ── Entrada con el logo ── */
+.pk-guardian .iw-intro { background: var(--pk-negro); }
+.pk-guardian .iw-intro-logo img { filter: drop-shadow(0 0 26px rgba(181, 27, 67, .4)); }
+.pk-guardian .iw-intro-nombre { text-shadow: 0 0 34px rgba(181, 27, 67, .6); }
+.pk-guardian .iw-intro-carga { color: var(--g-texto); }
+.pk-guardian .iw-intro-linea::after { background: linear-gradient(90deg, transparent, var(--g-carmesi), var(--g-oro), transparent); }
+
+/* ── Cabecera ── */
+.pk-guardian .pk-cab-solida { background: rgba(16, 12, 18, .92); box-shadow: 0 1px 0 var(--g-filo); }
+.pk-guardian :is(.pk-cab-btn, .pk-cab-idioma, .pk-cab-tienda, .pk-cab-sesion) { color: var(--g-marfil);
+  border-color: rgba(243, 233, 220, .26); background: rgba(16, 12, 18, .62); border-radius: 2px; }
+.pk-guardian .pk-cab-cta { color: #170f0a; background: var(--g-oro); clip-path: none; border-radius: 2px; }
+
+/* ── Portada: el Guardián a la derecha, el texto sobre la parte oscura de la ilustración ── */
+.pk-guardian .pk-hero { --pk-cian: var(--g-oro); --pk-rosa: #dd105b; background: radial-gradient(90% 80% at 80% 30%, #3a1020, var(--g-merlot) 45%, var(--pk-negro) 80%); }
+/* Capas: el portal sobra por los bordes para que el movimiento no destape nada */
+.pk-guardian .pk-g-escena { isolation: isolate; z-index: 0; }
+.pk-guardian .pk-g-capa { position: absolute; inset: 0; pointer-events: none; }
+.pk-guardian .pk-g-escena[data-magia="si"][data-vista="si"] .pk-g-capa { will-change: transform; }
+.pk-guardian .pk-g-capa-fondo { z-index: 0; }
+.pk-guardian .pk-g-capa-magia { z-index: 1; }
+.pk-guardian .pk-g-capa-figura { z-index: 2; }
+.pk-guardian .pk-g-capa-frente { z-index: 3; }
+.pk-guardian .pk-g-escena .pk-hero-velo { z-index: 4; }
+.pk-guardian .pk-g-portal { position: absolute; left: -1.5%; top: -1.5%; width: 103%; height: 103%; max-width: none; object-fit: cover; object-position: 82% 30%; }
+/* El marco tiene la proporción del recorte (1199×1312); la figura y su magia lo comparten */
+.pk-guardian .pk-g-marco { position: absolute; aspect-ratio: 1199 / 1312; height: 96%; top: 8%; left: 70%; transform: translateX(-50%); }
+/* El recorte termina en seco a los lados y abajo: ahí la túnica se pierde en la sombra */
+.pk-guardian .pk-g-figura { display: block; width: 100%; height: 100%; max-width: none;
+  -webkit-mask: linear-gradient(90deg, transparent 0, #000 5%, #000 94%, transparent 100%); mask: linear-gradient(90deg, transparent 0, #000 5%, #000 94%, transparent 100%); }
+
+/* ── Magia, detrás y delante del Guardián ──
+   Lo que se anima nunca lleva el difuminado: va en un hijo quieto, y así se dibuja una sola vez.
+   Detrás: una sombra que lo separa del portal, el aura ancha y un filo de luz con su silueta, y las cintas que salen
+   de la mano alzada. Delante: luz en los bordes de la túnica y la cinta que cruza hasta la palma abierta.
+   Brasas en rombo y destellos de cuatro puntas, como su broche, en los dos planos. */
+.pk-guardian .pk-g-silueta { position: absolute; inset: 0; }
+.pk-guardian .pk-g-silueta b { position: absolute; inset: 0; }
+.pk-guardian .pk-g-silueta i { position: absolute; inset: 0; -webkit-mask: center / 100% 100% no-repeat; mask: center / 100% 100% no-repeat; }
+.pk-guardian .pk-g-sombra { inset: -3% -6% -3%; opacity: .8; } .pk-guardian .pk-g-sombra b { filter: blur(46px); }
+.pk-guardian .pk-g-sombra i { background: linear-gradient(180deg, rgba(16, 6, 14, .95), rgba(16, 6, 14, .6)); }
+.pk-guardian .pk-g-aura { opacity: .75; } .pk-guardian .pk-g-aura b { inset: -4% -5% 0; filter: blur(30px); }
+.pk-guardian .pk-g-aura i { background: linear-gradient(172deg, #d99a4e 0, #c8374c 30%, #a81a42 58%, rgba(168, 26, 66, 0) 82%); }
+/* El recorte termina en seco a los lados, más abajo del 66 %: el filo se apaga antes */
+.pk-guardian .pk-g-aura b.pk-g-filo { inset: -.6% -.7% 0; opacity: .8; filter: blur(5px); }
+.pk-guardian .pk-g-aura .pk-g-filo i { background: linear-gradient(176deg, #f3c98a 0, #d98a52 26%, rgba(200, 55, 76, .8) 46%, rgba(200, 55, 76, 0) 64%); }
+/* Solo los bordes: el centro, donde está la máscara, queda como en la ilustración */
+.pk-guardian .pk-g-luz { opacity: .65; -webkit-mask: linear-gradient(180deg, #000 45%, transparent 66%); mask: linear-gradient(180deg, #000 45%, transparent 66%); }
+.pk-guardian .pk-g-luz i { background: linear-gradient(90deg, rgba(233, 172, 104, .5) 3%, rgba(200, 55, 76, .18) 18%, transparent 31%, transparent 77%, rgba(200, 55, 76, .16) 87%, rgba(233, 172, 104, .42)); }
+.pk-guardian .pk-g-cinta { position: absolute; opacity: .85; }
+.pk-guardian .pk-g-cinta svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.pk-guardian .pk-g-halo { filter: blur(11px); opacity: .8; }
+.pk-guardian .pk-g-halo path { stroke: rgba(200, 40, 76, .6); stroke-width: 13; stroke-linejoin: round; }
+.pk-guardian .pk-g-trazo { filter: blur(.5px); }
+.pk-guardian .pk-g-t1 { stop-color: #d98a52; } .pk-guardian .pk-g-t2 { stop-color: #c8374c; } .pk-guardian .pk-g-t3 { stop-color: #b51b43; stop-opacity: .3; }
+.pk-guardian .pk-g-trazo .pk-g-t1 { stop-color: #ffeccb; stop-opacity: .95; } .pk-guardian .pk-g-trazo .pk-g-t2 { stop-color: #efb877; stop-opacity: .8; } .pk-guardian .pk-g-trazo .pk-g-t3 { stop-color: #e0566a; stop-opacity: .35; }
+/* Las formas van dibujadas en el fondo: recortar con clip-path obligaría a una máscara por brasa en cada cuadro */
+.pk-guardian .pk-g-brasa { position: absolute; opacity: 0; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3ClinearGradient id='g' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23fff0c8'/%3E%3Cstop offset='.5' stop-color='%23f59a4a'/%3E%3Cstop offset='1' stop-color='%23e0305a'/%3E%3C/linearGradient%3E%3Cpath d='M50 0 100 50 50 100 0 50Z' fill='url(%23g)'/%3E%3C/svg%3E") center / 100% 100% no-repeat; }
+.pk-guardian .pk-g-destello { position: absolute; opacity: 0; margin: -18px 0 0 -12px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3ClinearGradient id='g' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23fff6df'/%3E%3Cstop offset='1' stop-color='%23efb45e'/%3E%3C/linearGradient%3E%3Cpath d='M50 0 58 42 100 50 58 58 50 100 42 58 0 50 42 42Z' fill='url(%23g)'/%3E%3C/svg%3E") center / 100% 100% no-repeat; }
+.pk-guardian .pk-g-escena[data-magia="si"] .pk-g-aura { animation: pk-g-aura 6s ease-in-out infinite alternate; }
+.pk-guardian .pk-g-escena[data-magia="si"] .pk-g-cinta { animation: pk-g-cinta 7s ease-in-out infinite alternate; transform-origin: 50% 60%; }
+.pk-guardian .pk-g-escena[data-magia="si"] .pk-g-cinta-llama { animation: pk-g-llama 4.6s ease-in-out infinite alternate; transform-origin: 45% 95%; }
+.pk-guardian .pk-g-escena[data-magia="si"] .pk-g-cinta-cruce { animation-duration: 8.5s; animation-delay: -3s; }
+.pk-guardian .pk-g-escena[data-magia="si"] .pk-g-cinta-palma { animation: pk-g-llama 5.4s ease-in-out -2s infinite alternate; transform-origin: 12% 94%; }
+.pk-guardian .pk-g-escena[data-magia="si"] .pk-g-brasa { animation: pk-g-brasa 12s linear infinite; }
+.pk-guardian .pk-g-escena[data-magia="si"] .pk-g-destello { animation: pk-g-destello 5s ease-in-out infinite; }
+.pk-guardian .pk-g-escena[data-magia="si"][data-vista="si"] .pk-g-cinta { will-change: transform, opacity; }
+.pk-guardian .pk-g-escena[data-magia="si"][data-vista="si"] .pk-g-aura { will-change: opacity; }
+.pk-guardian .pk-g-escena[data-vista="no"] :is(.pk-g-aura, .pk-g-cinta, .pk-g-brasa, .pk-g-destello) { animation-play-state: paused; }
+/* Equipo que va justo (lo mide PortadaGuardian): la magia se ve igual, pero solo se mueven unas pocas brasas */
+.pk-guardian .pk-g-escena[data-nivel="ligero"] :is(.pk-g-aura, .pk-g-cinta) { animation: none !important; will-change: auto !important; }
+.pk-guardian .pk-g-escena[data-nivel="ligero"] .pk-g-capa-magia > .pk-g-brasa:nth-of-type(n+12), .pk-guardian .pk-g-escena[data-nivel="ligero"] .pk-g-capa-frente .pk-g-brasa:nth-of-type(n+5) { display: none; }
+@keyframes pk-g-aura { from { opacity: .55; } to { opacity: .9; } }
+@keyframes pk-g-cinta { from { opacity: .55; transform: translate3d(-6px, 5px, 0) rotate(-.7deg); } to { opacity: 1; transform: translate3d(6px, -6px, 0) rotate(.7deg); } }
+@keyframes pk-g-llama { from { opacity: .6; transform: scale(.95, .9) rotate(-2deg); } to { opacity: 1; transform: scale(1.03, 1.06) rotate(2deg); } }
+@keyframes pk-g-brasa { 0% { opacity: 0; transform: translate3d(0, 0, 0) rotate(0deg); } 12% { opacity: .95; } 60% { opacity: .7; } 100% { opacity: 0; transform: translate3d(var(--g-dx, 16px), -34vh, 0) rotate(150deg); } }
+@keyframes pk-g-destello { 0%, 52%, 100% { opacity: 0; transform: scale(.35); } 72% { opacity: 1; transform: scale(1); } 86% { opacity: .5; transform: scale(.8); } }
+/* Entrada, después de la intro */
+@media (prefers-reduced-motion: no-preference) {
+  .pk-guardian :is(.pk-g-capa-figura, .pk-g-capa-frente) .pk-g-marco { opacity: 0; }
+  .pk-guardian .pk-g-lista :is(.pk-g-capa-figura, .pk-g-capa-frente) .pk-g-marco { animation: pk-g-llega .9s cubic-bezier(.16, 1, .3, 1) both; }
+  @keyframes pk-g-llega { from { opacity: 0; transform: translate(-50%, 26px); } to { opacity: 1; transform: translate(-50%, 0); } }
+}
+.pk-guardian .pk-hero-velo { background:
+  linear-gradient(0deg, var(--pk-negro) 0, rgba(16, 12, 18, 0) 24%),
+  linear-gradient(180deg, rgba(16, 12, 18, .6), rgba(16, 12, 18, 0) 16%),
+  linear-gradient(90deg, rgba(16, 12, 18, .72) 0, rgba(16, 12, 18, .5) 32%, rgba(16, 12, 18, 0) 50%); }
+.pk-guardian .pk-hero-pie { text-align: left; }
+.pk-guardian .pk-hero-logo { margin: 0 0 20px; filter: drop-shadow(0 4px 18px rgba(0, 0, 0, .55)); }
+.pk-guardian .pk-hero-logo-txt { color: var(--g-marfil); }
+.pk.pk-guardian .pk-hero h1.pk-lema {
+  color: var(--g-marfil) !important; -webkit-text-fill-color: var(--g-marfil); text-shadow: 0 1px 18px rgba(16, 12, 18, .7); }
+.pk.pk-guardian .pk-hero h1.pk-lema span { color: var(--g-marfil); }
+.pk-guardian .pk-g-presentacion { margin-top: 12px; max-width: 42ch; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 13.5px; line-height: 1.7; color: #e2d6ca; }
+.pk-guardian .pk-hero-dato { margin-top: 14px; color: var(--g-oro); }
+.pk-guardian .pk-hero-acciones { margin-top: 18px; justify-content: flex-start; }
+.pk-guardian .pk-g-pass { display: inline-flex; align-items: center; gap: 8px; min-height: 46px; padding: 0 18px; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 11.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--g-marfil); background: rgba(16, 12, 18, .55); border: 1px solid var(--g-oro); border-radius: 2px; transition: background .2s, color .2s; }
+.pk-guardian .pk-g-pass:hover { color: #170f0a; background: var(--g-oro); }
+.pk-guardian .pk-hero-stands { border: 0; border-radius: 2px; clip-path: none; background: var(--g-carmesi); animation: none; transition: background .2s; }
+.pk-guardian .pk-hero-stands:hover { filter: none; background: #c9214d; }
+.pk-guardian :is(.pk-hero-mapa, .pk-compartir-mapa) { color: var(--g-marfil); border-color: var(--g-oro); background: rgba(16, 12, 18, .55); clip-path: none; border-radius: 2px; }
+.pk-guardian .pk-hero-bajar { display: none; }
+
+/* Teléfono y tableta: logo y textos centrados; las capas ocupan la parte alta (así entran la máscara y las manos) y el texto va debajo */
+@media (max-width: 1023px) {
+  .pk-guardian .pk-g-portal { height: 76%; object-position: 74% 0; }
+  .pk-guardian .pk-g-marco { height: 54%; top: 8%; left: 50%; }
+  .pk-guardian .pk-g-capa-magia > .pk-g-brasa:nth-of-type(n+8), .pk-guardian .pk-g-capa-frente .pk-g-brasa:nth-of-type(n+5) { display: none; }
+}
+@media (min-width: 1024px) {
+  .pk-guardian .pk-g-capa-magia > .pk-g-brasa:nth-of-type(-n+7):not(:nth-of-type(2), :nth-of-type(6)) { display: none; }
+}
+@media (max-width: 1023px) {
+  .pk-guardian .pk-hero-velo { background:
+    linear-gradient(0deg, var(--pk-negro) 0, var(--pk-negro) 30%, rgba(16, 12, 18, .82) 46%, rgba(16, 12, 18, 0) 62%),
+    linear-gradient(180deg, rgba(16, 12, 18, .7), rgba(16, 12, 18, 0) 13%); }
+  .pk-guardian .pk-hero-logo { width: min(70vw, 320px); margin: 0 auto 16px; }
+  .pk-guardian .pk-hero-pie { text-align: center; }
+  .pk-guardian .pk-g-presentacion { margin-left: auto; margin-right: auto; }
+  .pk-guardian .pk-hero-acciones { justify-content: center; }
+}
+/* Teléfono bajo: el texto sube sobre la figura, así que el velo también */
+@media (max-width: 1023px) and (max-height: 720px) {
+  .pk-guardian .pk-hero-velo { background:
+    linear-gradient(0deg, var(--pk-negro) 0, var(--pk-negro) 38%, rgba(16, 12, 18, .84) 58%, rgba(16, 12, 18, 0) 76%),
+    linear-gradient(180deg, rgba(16, 12, 18, .7), rgba(16, 12, 18, 0) 13%); }
+}
+@media (min-width: 1024px) {
+  .pk-guardian .pk-hero-pie { left: 6%; bottom: auto; top: 54%; width: 37%; max-width: 700px; padding: 0; translate: 0 -54%; }
+  .pk-guardian .pk-hero-logo { width: clamp(290px, 29vw, 480px); max-height: 32vh; margin-bottom: 26px; translate: -2.8% 0; /* el archivo trae aire a la izquierda: así la «I» cae a plomo con el texto */ }
+  .pk-guardian .pk-g-presentacion { margin-top: 16px; font-size: 15px; }
+  .pk-guardian .pk-hero-dato { margin-top: 20px; }
+  .pk-guardian .pk-hero-acciones { margin-top: 26px; }
+}
+/* Tableta: la figura se corre para no quedar detrás del logo, y el castillo asoma a su lado */
+@media (min-width: 600px) and (max-width: 1023px) {
+  .pk-guardian .pk-g-portal { object-position: 52% 0; }
+  .pk-guardian .pk-g-marco { left: 50%; }
+}
+/* Tableta acostada y baja: logo menor, para dejar ver más al Guardián */
+@media (min-width: 600px) and (max-width: 1023px) and (max-height: 720px) { .pk-guardian .pk-hero-logo { width: 230px; margin-bottom: 10px; } }
+/* Casi cuadrada (1024×768): el Guardián, algo menor y más a la derecha, le deja su lado al texto */
+@media (min-width: 1024px) and (max-aspect-ratio: 3/2) { .pk-guardian .pk-g-marco { height: 82%; top: 18%; left: 74%; } }
+/* Ventana baja: todo más junto, sin que la barra fija tape el botón */
+@media (min-width: 1024px) and (max-height: 700px) {
+  .pk-guardian .pk-hero-pie { top: 48%; translate: 0 -48%; }
+  .pk-guardian .pk-hero-logo { width: 260px; margin-bottom: 14px; }
+  .pk-guardian .pk-g-presentacion { margin-top: 10px; font-size: 13.5px; }
+  .pk-guardian .pk-hero-dato { margin-top: 12px; }
+  .pk-guardian .pk-hero-acciones { margin-top: 16px; }
+}
+
+/* ── Capítulos ── */
+html.dark .pk.pk-guardian h2.pk-titulo:not(.pk-titulo-claro), .pk.pk-guardian h2.pk-titulo:not(.pk-titulo-claro) { color: var(--g-marfil) !important; -webkit-text-fill-color: var(--g-marfil); }
+.pk-guardian .pk-titulo > span { padding-bottom: .14em; margin-bottom: -.14em; } /* que el barrido no corte «¿» ni «Q» */
+.pk-guardian .pk-titulo::before { background: var(--g-carmesi); }
+.pk-guardian .pk-cap-num { display: none; }
+.pk-guardian .pk-cap-intro { padding-left: 0; border-left: 0; color: var(--g-tenue); }
+.pk-guardian .pk-cap-claro .pk-cap-intro { color: #55443f; }
+.pk-guardian .pk-visor i { width: 12px; height: 12px; border-color: var(--g-oro); opacity: .7; }
+
+/* Cintas: la tela de la túnica con el damero de las hombreras en el borde */
+.pk-guardian :is(.pk-cinta, .pk-cinta-claro) { padding: 17px 0 9px; transform: none; box-shadow: none; color: var(--g-marfil); background: #6d1229; }
+.pk-guardian .pk-cinta-claro { color: var(--g-oro); background: var(--g-merlot); }
+.pk-guardian .pk-cinta::before { content: ""; position: absolute; inset: 0 0 auto; height: 8px;
+  background: repeating-conic-gradient(var(--g-marfil) 0 25%, #1a1015 0 50%) 0 0 / 8px 8px; opacity: .8; }
+
+/* ¿Qué es? y concepto */
+.pk-guardian .pk-que-es { background: linear-gradient(180deg, var(--pk-negro), var(--g-merlot)); }
+.pk-guardian .pk-que-es-palabra { color: var(--g-marfil); }
+.pk-guardian .pk-que-es-palabra span { color: var(--g-oro); -webkit-text-stroke: 0; }
+.pk-guardian .pk-concepto-titular span { display: block; color: var(--g-oro); }
+.pk-guardian .pk-pilares { gap: 4px 26px; }
+.pk-guardian .pk-pilares span, .pk-guardian .pk-pilares span:nth-child(even) { padding: 0; color: var(--g-oro); background: none; clip-path: none; }
+.pk-guardian .pk-concepto { background: var(--g-merlot); }
+.pk-guardian .pk-concepto::after { background: linear-gradient(90deg, rgba(31, 13, 22, .94), rgba(31, 13, 22, .6)); }
+.pk-guardian .pk-concepto-frase { color: var(--g-marfil); }
+.pk-guardian .pk-concepto-frase b { color: #ff7d9d; }
+
+/* Ventanas del Sistema y cuenta regresiva */
+.pk-guardian .pk-ventana { border-color: var(--g-filo); background: #190f16; }
+.pk-guardian .pk-ventana-cab { color: #170f0a; background: var(--g-oro); }
+.pk-guardian .pk-reloj { border-color: var(--g-filo); background: rgba(198, 160, 106, .05); }
+.pk-guardian .pk-reloj b { color: var(--g-marfil); }
+.pk-guardian .pk-reloj span { color: var(--g-tenue); }
+.pk-guardian .pk-reloj-seg { border-color: rgba(221, 16, 91, .6); }
+.pk-guardian .pk-reloj-seg b { color: #ff7d9d; }
+
+/* Universo */
+.pk-guardian .pk-universo { background: linear-gradient(180deg, var(--g-merlot), var(--pk-negro) 60%); }
+.pk-guardian .pk-glosa, .pk-guardian .pk-glosa:nth-child(even) { color: var(--g-oro); background: #190f16; border-color: var(--g-filo); }
+.pk-guardian .pk-glosa-ico { border-color: var(--g-filo); filter: none; }
+.pk-guardian .pk-glosa-num { display: none; }
+.pk-guardian .pk-glosa b { color: var(--g-marfil); }
+.pk-guardian .pk-glosa p { color: var(--g-texto); }
+.pk-guardian .pk-glosa-zonas button { color: var(--g-marfil); background: rgba(16, 12, 18, .8); }
+.pk-guardian .pk-glosa-zonas button span { color: var(--g-tenue); flex-shrink: 0; }
+.pk-guardian .pk-g-nota { margin-top: 26px; max-width: 74ch; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12.5px; line-height: 1.65; color: var(--g-tenue); }
+
+/* Cómo funciona */
+.pk-guardian .pk-pasos::after { background: linear-gradient(180deg, var(--g-oro), var(--g-carmesi)); box-shadow: none; }
+.pk-guardian .pk-pasos li { opacity: .6; }
+.pk-guardian .pk-pasos li.pk-paso-on { opacity: 1; }
+.pk-guardian .pk-paso-num { color: var(--g-tenue); background: var(--pk-negro); }
+.pk-guardian .pk-paso-on .pk-paso-num { color: #170f0a; background: var(--g-oro); box-shadow: none; }
+.pk-guardian .pk-pasos b { color: var(--g-marfil); }
+.pk-guardian .pk-paso-on b { color: var(--g-oro); }
+.pk-guardian .pk-pasos p { color: var(--g-texto); }
+
+/* Mapa en preparación */
+.pk-guardian .pk-evento .rounded-3xl { border-color: var(--g-filo); border-radius: 4px; background: #190f16; }
+.pk-guardian .pk-evento .rounded-3xl > span { color: var(--g-oro); background: rgba(198, 160, 106, .14); border-radius: 4px; }
+
+/* Invitados: marfil. Las fotos no se tocan */
+.pk-guardian .pk-claro { color: #1b1214; background-image: none; }
+.pk-guardian .pk-claro .pk-mono:not(.pk-etq-claro) { color: #55443f; }
+.pk-guardian .pk-claro .pk-mono b { color: #8f1435; }
+.pk-guardian .pk-carta { border-color: #c9b9a5; background: #fbf6ee; box-shadow: none; }
+.pk-guardian .pk-carta-arte { background: #d6c8b6; }
+.pk-guardian .pk-carta-q { color: #78655a; }
+.pk-guardian .pk-carta-arte img:not(.pk-foto-completa) { filter: none; }
+.pk-guardian :is(.pk-rejilla, .pk-vista) { border-color: #c9b9a5; background: #fbf6ee; }
+.pk-guardian .pk-vista { width: 44px; height: 44px; }
+.pk-guardian .pk-vista-on { color: var(--g-marfil); background: #1b1214; border-color: #1b1214; }
+.pk-guardian .pk-celda { background: #d6c8b6; }
+/* Ficha del invitado. El verde de «Confirmado» se queda */
+.pk-guardian .pk-ficha { background: var(--g-merlot); }
+.pk-guardian .pk-ficha-arte.pk-ficha-arte-completa::after { background: linear-gradient(180deg, transparent, var(--g-merlot)); }
+.pk-guardian .pk-ficha-info .pk-ficha-nombre, .pk-guardian .pk-ficha-info > div { color: var(--g-oro); text-shadow: none; }
+.pk-guardian .pk-ficha-info .pk-mono { color: var(--g-texto); }
+.pk-guardian .pk-ficha-info .pk-mono.pk-ficha-chip { color: #1b1214; background: var(--g-marfil); }
+.pk-guardian .pk-ficha-info .pk-mono.text-\[\#4ade80\] { color: #4ade80; }
+.pk-guardian .pk-ficha-arte:not(.pk-ficha-arte-completa) img { filter: none; }
+.pk-guardian .pk-ficha-nav, .pk-guardian .pk-ficha-nav button { color: var(--g-marfil); background: var(--pk-negro); }
+.pk-guardian .pk-ficha-nav { border-top: 1px solid var(--g-filo); }
+.pk-guardian .pk-ficha-nav button { min-height: 52px; border-right-color: var(--g-filo); }
+.pk-guardian .pk-ficha-nav button:hover { color: #170f0a; background: var(--g-oro); }
+@media (min-width: 900px) {
+  .pk-guardian .pk-ficha-arte:not(.pk-ficha-arte-completa) { background: none; }
+  .pk-guardian .pk-ficha-arte.pk-ficha-arte-completa::after { background: linear-gradient(90deg, transparent, var(--g-merlot)); }
+  .pk-guardian .pk-ficha-info::before { background: var(--g-carmesi); }
+  .pk-guardian .pk-ficha-rango { background: var(--g-oro); }
+}
+
+/* Marcas aliadas: los logos no se tocan */
+.pk-guardian #pk-marcas a.pk-mono { color: var(--g-oro); }
+
+/* Rangos: solo la caja; cada rango conserva su color */
+.pk-guardian .pk-sim { border-color: var(--g-filo); background: #190f16; border-radius: 4px; }
+.pk-guardian .pk-sim-cab .pk-mono { color: var(--g-tenue); }
+.pk-guardian .pk-misiones button { border-color: rgba(198, 160, 106, .2); background: rgba(198, 160, 106, .04); }
+.pk-guardian .pk-misiones span.pk-mono { color: var(--g-tenue); }
+.pk-guardian .pk-reiniciar { color: var(--g-tenue); min-height: 44px; }
+.pk-guardian .pk-meta { background: #190f16; }
+.pk-guardian .pk-meta-ok { background: color-mix(in srgb, var(--c) 14%, #190f16); }
+.pk-guardian .pk-meta span.pk-mono:not(.pk-meta-xp) { color: var(--g-texto); }
+.pk-guardian .pk-meta-xp { color: var(--g-tenue); }
+.pk-guardian .pk-spec > div { border-bottom-color: var(--g-filo); }
+
+/* La puerta de la mazmorra, con la luz del portal del Guardián. Los jefes no cambian */
+.pk-guardian .pk-mazmorra { background: radial-gradient(60% 50% at 50% 40%, rgba(181, 27, 67, .24), transparent 70%), var(--pk-negro); }
+.pk-guardian .pk-mazmorra-suelo { background-image: linear-gradient(rgba(181, 27, 67, .5) 1.5px, transparent 1.5px), linear-gradient(90deg, rgba(181, 27, 67, .5) 1.5px, transparent 1.5px); }
+.pk-guardian .pk-mazmorra-puerta { filter: hue-rotate(112deg) saturate(.9); }
+.pk-guardian .pk-mazmorra-texto { color: var(--g-texto); }
+
+/* Acceso y pie */
+.pk-guardian .pk-acceso { background: linear-gradient(180deg, var(--pk-negro), var(--g-merlot)); }
+.pk-guardian .pk-form input { background: #100c12; border-color: rgba(198, 160, 106, .5); border-radius: 2px; }
+.pk-guardian .pk-form input::placeholder { color: var(--g-tenue); opacity: 1; }
+.pk-guardian .pk-form button { color: #fff; background: var(--g-carmesi); clip-path: none; border-radius: 2px; }
+.pk-guardian .pk-pie { background: #0b080c; }
+.pk-guardian .pk-pie .pk-mono { color: var(--g-tenue); }
+.pk-guardian .pk-pie-enlaces a { color: var(--g-marfil); background: #2a0f1b; border-right-color: var(--g-filo); }
+.pk-guardian .pk-pie-enlaces a:hover { background: #3a1425; }
+
+/* Barra fija */
+.pk-guardian .pk-barra { background: rgba(16, 12, 18, .94); border-top-color: var(--g-filo); }
+.pk-guardian .pk-barra-etq { color: var(--g-tenue); }
+.pk-guardian .pk-barra button, .pk-guardian .pk-barra-stand { clip-path: none; border-radius: 2px; }
+.pk-guardian .pk-barra button { color: #fff; background: var(--g-carmesi); }
+.pk-guardian .pk-barra-stand { color: #170f0a; background: var(--g-oro); }
+@media (min-width: 1024px) { .pk-guardian .pk-barra-stand { flex: 0 0 260px; } .pk-guardian .pk-barra button { flex: 0 0 300px; } }
+@media (prefers-reduced-motion: reduce) {
+  .pk-guardian :is(.pk-g-pass, .pk-hero-stands) { transition: none; }
+  .pk-guardian :is(.pk-mazmorra-aviso, .pk-mazmorra-btn, .pk-mazmorra-suelo) { animation: none; }
+}
