@@ -1,0 +1,207 @@
+/* ═══ Isekai World Fest · diagramación del home ═══
+   Ritmo, rejillas y entradas de las secciones que van después de la portada. Solo lo carga HomeEvento y todo vive bajo
+   .pk-guardian (o la clase iw-home-evento, que existe mientras el home está abierto). Colores en guardian.css; familias
+   y tamaños de letra, los de index.css.
+
+   Aire entre secciones: antes cada una sumaba su relleno de abajo al de arriba de la siguiente. Ahora cada una pone la
+   mitad (--aire), y el doble solo donde el fondo cambia de golpe (marfil, cintas, pie), porque ahí se mide hasta el borde. */
+.pk-guardian { --aire: 34px; --aire-borde: 56px; --cab: 62px; --entre: 28px; }
+@media (min-width: 1024px) { .pk-guardian { --aire: 54px; --aire-borde: 92px; --cab: 66px; --entre: 40px; } }
+
+.pk-guardian .pk-ancho { max-width: 1200px; }
+.pk-guardian .pk-sec { padding: var(--aire) 0; scroll-margin-top: calc(var(--cab) - var(--aire) + 24px); }
+.pk-guardian .pk-concepto { padding-bottom: var(--aire-borde); }   /* va a la cinta */
+.pk-guardian .pk-universo { padding-top: var(--aire-borde); scroll-margin-top: calc(var(--cab) - var(--aire-borde) + 24px); }
+.pk-guardian #pk-como { padding-bottom: var(--aire-borde); }       /* va a la cinta */
+.pk-guardian .pk-evento { padding: var(--aire-borde) 0; }
+.pk-guardian .pk-claro { padding: var(--aire-borde) 0; }
+.pk-guardian #pk-rangos { padding-top: var(--aire-borde); }
+.pk-guardian :is(.pk-evento, .pk-claro, #pk-rangos) { scroll-margin-top: calc(var(--cab) - var(--aire-borde) + 24px); }
+.pk-guardian .pk-raid { scroll-margin-top: calc(var(--cab) - var(--aire) + 24px); }
+.pk-guardian .pk-acceso { padding-bottom: var(--aire-borde); }
+
+.pk-guardian .pk-cap { margin-bottom: 22px; }
+.pk-guardian .pk-cap-intro { margin-top: 10px; }
+.pk-guardian .pk-cabeza { display: grid; gap: 0; margin-bottom: var(--entre); }
+/* Escritorio: el título a la izquierda y lo que lo explica a la derecha, en vez de una columna estrecha y media pantalla vacía */
+@media (min-width: 1024px) {
+  .pk-guardian .pk-cabeza { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; align-items: start; }
+  .pk-guardian .pk-universo .pk-cabeza { align-items: end; }
+  .pk-guardian .pk-cabeza .pk-cap { margin-bottom: 0; }
+}
+
+/* ── ¿Qué es? ── El título entra en la sombra con que termina la portada. Sube solo lo que mide la barra fija: la
+   primera pantalla se ve igual que antes, y el vacío que quedaba debajo de la fecha desaparece. */
+.pk-guardian .pk-que-es { display: flow-root; padding-top: 0; scroll-margin-top: calc(var(--cab) + 24px + 36px); }
+.pk-guardian .pk-que-es > .pk-ancho { position: relative; margin-top: calc(-36px - env(safe-area-inset-bottom)); }
+.pk-guardian .pk-que-es .pk-cap { margin-bottom: 16px; }
+.pk-guardian .pk-que-es-palabra { margin-bottom: 22px; text-wrap: balance; }
+.pk-guardian .pk-que-es-cuerpo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 36px; }
+@media (min-width: 1024px) {
+  .pk-guardian .pk-que-es { scroll-margin-top: calc(var(--cab) + 24px + 52px); }
+  .pk-guardian .pk-que-es > .pk-ancho { margin-top: -52px; }
+  .pk-guardian .pk-que-es-palabra { margin-bottom: 34px; }
+  .pk-guardian .pk-que-es-cuerpo { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; align-items: start; }
+}
+
+/* ── Concepto ── */
+.pk-guardian .pk-concepto-titular { text-wrap: balance; }
+@media (min-width: 1024px) {
+  .pk-guardian .pk-concepto-dos { display: grid; grid-template-columns: minmax(0, 1.14fr) minmax(0, 1fr); gap: 56px; align-items: center; }
+  .pk-guardian .pk-concepto-titular { margin-bottom: 0; }
+  .pk-guardian .pk-concepto-cuerpo { max-width: none; }
+}
+
+/* ── Universo ── Gates a todo el ancho y las otras cinco en 3 + 2: sin celda vacía. Las 15 zonas, en 5×3 o 3×5 */
+.pk-guardian .pk-glosario { gap: 16px; }
+.pk-guardian .pk-g-nota { margin-top: 24px; max-width: 100ch; }
+@media (max-width: 639px) {
+  /* icono y nombre en la misma línea: la tarjeta deja de gastar un renglón solo en el icono */
+  .pk-guardian .pk-glosa { display: grid; grid-template-columns: 44px minmax(0, 1fr); column-gap: 14px; align-items: center; }
+  .pk-guardian .pk-glosa-ico { margin-bottom: 0; }
+  .pk-guardian .pk-glosa b { margin-bottom: 0; }
+  .pk-guardian .pk-glosa :is(p, .pk-glosa-zonas) { grid-column: 1 / -1; }
+  .pk-guardian .pk-glosa p { margin-top: 10px; }
+  .pk-guardian .pk-glosa-zonas button:last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
+@media (min-width: 640px) { .pk-guardian .pk-glosa-zonas { grid-template-columns: repeat(3, 1fr); } .pk-guardian .pk-glosa:last-child:nth-child(even) { grid-column: 1 / -1; } }
+@media (min-width: 768px) {
+  .pk-guardian .pk-glosario { grid-template-columns: repeat(6, 1fr); }
+  .pk-guardian .pk-glosa { grid-column: span 2; }
+  .pk-guardian .pk-glosa:first-child { grid-column: 1 / -1; }
+  .pk-guardian .pk-glosa:nth-child(n+5), .pk-guardian .pk-glosa:last-child:nth-child(even) { grid-column: span 3; }
+}
+@media (min-width: 1024px) { .pk-guardian .pk-glosa { padding: 20px; } .pk-guardian .pk-glosa-zonas { grid-template-columns: repeat(5, 1fr); gap: 8px; } }
+
+/* ── Cómo funciona ── En escritorio, los cinco pasos en fila: la línea de energía avanza de izquierda a derecha */
+@media (min-width: 1024px) {
+  .pk-guardian #pk-como .pk-cap { margin-bottom: 36px; }
+  .pk-guardian .pk-pasos { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 28px; padding: 0; }
+  .pk-guardian .pk-pasos li { flex-direction: column; gap: 14px; padding: 0; }
+  .pk-guardian .pk-pasos::before, .pk-guardian .pk-pasos::after { left: 0; right: 0; top: 21px; bottom: auto; width: auto; height: 2px; }
+  .pk-guardian .pk-pasos::after { background: linear-gradient(90deg, var(--g-oro), var(--g-carmesi)); transform-origin: left; transform: scaleX(var(--avance, 0)); }
+  .pk-guardian .pk-paso-num { box-shadow: 0 0 0 10px var(--pk-negro); }
+}
+
+/* ── El evento ── */
+.pk-guardian .pk-evento-cuerpo { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--entre); }
+.pk-guardian .pk-evento .pk-stands-seccion { margin: 0; }
+.pk-guardian .pk-mapa-aviso { display: flex; gap: 18px; align-items: flex-start; padding: 24px 20px; }
+.pk-guardian .pk-mapa-aviso > span { flex-shrink: 0; }
+@media (max-width: 599px) {
+  .pk-guardian .pk-mapa-aviso { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 14px; align-items: center; }
+  .pk-guardian .pk-mapa-aviso > div { display: contents; }
+  .pk-guardian .pk-mapa-aviso p { margin: 0; line-height: 1.3; }
+  .pk-guardian .pk-mapa-aviso p + p { grid-column: 1 / -1; line-height: 1.65; }
+}
+@media (min-width: 1024px) {
+  .pk-guardian .pk-evento-cuerpo { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; align-items: center; }
+  .pk-guardian .pk-mapa-aviso { padding: 36px 32px; }
+}
+
+/* ── Invitados ── */
+.pk-guardian .pk-cartas { scroll-padding-inline: 18px; }   /* la primera ficha respeta el margen de la página */
+@media (min-width: 768px) {
+  .pk-guardian .pk-cartas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; overflow: visible; margin: 0; padding: 0; }
+  .pk-guardian .pk-carta { max-width: none; }
+}
+@media (min-width: 1024px) { .pk-guardian .pk-cartas { gap: 24px; } .pk-guardian .pk-carta { padding: 10px; } .pk-guardian .pk-carta-arte { aspect-ratio: 4 / 5; } }
+.pk-guardian .pk-rejilla { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pk-guardian .pk-celda > span { align-self: center; font-size: clamp(56px, 12vw, 120px); line-height: 1; color: #78655a; }   /* invitado sin foto: el mismo «?» de la ficha */
+@media (min-width: 1024px) { .pk-guardian .pk-rejilla { gap: 8px; padding: 8px; } .pk-guardian .pk-celda { aspect-ratio: 4 / 3; } }
+
+/* ── Rangos ── En escritorio, las misiones y la escala a la par: se ve subir el rango mientras se tocan */
+.pk-guardian .pk-rangos-cuerpo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+.pk-guardian .pk-sim { margin-bottom: 0; }
+.pk-guardian .pk-recompensa { margin-top: 24px; }
+.pk-guardian .pk-reto { margin-top: 44px; text-wrap: balance; }
+.pk-guardian .pk-reto span { white-space: nowrap; }
+@media (min-width: 600px) and (max-width: 1023px) { .pk-guardian .pk-metas { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } }
+@media (min-width: 1024px) {
+  .pk-guardian .pk-rangos-cuerpo { grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); }
+  .pk-guardian .pk-meta { flex: 1; }
+  .pk-guardian .pk-misiones button { min-height: 62px; }
+  .pk-guardian .pk-recompensa { padding: 24px; }
+  .pk-guardian .pk-recompensa-grid { gap: 32px; }
+  .pk-guardian .pk-recompensa .pk-premio-caja { height: 100%; min-height: 240px; }
+  .pk-guardian .pk-reto { margin-top: 64px; }
+}
+
+/* ── El jefe ── La misma escena; en escritorio el portal va a la derecha y el texto lo acompaña */
+.pk-guardian .pk-raid > .pk-sec { padding-bottom: 0; }
+.pk-guardian .pk-raid .pk-cap { margin-bottom: 0; }
+.pk-guardian .pk-mazmorra-titulo { text-wrap: balance; }
+.pk-guardian .pk-mazmorra { padding: 26px 0 var(--aire); }
+@media (min-width: 1024px) {
+  .pk-guardian .pk-mazmorra { padding: 0 0 var(--aire); text-align: left; background: radial-gradient(44% 62% at 72% 46%, rgba(181, 27, 67, .24), transparent 70%), var(--pk-negro); }
+  .pk-guardian .pk-mazmorra > .pk-ancho { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 56px; align-content: center; grid-template-rows: 1fr repeat(5, auto) 1fr; }
+  .pk-guardian .pk-mazmorra > .pk-ancho > .pk-mazmorra-aviso { align-self: end; }
+  .pk-guardian .pk-mazmorra > .pk-ancho > * { grid-column: 1; justify-self: start; }
+  .pk-guardian .pk-mazmorra > .pk-ancho > .pk-mazmorra-puerta { grid-column: 2; grid-row: 1 / span 7; justify-self: center; margin: 0; }
+  .pk-guardian .pk-mazmorra-aviso { margin-bottom: 18px; }
+  .pk-guardian .pk-mazmorra-invita { margin: 0 0 18px; }
+  .pk-guardian .pk-mazmorra-texto { margin: 14px 0 24px; }
+}
+
+/* ── Marcas aliadas ── */
+@media (min-width: 1024px) {
+  .pk-guardian .pk-marcas-cuerpo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto auto 1fr; column-gap: 56px; }
+  .pk-guardian .pk-marcas-cuerpo > * { grid-column: 1; justify-self: start; }
+  .pk-guardian .pk-marcas-cuerpo > ul { grid-column: 2; grid-row: 1 / span 4; justify-self: stretch; grid-template-columns: repeat(3, 1fr); }
+}
+@media (max-width: 1023px) { .pk-guardian .pk-marcas-cuerpo > ul { margin-top: 24px; } }
+
+/* ── Acceso ── */
+.pk-guardian .pk-acceso-cuerpo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
+.pk-guardian .pk-form input { min-width: 0; }
+@media (min-width: 1024px) { .pk-guardian .pk-acceso .pk-ventana { padding: 22px 32px 36px; } .pk-guardian .pk-acceso .pk-ventana-cab { margin: -22px -32px 30px; padding: 10px 32px; }
+  .pk-guardian .pk-acceso-cuerpo { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; align-items: center; } }
+
+/* ── Pie ── Sin el hueco que dejaba para la barra (que ahí ya se escondió), y el aviso legal sobre el mismo fondo */
+.pk-guardian .pk-pie { padding: 36px 0 0; }
+.pk-guardian .pk-pie-cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 24px; margin-bottom: 26px; }
+.pk-guardian .pk-pie-enlaces { margin-bottom: 0; grid-template-columns: 1fr 1fr; }
+.pk-guardian .pk-pie-enlaces a { gap: 8px; min-height: 50px; }
+.pk-guardian .pk-pie-enlaces a span { display: inline-flex; align-items: center; gap: 8px; }
+.pk-guardian .pk-pie-enlaces a:nth-child(3) { grid-column: 1 / -1; border-top: 1px solid var(--g-filo); border-right: 0; }
+@media (min-width: 768px) {
+  .pk-guardian .pk-pie-enlaces { grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); max-width: 1136px; margin-inline: auto; }
+  .pk-guardian .pk-pie-enlaces a:nth-child(3) { grid-column: auto; border-top: 0; }
+}
+.pk-guardian .pk-pie > section { padding: 34px 0 38px; border-top: 0; background: transparent; }
+.pk-guardian .pk-pie > section :is(p, p.text-xs) { color: var(--g-tenue); }
+.pk-guardian .pk-pie > section p.text-xs { color: var(--g-texto); }
+.pk-guardian .pk-pie > section a { color: #ff7d9d; }
+.pk-guardian .pk-pie > section svg { color: var(--g-oro); }
+
+/* ── Cotizar por Instagram ── En el home no flota: es un botón más de la barra fija, y un enlace en el pie */
+html.iw-home-evento .iw-ig-flotante { display: none; }
+.pk-guardian .pk-barra-ig { flex: 0 0 46px; height: 46px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; color: var(--g-marfil);
+  border: 1px solid var(--g-oro); border-radius: 2px; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 11.5px; font-weight: 700; white-space: nowrap; transition: background .2s, color .2s; }
+.pk-guardian .pk-barra-ig:hover { color: #170f0a; background: var(--g-oro); }
+.pk-guardian .pk-barra-ig span { display: none; }
+@media (max-width: 599px) { .pk-guardian .pk-barra { gap: 8px; } }
+@media (min-width: 1024px) { .pk-guardian .pk-barra-ig { flex: 0 0 auto; padding: 0 16px; } .pk-guardian .pk-barra-ig span { display: inline; } }
+/* Muy angosto: la fecha de la portada ya no tiene que esquivar el botón */
+@media (max-width: 359px) { .pk-guardian .pk-hero-dato { padding-right: 0; } }
+
+/* ── Entradas al bajar ── El mismo gesto, más corto: el texto aparece de una vez y el cursor ya no sale antes que él */
+@media (prefers-reduced-motion: no-preference) {
+  .pk-guardian .pk-titulo-on > span { animation-duration: .55s; }
+  .pk-guardian .pk-titulo-on::before { animation-duration: .55s; }
+  .pk-guardian .pk-titulo-on::after { animation: pk-cursor .6s steps(1) .55s 3 forwards; }
+  .pk-guardian .pk-titulo > span { animation-timing-function: cubic-bezier(.3, 0, .2, 1); }
+  .pk-guardian .pk-titulo::before { animation-timing-function: cubic-bezier(.3, 0, .2, 1); }
+  .pk-guardian .pk-cap-intro { transition: opacity .35s ease .15s, transform .35s ease .15s; }
+  .pk-guardian .pk-rev { transform: translateY(16px); transition: opacity .35s ease calc(var(--d, 0ms) * .3), transform .5s cubic-bezier(.2, .9, .2, 1) calc(var(--d, 0ms) * .3); }
+  .pk-guardian .pk-rev.pk-rev-on { transform: none; }
+  .pk-guardian .pk-rev-hijos { transform: none; }
+  .pk-guardian .pk-rev-hijos > * { transform: translateX(-14px); transition: opacity .35s ease calc(var(--d, 0ms) * .3), transform .5s cubic-bezier(.2, .9, .2, 1) calc(var(--d, 0ms) * .3); }
+  .pk-guardian .pk-rev-hijos.pk-rev-on > * { transform: none; }
+}
+/* Con el teclado dentro, o al imprimir, nada queda oculto */
+.pk-guardian :is(.pk-rev, .pk-rev-hijos > *):focus-within { opacity: 1; transform: none; }
+@media print {
+  .pk-guardian :is(.pk-rev, .pk-rev-hijos > *, .pk-cap-intro) { opacity: 1 !important; transform: none !important; }
+  .pk-guardian .pk-titulo > span { clip-path: none !important; animation: none !important; }
+}

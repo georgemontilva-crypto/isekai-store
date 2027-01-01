@@ -5,7 +5,7 @@ import MenuSitio from "@/components/MenuSitio";
 import { Link } from "wouter";
 import {
   Swords, Sparkles, Users, Store, Theater, Mic, Globe2, Gamepad2,
-  Trophy, Lock, Star, ChevronLeft, ChevronRight, X, Menu, LayoutGrid, Square, ShoppingBag, Share2, Check, User, LogIn, Map as MapIcon } from "lucide-react";
+  Trophy, Lock, Star, ChevronLeft, ChevronRight, X, Menu, LayoutGrid, Square, ShoppingBag, Share2, Check, User, LogIn, Map as MapIcon, Instagram } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { openLoginModal } from "@/const";
@@ -26,6 +26,7 @@ import figuraGuardian from "@/assets/evento/isekai-guardian-foreground.webp";
 import fondoPortal from "@/assets/evento/isekai-portal-background.webp";
 import logoPortada from "@/assets/evento/logo-isekai-oficial-blanco.png";
 import "@/styles/guardian.css";
+import "@/styles/home-diagramacion.css";
 
 /**
  * Isekai World Fest — portada del sitio (/), al estilo de las webs oficiales
@@ -161,6 +162,13 @@ function Cinta({ items, claro = false }: { items: string[]; claro?: boolean }) {
 }
 
 /**
+ * Cuándo se muestra algo: al asomar por abajo, y también si ya quedó arriba.
+ * Sin el margen superior, lo que se salta con un enlace, el teclado o un
+ * desplazamiento rápido seguía oculto al volver a subir.
+ */
+const VISTO_O_PASADO = "100000px 0px 0px 0px";
+
+/**
  * Anima la entrada de todo lo marcado con .pk-rev al aparecer en pantalla.
  * También vigila lo que se pinta DESPUÉS (cambiar de carril a rejilla y
  * volver, salir de la mazmorra, cambiar de idioma): antes esos elementos
@@ -168,9 +176,10 @@ function Cinta({ items, claro = false }: { items: string[]; claro?: boolean }) {
  */
 function useRevelar(dep: unknown) {
   useEffect(() => {
+    if (typeof IntersectionObserver === "undefined") { document.querySelectorAll(".pk-rev").forEach(el => el.classList.add("pk-rev-on")); return; }
     const io = new IntersectionObserver(ents => {
       ents.forEach(en => { if (en.isIntersecting) { en.target.classList.add("pk-rev-on"); io.unobserve(en.target); } });
-    }, { rootMargin: "0px 0px -8% 0px" });
+    }, { rootMargin: VISTO_O_PASADO });
     const vigilar = () => document.querySelectorAll<HTMLElement>(".pk-rev:not(.pk-rev-on)").forEach(el => io.observe(el));
     vigilar();
     let pendiente = 0;
@@ -224,7 +233,8 @@ function Titulo({ children, claro = false, n, intro }: { children: React.ReactNo
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const io = new IntersectionObserver(([en]) => { if (en.isIntersecting) { setOn(true); io.disconnect(); } }, { rootMargin: "-40px" });
+    if (typeof IntersectionObserver === "undefined") { setOn(true); return; }
+    const io = new IntersectionObserver(ents => { if (ents.some(en => en.isIntersecting)) { setOn(true); io.disconnect(); } }, { rootMargin: VISTO_O_PASADO });
     io.observe(el);
     return () => io.disconnect();
   }, []);
@@ -300,6 +310,14 @@ export default function HomeEvento() {
   const logo = settings ? (s("store_logo_dark_url") || s("store_logo_url") || null) : undefined;
   const mundoBg = s("wf_mundo_bg");
   const premioImg = s("wf_premio_image");
+  /* Cotizar por Instagram: el botón flotante del resto de la web tapaba la lectura,
+     así que en el home va dentro de la barra fija y, al final, en el pie. */
+  const instagram = s("instagram_username").trim().replace(/^@/, "");
+  const cotizar = en ? "Get your piece quoted" : "Cotiza tu pieza aquí";
+  useEffect(() => {
+    document.documentElement.classList.add("iw-home-evento");
+    return () => document.documentElement.classList.remove("iw-home-evento");
+  }, []);
 
   useSEO({
     title: en ? "Isekai World Fest 2027 — Cross the portal" : "Isekai World Fest 2027 — Cruza el portal",
@@ -519,19 +537,23 @@ export default function HomeEvento() {
         <div className="pk-ancho">
           <Titulo n={1}>{capitulos[0][1]}</Titulo>
           <p className="pk-cond pk-que-es-palabra pk-rev"><span>ISEKAI</span> = {QUE_ES[en ? "en" : "es"].palabra}</p>
-          <p className="pk-texto pk-rev mb-5 max-w-2xl text-[15px] text-[#ece8f7]" style={{ ["--d" as string]: "120ms" }}>{QUE_ES[en ? "en" : "es"].p1}</p>
-          <p className="pk-texto pk-rev mb-9 max-w-2xl" style={{ ["--d" as string]: "220ms" }}>{QUE_ES[en ? "en" : "es"].p2}</p>
-          <div className="pk-pilares pk-rev pk-rev-hijos">
-            {QUE_ES[en ? "en" : "es"].pilares.map((x, i) => (
-              <span key={x} className="pk-cond" style={{ ["--d" as string]: `${i * 120}ms` }}>{x}</span>
-            ))}
-          </div>
-          <div className="pk-ventana pk-rev mt-12">
-            <Visor />
-            <p className="pk-mono pk-ventana-cab">! {e.v2.sistemaAlerta}</p>
-            <p className="pk-texto mb-7">{e.heroTexto}</p>
-            <p className="pk-mono pk-etq mb-3">{e.v2.cuentaEtiqueta}</p>
-            <Cuenta et={[e.v2.dias, e.v2.horas, e.v2.minutos, e.v2.segundos]} />
+          <div className="pk-que-es-cuerpo">
+            <div>
+              <p className="pk-texto pk-rev mb-5 text-[15px] text-[#ece8f7]" style={{ ["--d" as string]: "120ms" }}>{QUE_ES[en ? "en" : "es"].p1}</p>
+              <p className="pk-texto pk-rev mb-9" style={{ ["--d" as string]: "220ms" }}>{QUE_ES[en ? "en" : "es"].p2}</p>
+              <div className="pk-pilares pk-rev pk-rev-hijos">
+                {QUE_ES[en ? "en" : "es"].pilares.map((x, i) => (
+                  <span key={x} className="pk-cond" style={{ ["--d" as string]: `${i * 120}ms` }}>{x}</span>
+                ))}
+              </div>
+            </div>
+            <div className="pk-ventana pk-rev">
+              <Visor />
+              <p className="pk-mono pk-ventana-cab">! {e.v2.sistemaAlerta}</p>
+              <p className="pk-texto mb-7">{e.heroTexto}</p>
+              <p className="pk-mono pk-etq mb-3">{e.v2.cuentaEtiqueta}</p>
+              <Cuenta et={[e.v2.dias, e.v2.horas, e.v2.minutos, e.v2.segundos]} />
+            </div>
           </div>
         </div>
       </section>
@@ -541,11 +563,13 @@ export default function HomeEvento() {
         {mundoBg && <img src={mundoBg} alt="" loading="lazy" className="pk-concepto-fondo" aria-hidden="true" />}
         <div className="pk-ancho relative">
           <Titulo n={2}>{capitulos[1][1]}</Titulo>
+          <div className="pk-concepto-dos">
           <p className="pk-cond pk-concepto-titular pk-rev">{e.bienvenidaT1}<br /><span>{e.bienvenidaT2}</span></p>
           <div className="pk-concepto-cuerpo pk-rev" style={{ ["--d" as string]: "150ms" }}>
             <p className="pk-texto">{e.bienvenidaP1}</p>
             <p className="pk-texto">{e.bienvenidaP2}</p>
             <p className="pk-texto pk-concepto-frase">{e.bienvenidaFrase1} <b>{e.bienvenidaFrase2}</b></p>
+          </div>
           </div>
         </div>
       </section>
@@ -555,8 +579,10 @@ export default function HomeEvento() {
       {/* ═══ 003 UNIVERSO: las reglas del mundo del Fest ═══ */}
       <section id="pk-universo" className="pk-sec pk-universo">
         <div className="pk-ancho">
+          <div className="pk-cabeza">
           <Titulo n={3} intro={en ? "The rules on the other side of the portal." : "Las reglas al otro lado del portal."}>{capitulos[2][1]}</Titulo>
-          <p className="pk-texto pk-rev mb-9 max-w-2xl text-[14.5px] text-[#e5e0f2]">{UNIVERSO[en ? "en" : "es"].intro}</p>
+          <p className="pk-texto pk-rev text-[14.5px] text-[#e5e0f2]">{UNIVERSO[en ? "en" : "es"].intro}</p>
+          </div>
           <div className="pk-glosario pk-rev pk-rev-hijos">
             {UNIVERSO[en ? "en" : "es"].items.map(([t, d], i) => {
               const Ico = UNIVERSO_ICONOS[i];
@@ -600,7 +626,8 @@ export default function HomeEvento() {
           Toca una zona y se abre su ficha con el render, lo que se vive ahí y
           cómo puede sumar una marca. */}
       <section id="pk-evento" className="pk-sec pk-oscuro pk-evento">
-        <div className="pk-ancho">
+        <div className={`pk-ancho ${MAPA_DISPONIBLE ? "" : "pk-evento-cuerpo"}`}>
+          <div>
           <Titulo n={5} intro={MAPA_DISPONIBLE ? (en ? "Tap a zone on the map to see what it will look like." : "Toca una zona del mapa para ver cómo se verá.") : undefined}>{capitulos[4][1]}</Titulo>
           <a href="/stands" className="pk-hero-stands pk-stands-seccion">
             <Store size={17} strokeWidth={2} /> {MAPA_DISPONIBLE ? (en ? "Book your stand on the map" : "Reserva tu stand en el plano") : (en ? "Book your stand" : "Reserva tu stand")} <ChevronRight size={16} />
@@ -611,26 +638,32 @@ export default function HomeEvento() {
               {mapaCopiado ? (en ? "Link copied" : "Enlace copiado") : (en ? "Share the map" : "Compartir el mapa")}
             </button>
           )}
-        </div>
-        {MAPA_DISPONIBLE ? <div className="pk-rev"><FestMap /></div> : (
-          <div className="pk-ancho pk-rev">
-            <div className="mx-auto mt-8 max-w-xl rounded-3xl border border-dashed border-white/20 bg-white/[0.04] px-6 py-10 text-center">
-              <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#ff3d9e]/15 text-[#ff3d9e]"><MapIcon size={22} /></span>
-              <p className="mt-4 text-[19px] font-bold text-white">{en ? "We're working on the map" : "Estamos trabajando en el mapa"}</p>
-              <p className="mx-auto mt-2 max-w-sm text-[14.5px] leading-relaxed text-[#cfc9d8]">{en ? "We're fine-tuning the layout of the event to give you the best experience. The map with every zone will be available very soon." : "Estamos afinando la distribución del evento para darte la mejor experiencia. El mapa con todas las zonas estará disponible muy pronto."}</p>
-            </div>
           </div>
-        )}
+          {!MAPA_DISPONIBLE && (
+            <div className="pk-mapa-aviso pk-rev rounded-3xl border border-dashed border-white/20 bg-white/[0.04]">
+              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#ff3d9e]/15 text-[#ff3d9e]"><MapIcon size={22} /></span>
+              <div>
+                <p className="text-[19px] font-bold text-white">{en ? "We're working on the map" : "Estamos trabajando en el mapa"}</p>
+                <p className="mt-2 text-[14.5px] leading-relaxed text-[#cfc9d8]">{en ? "We're fine-tuning the layout of the event to give you the best experience. The map with every zone will be available very soon." : "Estamos afinando la distribución del evento para darte la mejor experiencia. El mapa con todas las zonas estará disponible muy pronto."}</p>
+              </div>
+            </div>
+          )}
+        </div>
+        {MAPA_DISPONIBLE && <div className="pk-rev"><FestMap /></div>}
       </section>
 
       {/* ═══ 005 INVITADOS: fichas de personaje ═══ */}
       <section id="pk-invitados" className="pk-sec pk-claro">
         <div className="pk-ancho">
+          <div className="pk-cabeza">
           <Titulo claro n={6} intro={en ? "Tap a card to see their file." : "Toca una ficha para ver su información."}>{capitulos[5][1]}</Titulo>
+          <div>
           <p className="pk-mono pk-etq-claro mb-2">● {e.invitadosTransmision}</p>
           <p className="pk-cond mb-3 text-[30px] leading-[0.95] text-[#0b0814] sm:text-5xl">{e.invitadosTitulo}</p>
-          <p className="pk-mono mb-6 text-[13px] leading-relaxed text-[#4b4460]">{e.invitadosTexto}</p>
-          <div className="mb-4 flex items-center gap-3">
+          <p className="pk-mono text-[13px] leading-relaxed text-[#4b4460]">{e.invitadosTexto}</p>
+          </div>
+          </div>
+          <div className="pk-vistas mb-4 flex items-center gap-3">
             <span className="pk-mono text-[11px] font-bold text-[#3b3450]">{en ? "CHANGE VIEW:" : "CAMBIAR VISTA:"}</span>
             <button className={`pk-vista ${!vistaRejilla ? "pk-vista-on" : ""}`} onClick={() => setVistaRejilla(false)} aria-label="Carril"><Square size={14} /></button>
             <button className={`pk-vista ${vistaRejilla ? "pk-vista-on" : ""}`} onClick={() => setVistaRejilla(true)} aria-label="Rejilla"><LayoutGrid size={14} /></button>
@@ -699,11 +732,16 @@ export default function HomeEvento() {
       {/* ═══ 006 RANGOS: metas con sello CLEAR! ═══ */}
       <section id="pk-rangos" className="pk-sec pk-oscuro">
         <div className="pk-ancho">
+          <div className="pk-cabeza">
           <Titulo n={7} intro={en ? "Try it: tap the missions and watch your rank go up." : "Pruébalo: toca las misiones y mira cómo subes de rango."}>{capitulos[6][1]}</Titulo>
+          <div>
           <p className="pk-mono pk-etq mb-2">{e.sistemaEtiqueta}</p>
           <p className="pk-cond mb-3 text-[30px] leading-[0.95] text-white sm:text-5xl">{e.sistemaTitulo}</p>
-          <p className="pk-texto mb-7">{e.sistemaTexto}</p>
+          <p className="pk-texto">{e.sistemaTexto}</p>
+          </div>
+          </div>
 
+          <div className="pk-rangos-cuerpo">
           <div className="pk-sim pk-rev">
             <div className="pk-sim-cab">
               <span className="pk-cond pk-sim-letra" style={{ color: RANGOS[nivel].color }}>{RANGOS[nivel].r}</span>
@@ -746,6 +784,7 @@ export default function HomeEvento() {
               </div>
             ))}
           </div>
+          </div>
           {/* Lo que se llevan al llegar al último rango */}
           <div className="pk-recompensa pk-rev">
             <Visor />
@@ -768,7 +807,7 @@ export default function HomeEvento() {
             </div>
           </div>
 
-          <p className="pk-cond mt-12 text-center text-[34px] leading-none text-white sm:text-6xl">{e.serasCapaz1} <span className="text-[#ff3d5e]">{e.serasCapaz2}</span>?</p>
+          <p className="pk-cond pk-reto text-center text-[34px] leading-none text-white sm:text-6xl">{e.serasCapaz1} <span className="text-[#ff3d5e]">{e.serasCapaz2}</span>?</p>
         </div>
       </section>
 
@@ -841,8 +880,11 @@ export default function HomeEvento() {
           <div className="pk-ventana pk-rev">
             <Visor />
             <p className="pk-mono pk-ventana-cab">{e.listaEtiqueta}</p>
+            <div className="pk-acceso-cuerpo">
+            <div>
             <p className="pk-cond mb-3 text-[30px] leading-[0.95] text-white sm:text-5xl">{e.listaTitulo}</p>
-            <p className="pk-texto mb-6">{e.listaTexto}</p>
+            <p className="pk-texto">{e.listaTexto}</p>
+            </div>
             {suscrito ? (
               <p className="pk-mono rounded border border-[#4ade80]/40 bg-[#4ade80]/10 px-4 py-3 text-[13px] text-[#bbf7d0]">{e.listaHecho}</p>
             ) : (
@@ -852,19 +894,21 @@ export default function HomeEvento() {
                 <button type="submit" disabled={suscribir.isPending}>{suscribir.isPending ? "..." : e.listaBoton}</button>
               </form>
             )}
+            </div>
           </div>
         </div>
       </section>
 
       {/* Pie con enlaces en bloques */}
       <footer className="pk-pie">
-        <div className="pk-ancho">
-          {logo ? <img src={logo} alt="Isekai World" className="mb-6 h-10 w-auto" /> : <p className="pk-cond mb-6 text-3xl">ISEKAI WORLD</p>}
-          <p className="pk-mono mb-6 text-[11px] text-[#8b84a3]">{e.heroFecha} · {e.heroLugar}</p>
+        <div className="pk-ancho pk-pie-cab">
+          {logo ? <img src={logo} alt="Isekai World" className="h-10 w-auto" /> : <p className="pk-cond text-3xl">ISEKAI WORLD</p>}
+          <p className="pk-mono text-[11px] text-[#8b84a3]">{e.heroFecha} · {e.heroLugar}</p>
         </div>
         <div className="pk-pie-enlaces">
           <Link href="/tienda">{en ? "Isekai World Store" : "Tienda Isekai World"} <ChevronRight size={14} /></Link>
           <a href="/worldfest/pass">{en ? "Try the Level Pass" : "Probar el Level Pass"} <ChevronRight size={14} /></a>
+          {instagram && <a href={`https://ig.me/m/${instagram}`} target="_blank" rel="noopener noreferrer"><span><Instagram size={15} /> {cotizar}</span> <ChevronRight size={14} /></a>}
         </div>
         <AvisoPropiedadIntelectual />
       </footer>
@@ -874,6 +918,11 @@ export default function HomeEvento() {
         <span className="pk-mono pk-barra-etq">{en ? "EARLY ACCESS" : "ACCESO ANTICIPADO"}</span>
         <Link href="/stands" className="pk-barra-stand"><Store size={15} strokeWidth={2.2} /> {en ? "Book your stand" : "Reserva tu stand"}</Link>
         <button onClick={() => ir("pk-acceso")}>{e.ctaAviso}</button>
+        {instagram && (
+          <a href={`https://ig.me/m/${instagram}`} target="_blank" rel="noopener noreferrer" className="pk-barra-ig" aria-label={en ? "Get a quote on Instagram" : "Cotizar por Instagram"}>
+            <Instagram size={20} /> <span>{cotizar}</span>
+          </a>
+        )}
       </div>
     </div>
   );
@@ -886,10 +935,10 @@ function MarcasAliadas({ en }: { en: boolean }) {
   const conBeneficio = data.filter((m: any) => m.beneficio).length;
   return (
     <section id="pk-marcas" className="pk-sec pk-oscuro" aria-labelledby="pk-marcas-titulo">
-      <div className="pk-ancho">
+      <div className="pk-ancho pk-marcas-cuerpo">
         <p className="pk-mono pk-etq mb-2">{en ? "ALLIED BRANDS" : "MARCAS ALIADAS"}</p>
         <h2 id="pk-marcas-titulo" className="pk-cond mb-3 text-[30px] leading-[0.95] text-white sm:text-5xl">{en ? "They make the Fest possible" : "Hacen posible el Fest"}</h2>
-        <p className="pk-texto mb-7">
+        <p className="pk-texto">
           {en ? "Tap a brand to see what they do, where to find them and their socials." : "Toca una marca para ver qué hacen, dónde encontrarlas y sus redes."}
           {conBeneficio > 0 && (en ? ` ${conBeneficio} with perks for Level Pass holders.` : ` ${conBeneficio} con beneficios para quien tiene su Level Pass.`)}
         </p>
